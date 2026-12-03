@@ -1,4 +1,0 @@
-chore: drop a scratch commit-message file
-
-_cm.txt was a temporary file used to pass a multi-line message to `git commit`
-and got swept in by `git add -A`. Remove it from the tree.
