@@ -207,7 +207,7 @@ impl Downloads {
     }
 
     pub fn set_dir(&self, dir: PathBuf) -> Result<String> {
-        std::fs::create_dir_all(&dir)?;
+        std::fs::create_dir_all(&dir).map_err(|e| anyhow!("无法创建目录 {}：{e}", dir.display()))?;
         *self.dir.lock().unwrap() = dir.clone();
         Ok(dir.to_string_lossy().into_owned())
     }

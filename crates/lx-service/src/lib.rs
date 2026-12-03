@@ -331,6 +331,9 @@ impl Service {
             "downloadRetry" => {
                 let id: String = arg(&args, "id")?;
                 let job = self.downloads.get(&id).ok_or_else(|| anyhow!("任务不存在"))?;
+                if matches!(job.state, download::State::Running | download::State::Pending) {
+                    bail!("这个任务还在下载中");
+                }
                 let song = job.song.clone().ok_or_else(|| anyhow!("缺少歌曲信息，无法重试"))?;
                 self.downloads.reset(&id);
                 if let Some(me) = self.me_arc() {

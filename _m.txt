@@ -1,0 +1,7 @@
+fix: guard the download queue against double starts
+
+- downloadRetry refuses a job that is still running or pending; retrying one
+  used to start a second transfer writing the same .part file.
+  The UI only offers retry on failed rows, but the command is reachable.
+- downloadSettings reports an unusable folder in Chinese instead of leaking
+  the raw `os error 5` from create_dir_all.
