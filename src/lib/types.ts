@@ -109,6 +109,7 @@ export interface DownloadList {
   active: number
   ffmpeg: string | null
   pace?: DownloadPace
+  paused?: boolean
 }
 
 /** How hard the queue leans on the source. `real` mimics playback speed. */

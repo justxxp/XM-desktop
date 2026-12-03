@@ -329,6 +329,7 @@ impl Service {
                     "done": done,
                     "active": active,
                     "pace": self.downloads.pace().key(),
+                    "paused": self.downloads.is_paused(),
                     "ffmpeg": found.map(|p| p.to_string_lossy().into_owned()),
                 }))
             }
@@ -344,6 +345,11 @@ impl Service {
                     Service::spawn_job(me, id.clone(), song, job.quality.clone());
                 }
                 Ok(json!({ "ok": true }))
+            }
+            "downloadPause" => {
+                let paused: bool = arg_or(&args, "paused", true);
+                self.downloads.set_paused(paused);
+                Ok(json!({ "paused": paused }))
             }
             "downloadRemove" => {
                 let id: String = arg(&args, "id")?;
@@ -702,14 +708,14 @@ impl Service {
         // Politeness gap: with a playlist queued, one request every few seconds is
         // what a person listening looks like, as opposed to a burst.
         let pace = dl.pace();
-        let gap = pace.gap();
+        let interval = song.interval.as_deref().map(download::parse_interval).unwrap_or(0);
+        let gap = pace.gap(interval);
         if gap > Duration::from_millis(0) {
             tokio::time::sleep(gap).await;
             if dl.is_canceled(id) {
                 return Ok(());
             }
         }
-        let speed = pace.speed(quality);
         dl.mark_running(id);
 
         let got = match self.music_url(song, quality).await {
@@ -764,7 +770,7 @@ impl Service {
             let prog = Arc::clone(&dl);
             let flag = Arc::clone(&canceled);
             let sid = id_owned.clone();
-            let mime = download::fetch_to_part(&url, &part, &flag, speed, move |done, total| {
+            let mime = download::fetch_to_part(&url, &part, &flag, pace.speed(), move |done, total| {
                 prog.progress(&sid, done, total)
             })
             .await?;

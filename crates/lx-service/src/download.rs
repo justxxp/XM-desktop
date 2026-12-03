@@ -63,37 +63,36 @@ impl Pace {
         }
     }
 
-    /// Bytes per second, 0 = unlimited. `quality` only matters for `Real`.
-    pub fn speed(self, quality: &str) -> u64 {
-        match self {
-            Pace::Fast => 0,
-            Pace::Gentle => 512 * 1024,
-            Pace::Real => match quality {
-                "128k" => 16 * 1024,
-                "320k" => 40 * 1024,
-                "flac" => 130 * 1024,
-                "flac24bit" => 250 * 1024,
-                _ => 40 * 1024,
-            },
-        }
+    /// Always 0: rate limiting the bytes does not reduce the number of requests,
+    /// which is what a source's throttling actually counts. Kept as a hook in
+    /// case a platform ever meters bandwidth, but nothing sets it today.
+    pub fn speed(self) -> u64 {
+        0
     }
 
-    /// Pause between tracks, so a queue is not one unbroken stream of requests.
-    pub fn gap(self) -> Duration {
+    /// Pause before the next track. This is the knob that matters: a source
+    /// throttles *requests per unit time*, so spacing them out — not slowing the
+    /// transfer — is what keeps a queued playlist from looking like a scraper.
+    ///
+    /// `interval_secs` is the song's own length, used by `Real` so the queue ends
+    /// up requesting one song per few minutes, exactly like someone listening.
+    pub fn gap(self, interval_secs: u32) -> Duration {
         match self {
             Pace::Fast => Duration::from_millis(0),
-            Pace::Gentle => Duration::from_secs(2),
-            Pace::Real => Duration::from_millis(3500),
+            // 4-8 s, jittered: a fixed period is its own fingerprint.
+            Pace::Gentle => Duration::from_millis(4_000 + now_millis() % 4_001),
+            Pace::Real => {
+                let base = u64::from(interval_secs.max(60));
+                let low = base / 2;
+                let spread = base - low;
+                Duration::from_secs(low + if spread > 0 { now_millis() % spread } else { 0 })
+            }
         }
     }
 
-    /// ffmpeg's own rate limiter; 0 means "leave it alone".
+    /// ffmpeg's own rate limiter; 0 leaves the transfer alone (see `speed`).
     pub fn read_rate(self) -> f32 {
-        match self {
-            Pace::Fast => 0.0,
-            Pace::Gentle => 2.0,
-            Pace::Real => 1.0,
-        }
+        0.0
     }
 }
 
@@ -206,6 +205,16 @@ fn unique_path(dir: &Path, stem: &str, ext: &str, taken: &mut HashSet<String>) -
 }
 
 /// Extension from sniffed bytes. The mp4 family covers both `.m4a` and plain AAC.
+/// "04:29" / "1:02:03" -> seconds. 0 when it cannot be read.
+pub fn parse_interval(s: &str) -> u32 {
+    let parts: Vec<u32> = s.split(':').filter_map(|p| p.trim().parse().ok()).collect();
+    match parts.len() {
+        2 => parts[0] * 60 + parts[1],
+        3 => parts[0] * 3600 + parts[1] * 60 + parts[2],
+        _ => 0,
+    }
+}
+
 pub fn ext_for_mime(mime: &str) -> &'static str {
     match mime {
         "audio/flac" => "flac",
@@ -239,6 +248,9 @@ pub struct Downloads {
     canceled: Mutex<HashSet<String>>,
     sem: Arc<Semaphore>,
     pace: Mutex<Pace>,
+    /// Stops the queue from starting new tracks; a track already on the wire
+    /// finishes first, so a pause never leaves a half-written file behind.
+    paused: std::sync::atomic::AtomicBool,
     seq: AtomicU64,
 }
 
@@ -269,6 +281,7 @@ impl Downloads {
             canceled: Mutex::new(HashSet::new()),
             sem: Arc::new(Semaphore::new(concurrency.max(1))),
             pace: Mutex::new(Pace::default()),
+            paused: std::sync::atomic::AtomicBool::new(false),
             seq: AtomicU64::new(0),
         })
     }
@@ -437,7 +450,20 @@ impl Downloads {
     }
 
     /// A permit keeps at most N downloads on the wire at once.
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Blocks while the queue is paused, before a slot is taken, so resuming
+    /// does not suddenly release a burst of transfers.
     pub async fn permit(&self) -> Result<OwnedSemaphorePermit> {
+        while self.is_paused() {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
         Arc::clone(&self.sem).acquire_owned().await.map_err(|_| anyhow!("下载队列已关闭"))
     }
 

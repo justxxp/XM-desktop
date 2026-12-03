@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import {
   clearFinished, dl, openDownloadDir, progressOf, refreshDownloads, removeDownload,
-  retryDownload, startPolling, stopPolling,
+  retryDownload, setPaused, startPolling, stopPolling,
 } from '../stores/download'
 import { QUALITY_NAMES } from '../lib/types'
 import type { DownloadJob } from '../lib/types'
@@ -64,6 +64,15 @@ async function drop(j: DownloadJob) {
   await removeDownload(j.id)
 }
 
+async function togglePause() {
+  try {
+    await setPaused(!dl.paused)
+    toast(dl.paused ? '已暂停下载队列' : '已恢复下载队列')
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), 'error')
+  }
+}
+
 async function clearAll() {
   if (!(await confirmDialog('清空已完成的记录？（文件仍保留在下载目录）', { okLabel: '清空' }))) return
   const n = await clearFinished()
@@ -81,9 +90,14 @@ onBeforeUnmount(stopPolling)
   <div class="page downloads">
     <div class="head">
       <h1 class="page-title">下载</h1>
-      <button class="pill-btn small ghost" :disabled="!finished.length" @click="clearAll">
-        <Icon name="trash" :size="14" />清空记录
-      </button>
+      <div class="head-actions">
+        <button v-if="active.length || dl.paused" class="pill-btn small ghost" @click="togglePause">
+          <Icon :name="dl.paused ? 'play' : 'pause'" :size="14" />{{ dl.paused ? '继续全部' : '全部暂停' }}
+        </button>
+        <button class="pill-btn small ghost" :disabled="!finished.length" @click="clearAll">
+          <Icon name="trash" :size="14" />清空记录
+        </button>
+      </div>
     </div>
 
     <div class="card folder">
@@ -91,6 +105,11 @@ onBeforeUnmount(stopPolling)
       <span class="path ellipsis" :title="dl.dir">{{ dl.dir || '（未设置）' }}</span>
       <span class="muted">{{ sizeText(dl.bytes) }} · 已完成 {{ dl.done }}</span>
       <button class="pill-btn small ghost" @click="open">打开目录</button>
+    </div>
+
+    <div v-if="dl.paused && active.length" class="card notice paused">
+      <Icon name="pause" :size="15" />
+      <span>队列已暂停：正在下载的那一首会先下完，其余任务停在这里等你点「继续全部」。</span>
     </div>
 
     <div v-if="!dl.ffmpeg" class="card notice">
@@ -164,6 +183,13 @@ onBeforeUnmount(stopPolling)
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+.head-actions {
+  display: flex;
+  gap: 8px;
+}
+.notice.paused {
+  color: var(--accent);
 }
 .card {
   border-radius: 10px;

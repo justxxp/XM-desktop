@@ -10,6 +10,7 @@ export const dl = reactive({
   done: 0,
   active: 0,
   ffmpeg: null as string | null,
+  paused: false,
   loaded: false,
 })
 
@@ -27,6 +28,7 @@ export async function refreshDownloads() {
     dl.done = r.done
     dl.active = r.active
     dl.ffmpeg = r.ffmpeg
+    dl.paused = Boolean(r.paused)
     dl.loaded = true
   } catch {
     // The bridge is gone (app closing); leave the last snapshot on screen.
@@ -82,6 +84,13 @@ export async function clearFinished() {
   const r = await api.downloadClear()
   await refreshDownloads()
   return r.removed
+}
+
+export async function setPaused(paused: boolean) {
+  const r = await api.downloadPause(paused)
+  dl.paused = r.paused
+  if (!paused) startPolling()
+  await refreshDownloads()
 }
 
 export async function openDownloadDir() {

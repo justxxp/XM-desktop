@@ -116,6 +116,7 @@ export const api = {
   downloadList: () => call<DownloadList>('downloadList'),
   downloadRetry: (id: string) => call<{ ok: boolean }>('downloadRetry', { id }),
   downloadRemove: (id: string) => call<{ ok: boolean }>('downloadRemove', { id }),
+  downloadPause: (paused: boolean) => call<{ paused: boolean }>('downloadPause', { paused }),
   downloadClear: () => call<{ removed: number }>('downloadClear'),
   downloadOpenDir: () => call<boolean>('downloadOpenDir'),
   downloadSettings: (patch: { dir?: string; ffmpeg?: string; pace?: string } = {}) =>
