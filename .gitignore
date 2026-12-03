@@ -6,3 +6,5 @@ src-tauri/gen
 # Local screenshots contain third-party album art; keep them out of the repo.
 art/screenshots
 *.log
+# pnpm is a local-only convenience; the project ships an npm lockfile.
+pnpm-lock.yaml

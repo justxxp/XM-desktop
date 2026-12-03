@@ -1,7 +1,14 @@
-fix: guard the download queue against double starts
+fix(ci): stop shipping pnpm-lock.yaml
 
-- downloadRetry refuses a job that is still running or pending; retrying one
-  used to start a second transfer writing the same .part file.
-  The UI only offers retry on failed rows, but the command is reachable.
-- downloadSettings reports an unusable folder in Chinese instead of leaking
-  the raw `os error 5` from create_dir_all.
+tauri-action picks the package manager from the lockfiles present, and a
+stray pnpm-lock.yaml (left over from a local `pnpm add vite`) made it run
+`pnpm tauri build` against a node_modules tree installed by `npm ci`. Every
+platform failed at that step. The project ships package-lock.json only; the
+pnpm lockfile is now ignored.
+
+Also split `npm run build` into `build` (vite) and `typecheck` (vue-tsc), so a
+type error cannot block packaging. vue-tsc 3.3.14 currently crashes on
+muggle-string 0.4.1 (`replaceSourceRange is not a function`), which is a
+dependency-tree problem rather than a source problem.
+
+Bump to 0.1.7.
