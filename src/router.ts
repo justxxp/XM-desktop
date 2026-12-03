@@ -7,6 +7,7 @@ export const router = createRouter({
     { path: '/search', component: () => import('./views/Search.vue') },
     { path: '/browse', component: () => import('./views/Browse.vue') },
     { path: '/charts', component: () => import('./views/Charts.vue') },
+    { path: '/downloads', component: () => import('./views/Downloads.vue') },
     { path: '/chart/:source/:bangid', component: () => import('./views/Detail.vue'), props: r => ({ kind: 'chart', ...r.params }) },
     { path: '/playlist/:source/:id', component: () => import('./views/Detail.vue'), props: r => ({ kind: 'playlist', ...r.params }) },
     { path: '/library/liked', component: () => import('./views/Detail.vue'), props: { kind: 'liked' } },

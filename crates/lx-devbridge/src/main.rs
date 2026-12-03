@@ -21,6 +21,7 @@ fn main() {
     let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(1431);
     let rt = tokio::runtime::Runtime::new().expect("tokio");
     let svc = Arc::new(lx_service::Service::new(dir.into()).expect("service"));
+    svc.init_self();
     rt.block_on(svc.restore());
     let server = Server::http(("127.0.0.1", port)).expect("bind");
     println!("lx-devbridge listening on http://127.0.0.1:{port}");

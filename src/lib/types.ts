@@ -77,3 +77,42 @@ export const SOURCES: Source[] = ['kw', 'kg', 'tx', 'wy', 'mg']
 export const QUALITY_NAMES: Record<Quality, string> = {
   '128k': '标准 128k', '320k': '高品质 320k', flac: '无损 FLAC', flac24bit: 'Hi-Res 24bit',
 }
+
+export type DownloadState = 'pending' | 'running' | 'done' | 'failed'
+
+/** One row in the downloads page; mirrors crates/lx-service/src/download.rs. */
+export interface DownloadJob {
+  id: string
+  songId: string
+  name: string
+  singer: string
+  album: string
+  source: Source
+  quality: Quality
+  state: DownloadState
+  total: number
+  done: number
+  path?: string
+  error?: string
+  created: number
+  ext: string
+  needsFfmpeg?: boolean
+  pic?: string | null
+  song?: MusicInfo
+}
+
+export interface DownloadList {
+  jobs: DownloadJob[]
+  dir: string
+  bytes: number
+  done: number
+  active: number
+  ffmpeg: string | null
+}
+
+export interface DownloadSettings {
+  dir: string
+  ffmpeg: string
+  ffmpegFound: string | null
+  concurrency: number
+}

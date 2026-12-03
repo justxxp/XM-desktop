@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type {
-  BoardItem, BoardListResult, LyricInfo, MusicInfo, Quality, SearchResult, Source, SongListDetail,
-  SongListPage, SongListSort, TagsResult, UserApiInfo, UserApiStatus,
+  BoardItem, BoardListResult, DownloadList, DownloadSettings, LyricInfo, MusicInfo, Quality, SearchResult,
+  Source, SongListDetail, SongListPage, SongListSort, TagsResult, UserApiInfo, UserApiStatus,
 } from './types'
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -111,6 +111,14 @@ export const api = {
   audioCacheInfo: () => call<{ bytes: number; count: number; label: string }>('audioCacheInfo'),
   audioCacheClear: () => call<boolean>('audioCacheClear'),
   audioLocalBase: () => call<string | null>('audioLocalBase'),
+  downloadAdd: (songs: MusicInfo[], quality: Quality) =>
+    call<{ ids: string[]; queued: number }>('downloadAdd', { songs, quality }),
+  downloadList: () => call<DownloadList>('downloadList'),
+  downloadRetry: (id: string) => call<{ ok: boolean }>('downloadRetry', { id }),
+  downloadRemove: (id: string) => call<{ ok: boolean }>('downloadRemove', { id }),
+  downloadClear: () => call<{ removed: number }>('downloadClear'),
+  downloadOpenDir: () => call<boolean>('downloadOpenDir'),
+  downloadSettings: (patch: { dir?: string; ffmpeg?: string } = {}) => call<DownloadSettings>('downloadSettings', patch),
   userApiList: () => call<UserApiInfo[]>('userApiList'),
   userApiStatus: () => call<UserApiStatus>('userApiStatus'),
   userApiImport: (script: string) => call<UserApiInfo>('userApiImport', { script }),

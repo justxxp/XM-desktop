@@ -10,6 +10,31 @@ import Icon from '../components/Icon.vue'
 import Segmented from '../components/Segmented.vue'
 
 const url = ref('')
+const dlDir = ref('')
+const dlFfmpeg = ref('')
+const dlFound = ref<string | null>(null)
+
+async function loadDownload() {
+  try {
+    const s = await api.downloadSettings()
+    dlDir.value = s.dir
+    dlFfmpeg.value = s.ffmpeg
+    dlFound.value = s.ffmpegFound
+  } catch {
+    /* the bridge may not be up yet */
+  }
+}
+
+async function saveDownload() {
+  try {
+    const s = await api.downloadSettings({ dir: dlDir.value, ffmpeg: dlFfmpeg.value })
+    dlDir.value = s.dir
+    dlFound.value = s.ffmpegFound
+    toast('下载设置已保存')
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), 'error', 4000)
+  }
+}
 const busy = ref(false)
 const cacheInfo = ref({ bytes: 0, count: 0, label: '0B' })
 const fileInput = ref<HTMLInputElement>()
@@ -108,6 +133,7 @@ async function clearCache() {
 onMounted(() => {
   void refreshUserApi()
   void refreshCache()
+  void loadDownload()
 })
 </script>
 
@@ -190,6 +216,26 @@ onMounted(() => {
         <span class="label">音频缓存<span class="muted"> · 听过的歌下次走本地，最多约 2 GB</span></span>
         <span class="muted">{{ cacheInfo.count ? `${cacheInfo.label} · ${cacheInfo.count} 首` : '空' }}</span>
         <button class="pill-btn small ghost" :disabled="!cacheInfo.count" @click="clearCache">清除</button>
+      </div>
+    </div>
+
+    <h2 class="group-title">下载</h2>
+    <p class="hint">
+      下载的文件按「歌名 - 歌手」命名，写入歌名、歌手、专辑、封面与歌词。流式音源（m3u8/mpd）需要 FFmpeg，直链不需要。
+    </p>
+    <div class="card">
+      <div class="row">
+        <span class="label">下载目录</span>
+        <input v-model="dlDir" class="text-input" placeholder="默认为系统音乐目录" @keydown.enter="saveDownload" />
+        <button class="pill-btn small ghost" @click="saveDownload">保存</button>
+      </div>
+      <div class="row">
+        <span class="label">FFmpeg<span class="muted"> · 只用于流式音源与写标签</span></span>
+        <span class="muted" :title="dlFound || ''">{{ dlFound ? '已找到' : '未找到' }}</span>
+      </div>
+      <div class="row">
+        <input v-model="dlFfmpeg" class="text-input" placeholder="留空则自动探测（程序目录 / 系统 PATH）" @keydown.enter="saveDownload" />
+        <button class="pill-btn small ghost" @click="saveDownload">保存</button>
       </div>
     </div>
 

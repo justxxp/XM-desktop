@@ -133,6 +133,7 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let svc = Arc::new(Service::new(dir)?);
+            svc.init_self();
             if let Err(e) = svc.start_audio_loopback() {
                 eprintln!("audio loopback: {e:#}");
             }

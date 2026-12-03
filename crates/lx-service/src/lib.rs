@@ -1,6 +1,8 @@
 //! One `call(cmd, args)` entry point used by both the Tauri app and the dev bridge.
 
-mod audiocache;
+pub mod audiocache;
+pub mod download;
+mod tag;
 mod store;
 mod userapi;
 
@@ -39,6 +41,9 @@ pub struct Service {
     /// Loopback HTTP port for `<audio>` on WKWebView (custom schemes are MEDIA_ERR_SRC_NOT_SUPPORTED).
     audio_port: Mutex<Option<u16>>,
     lyric_cache: Mutex<HashMap<String, lx_core::LyricInfo>>,
+    downloads: Arc<download::Downloads>,
+    /// Weak self, so a spawned download task can call music_url.
+    me: std::sync::OnceLock<std::sync::Weak<Service>>,
 }
 
 /// Awaits the same async function on whichever platform crate `$src` names.
@@ -85,14 +90,48 @@ fn to_json<T: serde::Serialize>(v: T) -> Result<Value> {
 impl Service {
     pub fn new(data_dir: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&data_dir)?;
+        let store = Store::new(data_dir.join("store"))?;
+        let downloads = download::Downloads::new(
+            data_dir.join("download"),
+            download::default_music_dir(),
+            download::DEFAULT_CONCURRENCY,
+        )?;
+        // Restore the folder the listener picked last time.
+        if let Ok(v) = store.get("download") {
+            if let Some(d) = v.get("dir").and_then(|x| x.as_str()) {
+                if !d.trim().is_empty() {
+                    let _ = downloads.set_dir(PathBuf::from(d));
+                }
+            }
+        }
         Ok(Self {
-            store: Store::new(data_dir.join("store"))?,
+            store,
             userapis: UserApis::new(data_dir.join("userapi"))?,
             audio: Arc::new(AudioCache::new(data_dir.join("cache").join("audio"))?),
+            downloads: Arc::new(downloads),
+            me: std::sync::OnceLock::new(),
             audio_port: Mutex::new(None),
             data_dir,
             lyric_cache: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Lets download tasks reach `music_url`; call once after wrapping in `Arc`.
+    pub fn init_self(self: &Arc<Self>) {
+        let _ = self.me.set(Arc::downgrade(self));
+    }
+
+    fn me_arc(&self) -> Option<Arc<Service>> {
+        self.me.get().and_then(|w| w.upgrade())
+    }
+
+    /// Path the listener typed in settings, if any.
+    fn ffmpeg_path(&self) -> Option<String> {
+        self.store
+            .get("download")
+            .ok()
+            .and_then(|v| v.get("ffmpeg").and_then(|x| x.as_str()).map(|s| s.to_string()))
+            .filter(|s| !s.trim().is_empty())
     }
 
     /// Starts the preferred custom source, then warms the rest as a fallback pool.
@@ -259,6 +298,93 @@ impl Service {
                 Some(p) => Ok(Value::String(format!("http://127.0.0.1:{p}"))),
                 None => Ok(Value::Null),
             },
+            "downloadAdd" => {
+                let songs: Vec<MusicInfo> = arg(&args, "songs")?;
+                let quality: String = arg_or(&args, "quality", "320k".to_string());
+                if songs.is_empty() {
+                    bail!("没有选中歌曲");
+                }
+                let ids = self.downloads.enqueue(&songs, &quality);
+                match self.me_arc() {
+                    Some(me) => {
+                        for (i, id) in ids.iter().enumerate() {
+                            Service::spawn_job(Arc::clone(&me), id.clone(), songs[i].clone(), quality.clone());
+                        }
+                    }
+                    None => bail!("下载器还没就绪"),
+                }
+                Ok(json!({ "ids": ids, "queued": ids.len() }))
+            }
+            "downloadList" => {
+                let (bytes, done, active) = self.downloads.stats();
+                let dir = self.downloads.dir();
+                let found = download::find_ffmpeg(self.ffmpeg_path().as_deref());
+                Ok(json!({
+                    "jobs": self.downloads.list(),
+                    "dir": dir.to_string_lossy(),
+                    "bytes": bytes,
+                    "done": done,
+                    "active": active,
+                    "ffmpeg": found.map(|p| p.to_string_lossy().into_owned()),
+                }))
+            }
+            "downloadRetry" => {
+                let id: String = arg(&args, "id")?;
+                let job = self.downloads.get(&id).ok_or_else(|| anyhow!("任务不存在"))?;
+                let song = job.song.clone().ok_or_else(|| anyhow!("缺少歌曲信息，无法重试"))?;
+                self.downloads.reset(&id);
+                if let Some(me) = self.me_arc() {
+                    Service::spawn_job(me, id.clone(), song, job.quality.clone());
+                }
+                Ok(json!({ "ok": true }))
+            }
+            "downloadRemove" => {
+                let id: String = arg(&args, "id")?;
+                Ok(json!({ "ok": self.downloads.remove(&id) }))
+            }
+            "downloadClear" => Ok(json!({ "removed": self.downloads.clear_finished() })),
+            "downloadOpenDir" => {
+                let dir = self.downloads.dir();
+                std::fs::create_dir_all(&dir)?;
+                open_folder(&dir)?;
+                Ok(Value::Bool(true))
+            }
+            "downloadSettings" => {
+                let want_read = args.get("dir").is_none() && args.get("ffmpeg").is_none();
+                if want_read {
+                    let custom = self.ffmpeg_path();
+                    let found = download::find_ffmpeg(custom.as_deref());
+                    return Ok(json!({
+                        "dir": self.downloads.dir().to_string_lossy(),
+                        "ffmpeg": custom.unwrap_or_default(),
+                        "ffmpegFound": found.map(|p| p.to_string_lossy().into_owned()),
+                        "concurrency": download::DEFAULT_CONCURRENCY,
+                    }));
+                }
+                if let Some(d) = args.get("dir").and_then(|v| v.as_str()) {
+                    let d = d.trim();
+                    if d.is_empty() {
+                        bail!("下载目录不能为空");
+                    }
+                    self.downloads.set_dir(PathBuf::from(d))?;
+                }
+                let mut cur = self.store.get("download").unwrap_or(Value::Null);
+                if !cur.is_object() {
+                    cur = json!({});
+                }
+                if let Some(f) = args.get("ffmpeg").and_then(|v| v.as_str()) {
+                    cur["ffmpeg"] = json!(f.trim());
+                }
+                cur["dir"] = json!(self.downloads.dir().to_string_lossy());
+                self.store.set("download", &cur)?;
+                let custom = self.ffmpeg_path();
+                let found = download::find_ffmpeg(custom.as_deref());
+                Ok(json!({
+                    "dir": self.downloads.dir().to_string_lossy(),
+                    "ffmpeg": custom.unwrap_or_default(),
+                    "ffmpegFound": found.map(|p| p.to_string_lossy().into_owned()),
+                }))
+            }
             "storeGet" => {
                 let key: String = arg(&args, "key")?;
                 self.store.get(&key)
@@ -489,5 +615,168 @@ fn sniff_image(b: &[u8]) -> &'static str {
         [b'G', b'I', b'F', ..] => "image/gif",
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
         _ => "application/octet-stream",
+    }
+}
+
+/// Opens a folder in the system file manager. `explorer` wants the path as one
+/// argv entry and returns a non-zero code even on success, so only spawn errors count.
+fn open_folder(dir: &std::path::Path) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(dir.as_os_str());
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(dir.as_os_str());
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(dir.as_os_str());
+        c
+    };
+    cmd.spawn().map(drop).map_err(|e| anyhow!("无法打开文件夹：{e}"))
+}
+
+impl Service {
+    /// Lyrics as plain LRC, for embedding. A missing lyric is not an error.
+    async fn lyric_for_tag(&self, song: &MusicInfo) -> Option<String> {
+        let cached = self.lyric_cache.lock().unwrap().get(&song.id).cloned();
+        let info = match cached {
+            Some(l) => Some(l),
+            None => self.fetch_lyric(song).await.ok(),
+        }?;
+        let text = info.lyric.clone();
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+
+    async fn fetch_lyric(&self, song: &MusicInfo) -> Result<lx_core::LyricInfo> {
+        on_source!(song.source.as_str(), lyric(song))
+    }
+
+    fn spawn_job(me: Arc<Service>, id: String, song: MusicInfo, quality: String) {
+        tokio::spawn(async move {
+            let _ = me.run_job(&id, &song, &quality).await;
+        });
+    }
+
+    /// One download: resolve a link, pick a transport, write tags, move it home.
+    ///
+    /// Failures are recorded on the job rather than propagated: the download page
+    /// is the place to look, and a dead link must not take the app down with it.
+    async fn run_job(self: &Arc<Self>, id: &str, song: &MusicInfo, quality: &str) -> Result<()> {
+        let dl = Arc::clone(&self.downloads);
+        let canceled = dl.cancel_flag(id);
+        let _permit = match dl.permit().await {
+            Ok(p) => p,
+            Err(e) => {
+                dl.fail(id, e.to_string());
+                return Ok(());
+            }
+        };
+        if dl.is_canceled(id) {
+            return Ok(());
+        }
+        dl.mark_running(id);
+
+        let got = match self.music_url(song, quality).await {
+            Ok(v) => v,
+            Err(e) => {
+                dl.fail(id, format!("取不到下载链接：{e:#}"));
+                return Ok(());
+            }
+        };
+        let url = got.get("url").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        if url.is_empty() {
+            dl.fail(id, "源返回了空链接".into());
+            return Ok(());
+        }
+
+        let dir = dl.dir();
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            dl.fail(id, format!("无法创建下载目录：{e}"));
+            return Ok(());
+        }
+        // Partial files live in a hidden subfolder so the music library never
+        // shows a half-written track.
+        let tmp_dir = dir.join(".lx-tmp");
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let stem = download::file_stem(&song.name, &song.singer);
+        let id_owned = id.to_string();
+
+        let fetched: Result<(std::path::PathBuf, String)> = if download::is_stream(&url) {
+            let ff = match download::find_ffmpeg(self.ffmpeg_path().as_deref()) {
+                Some(f) => f,
+                None => {
+                    dl.fail_needs_ffmpeg(id, "该音源只提供流式链接（m3u8/mpd），需要 FFmpeg 才能下载".into());
+                    return Ok(());
+                }
+            };
+            let codec = download::probe_codec(&ff, &url).await.unwrap_or_else(|_| "aac".to_string());
+            let ext = download::ext_for_codec(&codec).to_string();
+            let tmp = tmp_dir.join(format!("{id}.{ext}"));
+            let prog = Arc::clone(&dl);
+            let flag = Arc::clone(&canceled);
+            let sid = id_owned.clone();
+            match download::fetch_stream(&ff, &url, &tmp, &codec, &flag, move |done, total| {
+                prog.progress(&sid, done, total)
+            })
+            .await
+            {
+                Ok(()) => Ok((tmp, ext)),
+                Err(e) => Err(e),
+            }
+        } else {
+            let part = tmp_dir.join(format!("{id}.part"));
+            let prog = Arc::clone(&dl);
+            let flag = Arc::clone(&canceled);
+            let sid = id_owned.clone();
+            let mime = download::fetch_to_part(&url, &part, &flag, move |done, total| {
+                prog.progress(&sid, done, total)
+            })
+            .await?;
+            let ext = download::ext_for_mime(&mime).to_string();
+            let named = tmp_dir.join(format!("{id}.{ext}"));
+            std::fs::rename(&part, &named).map_err(|e| anyhow!("无法重命名临时文件：{e}"))?;
+            Ok((named, ext))
+        };
+
+        let (tmp, ext) = match fetched {
+            Ok(v) => v,
+            Err(e) => {
+                dl.fail(id, format!("{e:#}"));
+                return Ok(());
+            }
+        };
+        if dl.is_canceled(id) {
+            let _ = std::fs::remove_file(&tmp);
+            return Ok(());
+        }
+
+        // Tags are best-effort: a file that plays without them still beats a
+        // failed download.
+        if let Some(ff) = download::find_ffmpeg(self.ffmpeg_path().as_deref()) {
+            let lyric = self.lyric_for_tag(song).await;
+            if let Err(e) = crate::tag::write_tags(&ff, &tmp, song, &ext, lyric).await {
+                eprintln!("tag: {e:#}");
+            }
+        }
+
+        let target = dl.reserve_path(&stem, &ext);
+        if let Err(e) = std::fs::rename(&tmp, &target) {
+            dl.release_path(&target);
+            dl.fail(id, format!("无法移动到下载目录：{e}"));
+            return Ok(());
+        }
+        dl.succeed(id, &target, &ext);
+        Ok(())
     }
 }

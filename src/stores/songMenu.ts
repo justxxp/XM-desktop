@@ -1,7 +1,10 @@
 import type { Router } from 'vue-router'
-import type { MusicInfo } from '../lib/types'
+import { QUALITY_NAMES } from '../lib/types'
+import type { MusicInfo, Quality } from '../lib/types'
 import { addToList, createPlaylist, isLiked, library, removeFromList, toggleLike } from './library'
 import { addToQueue, playNext, playSong } from './player'
+import { addDownloads } from './download'
+import { settings } from './settings'
 import { openMenu, toast, type MenuItem } from './ui'
 
 /** Right-click / "…" menu for one or more songs. */
@@ -14,6 +17,14 @@ export function songMenu(
   const one = songs.length === 1 ? songs[0] : null
   const liked = one ? isLiked(one) : false
   const items: MenuItem[] = []
+  const queue = async (q: Quality) => {
+    try {
+      const n = await addDownloads(songs, q)
+      toast(n > 1 ? `已加入下载队列 ${n} 首` : `已开始下载「${songs[0].name}」`)
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error', 4000)
+    }
+  }
   if (one) {
     items.push({ label: '播放', action: () => playSong(one) })
     items.push({ label: '下一首播放', action: () => playNext(one) })
@@ -39,6 +50,15 @@ export function songMenu(
           toast(n ? `已添加到「${l.name}」` : '歌曲已在列表中')
         },
       })),
+    ],
+  })
+  const qualities: Quality[] = ['128k', '320k', 'flac', 'flac24bit']
+  items.push({
+    label: songs.length > 1 ? `下载 ${songs.length} 首` : '下载',
+    children: [
+      { label: `当前音质（${QUALITY_NAMES[settings.quality]}）`, action: () => void queue(settings.quality) },
+      { divider: true, label: '' },
+      ...qualities.map(q => ({ label: QUALITY_NAMES[q], action: () => void queue(q) })),
     ],
   })
   if (opts.listId) {

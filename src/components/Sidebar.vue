@@ -7,6 +7,7 @@ import { debounce } from '../lib/format'
 import { createPlaylist, library } from '../stores/library'
 import { settings, pushHistory } from '../stores/settings'
 import { userApiLabel, userApiState } from '../stores/userapi'
+import { activeCount, dl, refreshDownloads, startPolling } from '../stores/download'
 import Icon from './Icon.vue'
 import TrafficLights from './TrafficLights.vue'
 
@@ -67,6 +68,9 @@ const active = (p: string) => computed(() => route.path === p)
 const isHome = active('/')
 
 onMounted(() => {
+  // The sidebar is always mounted, so it hosts the download poll.
+  void refreshDownloads()
+  startPolling()
   window.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
       e.preventDefault()
@@ -119,6 +123,10 @@ defineExpose({ focus: () => input.value?.focus() })
       <RouterLink to="/" class="item" :class="{ on: isHome }"><Icon name="home" />主页</RouterLink>
       <RouterLink to="/browse" class="item" active-class="on"><Icon name="grid" />歌单广场</RouterLink>
       <RouterLink to="/charts" class="item" active-class="on"><Icon name="chart" />排行榜</RouterLink>
+      <RouterLink to="/downloads" class="item" active-class="on">
+        <Icon name="download" />下载
+        <span v-if="activeCount()" class="badge">{{ activeCount() }}</span>
+      </RouterLink>
 
       <div class="group">资料库</div>
       <RouterLink to="/library/recent" class="item" active-class="on"><Icon name="clock" />最近播放</RouterLink>
@@ -144,6 +152,19 @@ defineExpose({ focus: () => input.value?.focus() })
 </template>
 
 <style scoped>
+.badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
 .sidebar {
   width: var(--sidebar-w);
   flex: none;
