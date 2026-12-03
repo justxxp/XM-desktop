@@ -98,6 +98,9 @@ impl Service {
         )?;
         // Restore the folder the listener picked last time.
         if let Ok(v) = store.get("download") {
+            if let Some(p) = v.get("pace").and_then(|x| x.as_str()) {
+                downloads.set_pace(download::Pace::parse(p));
+            }
             if let Some(d) = v.get("dir").and_then(|x| x.as_str()) {
                 if !d.trim().is_empty() {
                     let _ = downloads.set_dir(PathBuf::from(d));
@@ -325,6 +328,7 @@ impl Service {
                     "bytes": bytes,
                     "done": done,
                     "active": active,
+                    "pace": self.downloads.pace().key(),
                     "ffmpeg": found.map(|p| p.to_string_lossy().into_owned()),
                 }))
             }
@@ -353,7 +357,7 @@ impl Service {
                 Ok(Value::Bool(true))
             }
             "downloadSettings" => {
-                let want_read = args.get("dir").is_none() && args.get("ffmpeg").is_none();
+                let want_read = args.get("dir").is_none() && args.get("ffmpeg").is_none() && args.get("pace").is_none();
                 if want_read {
                     let custom = self.ffmpeg_path();
                     let found = download::find_ffmpeg(custom.as_deref());
@@ -361,6 +365,7 @@ impl Service {
                         "dir": self.downloads.dir().to_string_lossy(),
                         "ffmpeg": custom.unwrap_or_default(),
                         "ffmpegFound": found.map(|p| p.to_string_lossy().into_owned()),
+                        "pace": self.downloads.pace().key(),
                         "concurrency": download::DEFAULT_CONCURRENCY,
                     }));
                 }
@@ -378,6 +383,11 @@ impl Service {
                 if let Some(f) = args.get("ffmpeg").and_then(|v| v.as_str()) {
                     cur["ffmpeg"] = json!(f.trim());
                 }
+                if let Some(p) = args.get("pace").and_then(|v| v.as_str()) {
+                    let pace = download::Pace::parse(p);
+                    self.downloads.set_pace(pace);
+                    cur["pace"] = json!(pace.key());
+                }
                 cur["dir"] = json!(self.downloads.dir().to_string_lossy());
                 self.store.set("download", &cur)?;
                 let custom = self.ffmpeg_path();
@@ -386,6 +396,7 @@ impl Service {
                     "dir": self.downloads.dir().to_string_lossy(),
                     "ffmpeg": custom.unwrap_or_default(),
                     "ffmpegFound": found.map(|p| p.to_string_lossy().into_owned()),
+                    "pace": self.downloads.pace().key(),
                 }))
             }
             "storeGet" => {
@@ -688,6 +699,17 @@ impl Service {
         if dl.is_canceled(id) {
             return Ok(());
         }
+        // Politeness gap: with a playlist queued, one request every few seconds is
+        // what a person listening looks like, as opposed to a burst.
+        let pace = dl.pace();
+        let gap = pace.gap();
+        if gap > Duration::from_millis(0) {
+            tokio::time::sleep(gap).await;
+            if dl.is_canceled(id) {
+                return Ok(());
+            }
+        }
+        let speed = pace.speed(quality);
         dl.mark_running(id);
 
         let got = match self.music_url(song, quality).await {
@@ -729,7 +751,7 @@ impl Service {
             let prog = Arc::clone(&dl);
             let flag = Arc::clone(&canceled);
             let sid = id_owned.clone();
-            match download::fetch_stream(&ff, &url, &tmp, &codec, &flag, move |done, total| {
+            match download::fetch_stream(&ff, &url, &tmp, &codec, pace.read_rate(), &flag, move |done, total| {
                 prog.progress(&sid, done, total)
             })
             .await
@@ -742,7 +764,7 @@ impl Service {
             let prog = Arc::clone(&dl);
             let flag = Arc::clone(&canceled);
             let sid = id_owned.clone();
-            let mime = download::fetch_to_part(&url, &part, &flag, move |done, total| {
+            let mime = download::fetch_to_part(&url, &part, &flag, speed, move |done, total| {
                 prog.progress(&sid, done, total)
             })
             .await?;

@@ -8,6 +8,8 @@ import { SOURCE_NAMES } from '../lib/types'
 import { createPlaylist, deletePlaylist, findList, library, renamePlaylist } from '../stores/library'
 import { playList, shufflePlay, addToQueue } from '../stores/player'
 import { confirmDialog, openMenu, toast } from '../stores/ui'
+import { addDownloads } from '../stores/download'
+import { settings } from '../stores/settings'
 import Cover from '../components/Cover.vue'
 import Icon from '../components/Icon.vue'
 import SongTable from '../components/SongTable.vue'
@@ -107,6 +109,16 @@ async function load(reset: boolean) {
 }
 watch(() => [props.kind, props.source, props.bangid, props.id], () => load(true), { immediate: true })
 
+async function downloadAll() {
+  if (!songs.value.length) return
+  try {
+    const n = await addDownloads(songs.value, settings.quality)
+    toast(`已加入下载队列 ${n} 首，可在侧栏「下载」查看进度`)
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), 'error', 4000)
+  }
+}
+
 function saveToLibrary() {
   const l = createPlaylist(online.value.name || '收藏的歌单', online.value.list)
   toast(`已收藏为播放列表「${l.name}」`)
@@ -174,6 +186,7 @@ onBeforeUnmount(() => io?.disconnect())
           <button class="pill-btn" :disabled="!songs.length" @click="playList(songs, 0)"><Icon name="play" :size="14" />播放</button>
           <button class="pill-btn" :disabled="!songs.length" @click="shufflePlay(songs)"><Icon name="shuffle" :size="15" />随机播放</button>
           <button v-if="!local" class="pill-btn ghost" :disabled="!songs.length" @click="saveToLibrary"><Icon name="plus" :size="14" :stroke="2.2" />收藏</button>
+          <button class="pill-btn ghost" :disabled="!songs.length" @click="downloadAll"><Icon name="download" :size="14" />下载全部</button>
           <button class="round" title="更多" @click="more"><Icon name="ellipsis" :size="18" /></button>
         </div>
       </div>

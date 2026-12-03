@@ -8,3 +8,4 @@ art/screenshots
 *.log
 # pnpm is a local-only convenience; the project ships an npm lockfile.
 pnpm-lock.yaml
+.npmrc

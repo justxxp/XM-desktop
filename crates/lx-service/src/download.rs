@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -27,6 +27,75 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// Two at a time: enough to feel fast without tripping platform rate limits.
 pub const DEFAULT_CONCURRENCY: usize = 2;
+
+/// How hard to lean on the source. The polite presets exist so a whole playlist
+/// can be queued and left overnight: `Real` downloads at roughly the song's own
+/// bitrate, so a 4-minute 320k track takes 4 minutes - the same shape of traffic
+/// the CDN sees when someone plays it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Pace {
+    Fast,
+    Gentle,
+    Real,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Pace::Fast
+    }
+}
+
+impl Pace {
+    pub fn parse(s: &str) -> Pace {
+        match s {
+            "gentle" => Pace::Gentle,
+            "real" => Pace::Real,
+            _ => Pace::Fast,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Pace::Fast => "fast",
+            Pace::Gentle => "gentle",
+            Pace::Real => "real",
+        }
+    }
+
+    /// Bytes per second, 0 = unlimited. `quality` only matters for `Real`.
+    pub fn speed(self, quality: &str) -> u64 {
+        match self {
+            Pace::Fast => 0,
+            Pace::Gentle => 512 * 1024,
+            Pace::Real => match quality {
+                "128k" => 16 * 1024,
+                "320k" => 40 * 1024,
+                "flac" => 130 * 1024,
+                "flac24bit" => 250 * 1024,
+                _ => 40 * 1024,
+            },
+        }
+    }
+
+    /// Pause between tracks, so a queue is not one unbroken stream of requests.
+    pub fn gap(self) -> Duration {
+        match self {
+            Pace::Fast => Duration::from_millis(0),
+            Pace::Gentle => Duration::from_secs(2),
+            Pace::Real => Duration::from_millis(3500),
+        }
+    }
+
+    /// ffmpeg's own rate limiter; 0 means "leave it alone".
+    pub fn read_rate(self) -> f32 {
+        match self {
+            Pace::Fast => 0.0,
+            Pace::Gentle => 2.0,
+            Pace::Real => 1.0,
+        }
+    }
+}
 
 /// Asked before every chunk so a removed job stops writing promptly.
 pub type CancelFlag = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -169,6 +238,7 @@ pub struct Downloads {
     reserved: Mutex<HashSet<String>>,
     canceled: Mutex<HashSet<String>>,
     sem: Arc<Semaphore>,
+    pace: Mutex<Pace>,
     seq: AtomicU64,
 }
 
@@ -198,8 +268,17 @@ impl Downloads {
             reserved: Mutex::new(HashSet::new()),
             canceled: Mutex::new(HashSet::new()),
             sem: Arc::new(Semaphore::new(concurrency.max(1))),
+            pace: Mutex::new(Pace::default()),
             seq: AtomicU64::new(0),
         })
+    }
+
+    pub fn pace(&self) -> Pace {
+        *self.pace.lock().unwrap()
+    }
+
+    pub fn set_pace(&self, pace: Pace) {
+        *self.pace.lock().unwrap() = pace;
     }
 
     pub fn dir(&self) -> PathBuf {
@@ -405,7 +484,7 @@ impl Downloads {
 
 /// Streams `url` into `part`, reporting bytes as they arrive, and returns the
 /// sniffed mime so the caller can pick an extension.
-pub async fn fetch_to_part<F>(url: &str, part: &Path, canceled: &CancelFlag, on_progress: F) -> Result<String>
+pub async fn fetch_to_part<F>(url: &str, part: &Path, canceled: &CancelFlag, speed: u64, on_progress: F) -> Result<String>
 where
     F: Fn(u64, u64),
 {
@@ -446,6 +525,7 @@ where
     }
     let total = resp.content_length().unwrap_or(0);
     let mut file = tokio::fs::File::create(part).await?;
+    let started = Instant::now();
     let mut done: u64 = 0;
     let mut mime = String::from("audio/mpeg");
     let mut first = true;
@@ -491,6 +571,15 @@ where
             bail!("文件超过 1 GB，已跳过");
         }
         file.write_all(&chunk).await?;
+        // Hold the transfer to `speed` bytes/s by sleeping the difference between
+        // what the rate allows and the time already spent. 0 disables it.
+        if speed > 0 {
+            let target = Duration::from_millis(done.saturating_mul(1000) / speed);
+            let elapsed = started.elapsed();
+            if target > elapsed {
+                tokio::time::sleep(target - elapsed).await;
+            }
+        }
         on_progress(done, total);
     }
     file.flush().await?;
@@ -622,6 +711,7 @@ pub async fn fetch_stream<F>(
     url: &str,
     out: &Path,
     codec: &str,
+    rate: f32,
     canceled: &CancelFlag,
     on_progress: F,
 ) -> Result<()>
@@ -635,7 +725,7 @@ where
         "opus" | "vorbis" => "ogg",
         _ => "mp3",
     };
-    let args: Vec<String> = vec![
+    let mut args: Vec<String> = vec![
         "-hide_banner".into(),
         "-loglevel".into(),
         "error".into(),
@@ -645,6 +735,13 @@ where
         lx_core::http::UA_DESKTOP.into(),
         "-headers".into(),
         format!("Referer: {referer}"),
+    ];
+    if rate > 0.0 {
+        // ffmpeg's own throttle: 1.0 = read at realtime, the way a player would.
+        args.push("-readrate".into());
+        args.push(format!("{rate:.2}"));
+    }
+    args.extend([
         "-i".into(),
         url.to_string(),
         "-vn".into(),
@@ -653,7 +750,7 @@ where
         "-f".into(),
         fmt.into(),
         out.to_string_lossy().into_owned(),
-    ];
+    ]);
     let bin = ffmpeg.to_path_buf();
     let (tx, mut rx) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {

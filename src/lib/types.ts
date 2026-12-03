@@ -108,11 +108,16 @@ export interface DownloadList {
   done: number
   active: number
   ffmpeg: string | null
+  pace?: DownloadPace
 }
+
+/** How hard the queue leans on the source. `real` mimics playback speed. */
+export type DownloadPace = 'fast' | 'gentle' | 'real'
 
 export interface DownloadSettings {
   dir: string
   ffmpeg: string
   ffmpegFound: string | null
-  concurrency: number
+  pace: DownloadPace
+  concurrency?: number
 }

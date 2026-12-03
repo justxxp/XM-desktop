@@ -1,0 +1,19 @@
+feat: batch download a playlist at a polite pace
+
+- Detail page gets a "download all" button, so a playlist or chart can be
+  queued in one click; the right-click menu already accepted a multi-song
+  selection
+- three download paces, persisted with the other download settings:
+    fast   - no throttle, back to back
+    gentle - 512 KB/s, 2 s between tracks
+    real   - roughly the song's own bitrate (320k ~ 40 KB/s) and a 3.5 s gap,
+             so a 4-minute track takes 4 minutes, like listening to it
+  The plain fetcher sleeps out the difference between the bytes owed at that
+  rate and the time already spent; ffmpeg streams get -readrate, so HLS
+  sources are paced the same way.
+- fix: Icon.vue was missing a comma, which broke `vite build` and with it
+  every CI build
+- drop a stray _m.txt that slipped into the previous commit, and ignore
+  .npmrc / pnpm-lock.yaml so a local pnpm run cannot leak into CI again
+
+Bump to 0.1.8.

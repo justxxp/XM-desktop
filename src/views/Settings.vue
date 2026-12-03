@@ -13,6 +13,7 @@ const url = ref('')
 const dlDir = ref('')
 const dlFfmpeg = ref('')
 const dlFound = ref<string | null>(null)
+const dlPace = ref<'fast' | 'gentle' | 'real'>('fast')
 
 async function loadDownload() {
   try {
@@ -20,6 +21,7 @@ async function loadDownload() {
     dlDir.value = s.dir
     dlFfmpeg.value = s.ffmpeg
     dlFound.value = s.ffmpegFound
+    dlPace.value = s.pace ?? 'fast'
   } catch {
     /* the bridge may not be up yet */
   }
@@ -27,9 +29,10 @@ async function loadDownload() {
 
 async function saveDownload() {
   try {
-    const s = await api.downloadSettings({ dir: dlDir.value, ffmpeg: dlFfmpeg.value })
+    const s = await api.downloadSettings({ dir: dlDir.value, ffmpeg: dlFfmpeg.value, pace: dlPace.value })
     dlDir.value = s.dir
     dlFound.value = s.ffmpegFound
+    dlPace.value = s.pace ?? 'fast'
     toast('下载设置已保存')
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e), 'error', 4000)
@@ -228,6 +231,14 @@ onMounted(() => {
         <span class="label">下载目录</span>
         <input v-model="dlDir" class="text-input" placeholder="默认为系统音乐目录" @keydown.enter="saveDownload" />
         <button class="pill-btn small ghost" @click="saveDownload">保存</button>
+      </div>
+      <div class="row">
+        <span class="label">下载速度<span class="muted"> · 批量下载时避免被音源限流</span></span>
+        <select v-model="dlPace" class="select" @change="saveDownload">
+          <option value="fast">极速（不限速）</option>
+          <option value="gentle">温和（512 KB/s，间隔 2 秒）</option>
+          <option value="real">真人听歌（按音质码率，间隔 3.5 秒）</option>
+        </select>
       </div>
       <div class="row">
         <span class="label">FFmpeg<span class="muted"> · 只用于流式音源与写标签</span></span>

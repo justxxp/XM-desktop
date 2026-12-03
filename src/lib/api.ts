@@ -118,7 +118,8 @@ export const api = {
   downloadRemove: (id: string) => call<{ ok: boolean }>('downloadRemove', { id }),
   downloadClear: () => call<{ removed: number }>('downloadClear'),
   downloadOpenDir: () => call<boolean>('downloadOpenDir'),
-  downloadSettings: (patch: { dir?: string; ffmpeg?: string } = {}) => call<DownloadSettings>('downloadSettings', patch),
+  downloadSettings: (patch: { dir?: string; ffmpeg?: string; pace?: string } = {}) =>
+    call<DownloadSettings>('downloadSettings', patch),
   userApiList: () => call<UserApiInfo[]>('userApiList'),
   userApiStatus: () => call<UserApiStatus>('userApiStatus'),
   userApiImport: (script: string) => call<UserApiInfo>('userApiImport', { script }),
