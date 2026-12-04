@@ -16,35 +16,47 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  # 日常 main 推送：只编 Windows，快速验证编译，不产生发布物
+  dev-check:
+    if: github.ref_type == 'branch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Frontend build
+        run: npm run build
+      - name: Rust check
+        shell: bash
+        run: cargo check --all
+
+  # tag 推送 / 手动触发：全平台安装包并挂到 draft release
+  release:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: Windows (dev check)
-            os: windows-latest
-            args: ''
-            full: false
           - name: macOS (Apple Silicon)
             os: macos-latest
             args: --target aarch64-apple-darwin
-            full: true
           - name: macOS (Intel)
             os: macos-latest
             args: --target x86_64-apple-darwin
-            full: true
           - name: Windows
             os: windows-latest
             args: ''
-            full: true
           - name: Linux
             os: ubuntu-22.04
             args: ''
-            full: true
-    # 日常 main 推送：只跑 Windows 快速检查；tag / 手动触发：全平台
-    if: >-
-      (matrix.full == true && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')) ||
-      (matrix.full != true && github.ref_type == 'branch')
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -74,8 +86,6 @@ jobs:
         run: npm ci
 
       - uses: tauri-apps/tauri-action@v0
-        # 只有 tag 构建才挂到 release；main 的快速检查不产生发布物
-        if: github.ref_type == 'tag'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
