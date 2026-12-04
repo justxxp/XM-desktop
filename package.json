@@ -1,16 +1,17 @@
 {
   "name": "lx-music-am",
   "private": true,
-  "version": "0.2.9",
+  "version": "0.3.0",
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "vue-tsc --noEmit",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
     "preview": "vite preview",
     "tauri": "tauri",
-    "bridge": "cargo run -p lx-devbridge -- ./.devdata 1431"
+    "bridge": "cargo run -p lx-devbridge -- ./.devdata 1431",
+    "test": "vitest run"
   },
   "dependencies": {
     "@applemusic-like-lyrics/vue": "^0.7.2",
@@ -25,6 +26,7 @@
     "@vitejs/plugin-vue": "^6.1.0",
     "typescript": "^6.0.3",
     "vite": "^8.4.0",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.14"
   }
 }

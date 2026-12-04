@@ -405,6 +405,22 @@ onMounted(() => {
           </select>
         </div>
         <div class="row">
+          <span class="label">弹簧动画<span class="muted"> · 物理弹簧滚动，低配可关</span></span>
+          <input v-model="settings.dlSpring" type="checkbox" class="switch" />
+        </div>
+        <div class="row">
+          <span class="label">隐藏已播放行</span>
+          <input v-model="settings.dlHidePassed" type="checkbox" class="switch" />
+        </div>
+        <div class="row">
+          <span class="label">当前行位置<span class="muted"> · {{ Math.round(settings.dlAlignPos * 100) }}%</span></span>
+          <input v-model.number="settings.dlAlignPos" type="range" min="0.1" max="0.9" step="0.05" class="slider" />
+        </div>
+        <div class="row">
+          <span class="label">逐字渐变宽度<span class="muted"> · {{ settings.dlWordFade }}（0.5=iPad，1=Android）</span></span>
+          <input v-model.number="settings.dlWordFade" type="range" min="0.0001" max="2" step="0.05" class="slider" />
+        </div>
+        <div class="row">
           <span class="label">当前行放大</span>
           <input v-model="settings.dlZoomActive" type="checkbox" class="switch" />
         </div>

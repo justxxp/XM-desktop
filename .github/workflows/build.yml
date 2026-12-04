@@ -32,6 +32,12 @@ jobs:
       - name: Frontend build
         run: npm run build
 
+      # 门禁：类型错误/单测失败直接挡下（v0.2.x 的键名错位、漏 import 都是这类）
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm run test
+
       - uses: tauri-apps/tauri-action@v0
         # 只有 tag 构建才挂到 release；main 的快速检查不产生发布物
         if: github.ref_type == 'tag'

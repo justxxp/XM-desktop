@@ -3,6 +3,7 @@ import { nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Sidebar from './components/Sidebar.vue'
 import TopBar from './components/TopBar.vue'
+import PlayerBar from './components/PlayerBar.vue'
 import NowPlaying from './components/NowPlaying.vue'
 import LyricsView from './components/LyricsView.vue'
 import QueuePanel from './components/QueuePanel.vue'
@@ -83,6 +84,7 @@ onMounted(() => {
           </aside>
         </Transition>
       </div>
+      <PlayerBar />
     </div>
     <NowPlaying />
     <ContextMenu />

@@ -4,6 +4,8 @@ import { api } from '../lib/api'
 import type { Quality, Source } from '../lib/types'
 import { debounce } from '../lib/format'
 
+export const SETTINGS_SCHEMA_VERSION = 2
+
 export interface Settings {
   source: Source
   quality: Quality
@@ -38,6 +40,13 @@ export interface Settings {
   dlDesktopLayer: boolean
   /** 翻译相对当前行的位置 */
   dlTransPos: 'below' | 'above'
+  /** AMLL 参数（对齐 YAQMC 暴露集） */
+  dlSpring: boolean
+  dlHidePassed: boolean
+  dlWordFade: number
+  dlAlignPos: number
+  /** 设置结构版本：字段改名/结构调整走显式迁移，旧数据永久兼容 */
+  schemaVersion: number
 }
 
 export const settings = reactive<Settings>({
@@ -66,13 +75,50 @@ export const settings = reactive<Settings>({
   dlDualColor: true,
   dlDesktopLayer: false,
   dlTransPos: 'below',
+  dlSpring: true,
+  dlHidePassed: false,
+  dlWordFade: 0.5,
+  dlAlignPos: 0.5,
+  schemaVersion: SETTINGS_SCHEMA_VERSION,
 })
+
+/**
+ * 迁移链：每加一段显式迁移，字段改名/删改就不再靠"祈祷旧数据兼容"。
+ * v1（无版本号的存量数据）→ v2：清理已下线的桌面歌词字段 + 映射早期别名。
+ */
+const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {
+  1: s => {
+    if (s.fontSize != null && s.dlFontSize == null) s.dlFontSize = s.fontSize
+    // AMLL 接管后下线的字段
+    for (const k of ['dlDesktopLayer', 'dlMaxLines', 'dlDualColor', 'dlBold', 'dlTransPos', 'dlLineGap', 'dlAlign']) {
+      delete s[k]
+    }
+  },
+}
+
+/** 已知键 = 默认值的所有键：载入时只接受这些键，杜绝脏键污染 */
+const KNOWN_KEYS = Object.keys(settings) as Array<keyof Settings>
+
+/** 纯函数：把任意历史版本的存储数据升级到当前 schema，并只保留已知键 */
+export function migrateSettings(raw: Record<string, unknown>): Record<string, unknown> {
+  let v = typeof raw.schemaVersion === 'number' ? raw.schemaVersion : 1
+  while (v < SETTINGS_SCHEMA_VERSION) {
+    MIGRATIONS[v]?.(raw)
+    v++
+  }
+  const out: Record<string, unknown> = {}
+  for (const k of KNOWN_KEYS) {
+    if (raw[k] !== undefined) out[k] = raw[k]
+  }
+  out.schemaVersion = SETTINGS_SCHEMA_VERSION
+  return out
+}
 
 let loaded = false
 export async function loadSettings() {
   try {
-    const saved = await api.storeGet<Partial<Settings>>('settings')
-    if (saved) Object.assign(settings, saved)
+    const raw = await api.storeGet<Record<string, unknown>>('settings')
+    if (raw) Object.assign(settings, migrateSettings(raw))
   } catch (e) {
     console.warn('settings', e)
   }

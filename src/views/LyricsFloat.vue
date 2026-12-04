@@ -7,6 +7,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LyricPlayer } from '@applemusic-like-lyrics/vue'
+// AMLL 的行定位/字号/颜色全在这份样式里——不导入就是裸 DOM（v0.2.9 空白真凶）
+import '@applemusic-like-lyrics/core/style.css'
+import { api } from '../lib/api'
 import { dlColorOf } from '../lib/lyricColors'
 import { settings } from '../stores/settings'
 
@@ -24,14 +27,23 @@ const playing = ref(false)
 let offs: UnlistenFn[] = []
 const win = getCurrentWindow()
 
-// 本地插值时钟：dl-time 4Hz 校准 + rAF 60fps 插值，AMLL 吃高频 currentTime
+// 本地插值时钟：dl-time 4Hz 校准；rAF 只在播放时跑，暂停即停帧（YAQMC 同款，省 CPU）
 let baseWall = 0
 let baseTime = 0
 let playingFlag = false
 let raf = 0
 function tick() {
-  time.value = playingFlag ? baseTime + (performance.now() - baseWall) : baseTime
+  raf = 0
+  if (!playingFlag) return
+  time.value = baseTime + (performance.now() - baseWall)
   raf = requestAnimationFrame(tick)
+}
+function syncClock() {
+  if (playingFlag && !raf) raf = requestAnimationFrame(tick)
+  if (!playingFlag) {
+    cancelAnimationFrame(raf)
+    raf = 0
+  }
 }
 
 async function applyLock(v: boolean) {
@@ -58,10 +70,13 @@ onMounted(async () => {
       playingFlag = e.payload.playing
       playing.value = playingFlag
       if (!playingFlag) time.value = baseTime
+      syncClock()
     }),
   )
   // 主窗口的解锁按钮（锁定穿透后本窗口收不到鼠标，解锁只能从设置来）
   offs.push(await listen<boolean>('dl-lock', v => applyLock(v.payload)))
+  // 挂载完成后主动要一次当前状态：开窗比 dl-song 慢，不握手就永远空白
+  void import('@tauri-apps/api/event').then(({ emit }) => emit('dl-request')).catch(() => {})
   // 拖动结束后让 Rust 记录窗口位置
   offs.push(await win.onMoved(() => api.lyricsSavePos().catch(() => {})))
   // 配置全量拉取（唯一配置通道）
@@ -71,7 +86,7 @@ onMounted(async () => {
       .catch(() => {})
   }, 2500)
   offs.push(() => clearInterval(poll))
-  raf = requestAnimationFrame(tick)
+  syncClock()
 })
 
 onUnmounted(() => {
@@ -115,11 +130,12 @@ const rootStyle = computed(() => ({
         :playing="playing"
         :disabled="locked"
         align-anchor="center"
-        :align-position="0.5"
-        :enable-spring="true"
+        :align-position="settings.dlAlignPos"
+        :enable-spring="settings.dlSpring"
         :enable-scale="settings.dlZoomActive"
         :enable-blur="settings.lyricBlur"
-        :hide-passed-lines="false"
+        :hide-passed-lines="settings.dlHidePassed"
+        :word-fade-width="settings.dlWordFade"
         :style="amllStyle as never"
       />
     </div>
