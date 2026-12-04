@@ -404,6 +404,21 @@ onMounted(() => {
           </select>
         </div>
         <div class="row">
+          <span class="label">透明度<span class="muted"> · {{ Math.round(settings.dlOpacity * 100) }}%</span></span>
+          <input
+            v-model.number="settings.dlOpacity"
+            type="range"
+            min="0.3"
+            max="1"
+            step="0.05"
+            class="slider"
+          />
+        </div>
+        <div class="row">
+          <span class="label">暂停时隐藏<span class="muted"> · 恢复播放自动显示</span></span>
+          <input v-model="settings.dlPauseHide" type="checkbox" class="switch" />
+        </div>
+        <div class="row">
           <span class="label">对齐</span>
           <select v-model="settings.dlAlign" class="select">
             <option value="left">靠左</option>

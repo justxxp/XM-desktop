@@ -505,3 +505,12 @@ watch(current, () => {
   dlLine = -2
   pushDesktopLine()
 })
+
+// 暂停隐藏（官方 pauseHide）：暂停→隐藏歌词窗，恢复播放→显示
+watch(
+  () => [player.playing, settings.dlPauseHide, settings.desktopLyrics] as const,
+  () => {
+    if (!settings.desktopLyrics || !settings.dlPauseHide) return
+    void api.lyricsShow(player.playing).catch(() => {})
+  },
+)

@@ -114,7 +114,7 @@ async fn lyrics_window_open(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Ser
         let _ = w.show();
         return Ok(());
     }
-    // 上次拖动后记忆的位置
+    // 上次拖动后记忆的位置（lyricsWindow 键）+ 设置里的宽高（settings 键）
     let mut pos: Option<(f64, f64)> = None;
     if let Ok(v) = svc.call("storeGet", serde_json::json!({ "key": "lyricsWindow" })).await {
         if let (Some(x), Some(y)) = (
@@ -124,6 +124,13 @@ async fn lyrics_window_open(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Ser
             pos = Some((x, y));
         }
     }
+    let mut width = 720.0f64;
+    let mut font_size = 24.0f64;
+    if let Ok(v) = svc.call("storeGet", serde_json::json!({ "key": "settings" })).await {
+        width = v.get("dlWidth").and_then(|x| x.as_f64()).unwrap_or(720.0);
+        font_size = v.get("dlFontSize").and_then(|x| x.as_f64()).unwrap_or(24.0);
+    }
+    let height = 70.0 + font_size * 1.6;
     let mut builder = tauri::WebviewWindowBuilder::new(
         &app,
         "lyrics",
@@ -134,9 +141,12 @@ async fn lyrics_window_open(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Ser
     .decorations(false)
     .always_on_top(true)
     .skip_taskbar(true)
-    .resizable(false)
+    // 自由缩放：拖边缘调大小（与锁定穿透互斥；拖主体走 startDragging）
+    .resizable(true)
+    .min_inner_size(400.0, 80.0)
+    .max_inner_size(1100.0, 220.0)
     .shadow(false)
-    .inner_size(720.0, 130.0);
+    .inner_size(width, height);
     if let Some((x, y)) = pos {
         builder = builder.position(x, y);
     }
@@ -181,6 +191,19 @@ fn lyrics_window_save_pos(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Servi
 fn lyrics_window_resize(app: tauri::AppHandle, width: f64, height: f64) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("lyrics") {
         let _ = w.set_size(tauri::LogicalSize::new(width.max(400.0).min(1100.0), height.max(80.0).min(220.0)));
+    }
+    Ok(())
+}
+
+/// 暂停隐藏联动：显示/隐藏歌词窗（窗口已销毁时静默）。
+#[tauri::command]
+fn lyrics_window_show(app: tauri::AppHandle, visible: bool) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("lyrics") {
+        if visible {
+            let _ = w.show();
+        } else {
+            let _ = w.hide();
+        }
     }
     Ok(())
 }
@@ -317,7 +340,8 @@ pub fn run() {
             lyrics_window_close,
             lyrics_window_lock,
             lyrics_window_save_pos,
-            lyrics_window_resize
+            lyrics_window_resize,
+            lyrics_window_show
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

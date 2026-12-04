@@ -19,12 +19,15 @@ export interface Settings {
   searchHistory: string[]
   /** 桌面歌词悬浮窗（第二个 webview，开启才有内存开销） */
   desktopLyrics: boolean
-  /** 桌面歌词样式：字号 / 粗体 / 对齐 / 颜色预设（key 见 lib/lyricColors）/ 窗口宽度 */
+  /** 桌面歌词样式：字号 / 粗体 / 对齐 / 颜色预设（key 见 lib/lyricColors）/ 窗口宽度 / 透明度 / 暂停隐藏 */
   dlFontSize: number
   dlBold: boolean
   dlAlign: 'left' | 'center' | 'right'
   dlColor: string
   dlWidth: number
+  dlOpacity: number
+  /** 暂停时自动隐藏歌词窗（官方 pauseHide） */
+  dlPauseHide: boolean
 }
 
 export const settings = reactive<Settings>({
@@ -46,6 +49,8 @@ export const settings = reactive<Settings>({
   dlAlign: 'center',
   dlColor: 'gold',
   dlWidth: 720,
+  dlOpacity: 1,
+  dlPauseHide: false,
 })
 
 let loaded = false
@@ -68,7 +73,7 @@ watch(settings, save, { deep: true })
 // 桌面歌词样式变更实时推给悬浮窗（悬浮窗自身的 settings 在启动时从 store 恢复，
 // 这里负责「正在运行时的即时生效」）。悬浮窗同样会触发本 watch，但事件载荷一致，无副作用。
 watch(
-  () => [settings.dlFontSize, settings.dlBold, settings.dlAlign, settings.dlColor],
+  () => [settings.dlFontSize, settings.dlBold, settings.dlAlign, settings.dlColor, settings.dlOpacity],
   () => {
     if (!isTauri) return
     import('@tauri-apps/api/event')
@@ -79,6 +84,7 @@ watch(
           dlBold: settings.dlBold,
           dlAlign: settings.dlAlign,
           dlColor: settings.dlColor,
+          dlOpacity: settings.dlOpacity,
         }),
       )
       .catch(() => {})

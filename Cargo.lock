@@ -2350,7 +2350,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lx-core"
-version = "0.2.0"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "hex",
@@ -2367,7 +2367,7 @@ dependencies = [
 
 [[package]]
 name = "lx-devbridge"
-version = "0.2.0"
+version = "0.2.3"
 dependencies = [
  "lx-core",
  "lx-service",
@@ -2378,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "lx-kg"
-version = "0.2.0"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -2389,7 +2389,7 @@ dependencies = [
 
 [[package]]
 name = "lx-kw"
-version = "0.2.0"
+version = "0.2.3"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -2402,7 +2402,7 @@ dependencies = [
 
 [[package]]
 name = "lx-mg"
-version = "0.2.0"
+version = "0.2.3"
 dependencies = [
  "lx-core",
  "tokio",
@@ -2410,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "lx-music-am"
-version = "0.2.0"
+version = "0.2.3"
 dependencies = [
  "lx-core",
  "lx-service",
@@ -2423,7 +2423,7 @@ dependencies = [
 
 [[package]]
 name = "lx-service"
-version = "0.2.0"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "lx-tx"
-version = "0.2.0"
+version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2462,7 +2462,7 @@ dependencies = [
 
 [[package]]
 name = "lx-userapi"
-version = "0.2.0"
+version = "0.2.3"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -2483,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "lx-wy"
-version = "0.2.0"
+version = "0.2.3"
 dependencies = [
  "aes",
  "base64 0.22.1",

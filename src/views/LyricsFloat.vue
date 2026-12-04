@@ -48,12 +48,19 @@ onMounted(async () => {
   )
   // 主窗口的解锁按钮（锁定穿透后本窗口收不到鼠标，解锁只能从设置来）
   offs.push(await listen<boolean>('dl-lock', v => applyLock(v.payload)))
-  // 样式即时生效（字号/粗体/对齐/颜色；键名与 settings 字段一致）
+  // 样式即时生效（字号/粗体/对齐/颜色/透明度；键名与 settings 字段一致）
   offs.push(
-    await listen<{ dlFontSize: number; dlBold: boolean; dlAlign: string; dlColor: string }>('dl-style', v => {
+    await listen<{ dlFontSize: number; dlBold: boolean; dlAlign: string; dlColor: string; dlOpacity: number }>('dl-style', v => {
       Object.assign(settings, v.payload)
     }),
   )
+  // 兜底轮询：事件通道任何一环失灵时，样式也能在 2.5s 内从 store 恢复
+  const poll = setInterval(() => {
+    api.storeGet<Record<string, unknown>>('settings')
+      .then(s => s && Object.assign(settings, s))
+      .catch(() => {})
+  }, 2500)
+  offs.push(() => clearInterval(poll))
   // 拖动结束后让 Rust 记录窗口位置
   offs.push(await win.onMoved(() => api.lyricsSavePos().catch(() => {})))
 })
@@ -64,7 +71,10 @@ const curStyle = computed(() => ({
   fontWeight: settings.dlBold ? 800 : 600,
   color: dlColorOf(settings.dlColor).main,
 }))
-const wrapStyle = computed(() => ({ alignItems: settings.dlAlign === 'left' ? 'flex-start' : settings.dlAlign === 'right' ? 'flex-end' : 'center' }))
+const wrapStyle = computed(() => ({
+  alignItems: settings.dlAlign === 'left' ? 'flex-start' : settings.dlAlign === 'right' ? 'flex-end' : 'center',
+  opacity: Math.min(1, Math.max(0.2, settings.dlOpacity)),
+}))
 
 onUnmounted(() => offs.forEach(off => off()))
 
