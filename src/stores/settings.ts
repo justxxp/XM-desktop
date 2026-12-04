@@ -36,6 +36,8 @@ export interface Settings {
   dlDualColor: boolean
   /** 钉在桌面层（Windows WorkerW，鼠标不可交互；关闭恢复普通窗口） */
   dlDesktopLayer: boolean
+  /** 翻译相对当前行的位置 */
+  dlTransPos: 'below' | 'above'
 }
 
 export const settings = reactive<Settings>({
@@ -63,6 +65,7 @@ export const settings = reactive<Settings>({
   dlZoomActive: true,
   dlDualColor: true,
   dlDesktopLayer: false,
+  dlTransPos: 'below',
 })
 
 let loaded = false

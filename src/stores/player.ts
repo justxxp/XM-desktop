@@ -485,9 +485,10 @@ function pushDesktopLine() {
   }
   if (idx === dlLine) return
   dlLine = idx
-  // 当前行 + 后续 5 行（悬浮窗按自身行数设置与窗口高度取用）
+  // 当前行居中窗口：前 3 行（已播放）+ 当前行 + 后 5 行；悬浮窗按可视行数
+  // 从中取窗口并让下标 3（当前行）尽量居中
   const out: Array<{ t: string; tr: string }> = []
-  for (let i = Math.max(idx, 0); i < lines.length && out.length < 6; i++) {
+  for (let i = Math.max(idx - 3, 0); i < lines.length && out.length < 9; i++) {
     out.push({
       t: lines[i].text,
       tr: settings.showTranslation && lines[i].trans ? lines[i].trans : '',

@@ -426,6 +426,13 @@ onMounted(() => {
           </select>
         </div>
         <div class="row">
+          <span class="label">翻译位置</span>
+          <select v-model="settings.dlTransPos" class="select">
+            <option value="below">当前行下方</option>
+            <option value="above">当前行上方</option>
+          </select>
+        </div>
+        <div class="row">
           <span class="label">当前行放大</span>
           <input v-model="settings.dlZoomActive" type="checkbox" class="switch" />
         </div>

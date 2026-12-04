@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // 桌面歌词悬浮窗（B 架构）：只渲染主窗口推来的行数组，配置全量从 settings store
-// 拉取（启动恢复 + 2.5s 轮询兜底），不再逐键收事件——键名错位类问题从根上铲掉。
-// 多行显示：行数 = min(设置行数, 窗口高度能容纳的行数)，拖窗口高度实时增减。
-// 拖动 = mousedown 上 startDragging；位置由 Rust 侧 onMoved 落盘。
+// 拉取（启动恢复 + 2.5s 轮询兜底），不再逐键收事件。
+// 多行显示：行数 = min(设置行数, 窗口高度能容纳的行数)；当前行尽量居中，
+// 上方保留已播放行（暗色）、下方为即将播放的行。
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -11,6 +11,9 @@ import { dlColorOf } from '../lib/lyricColors'
 import { settings } from '../stores/settings'
 
 interface DlLine { t: string; tr: string }
+
+/** 主窗口推送窗口里当前行的固定下标（前 3 行已播放） */
+const CUR_AT = 3
 
 const lines = ref<DlLine[]>([])
 const title = ref('')
@@ -73,6 +76,7 @@ async function close() {
 }
 
 const mainColor = computed(() => dlColorOf(settings.dlColor).main)
+const playedColor = 'rgba(255, 255, 255, 0.4)'
 const unplayColor = 'rgba(255, 255, 255, 0.55)'
 
 // 窗口高度能容纳几行（含行距），再夹到设置的行数上限
@@ -81,15 +85,24 @@ const visibleCount = computed(() => {
   const cap = Math.max(1, Math.floor((winH.value - 26) / lineH))
   return Math.max(1, Math.min(settings.dlMaxLines, cap))
 })
-const shown = computed(() => lines.value.slice(0, visibleCount.value))
 
-function lineStyle(i: number): Record<string, string | number> {
+// 取行窗口：当前行尽量落在中间（推送窗口内有前 3 行已播放余量可滑动）
+const shown = computed(() => {
+  const n = visibleCount.value
+  if (!lines.value.length) return []
+  const curIdx = Math.min(CUR_AT, lines.value.length - 1)
+  const start = Math.max(0, Math.min(curIdx - Math.floor((n - 1) / 2), lines.value.length - n))
+  return lines.value.slice(start, start + n).map((l, i) => ({ ...l, cur: start + i === curIdx }))
+})
+
+function lineStyle(l: { cur: boolean }): Record<string, string | number> {
   const size = Math.round(settings.dlFontSize)
-  if (i === 0) {
+  if (l.cur) {
     return {
-      fontSize: settings.dlZoomActive ? `${Math.round(size * 1.15)}px` : `${size}px`,
+      fontSize: settings.dlZoomActive ? `${Math.round(size * 1.3)}px` : `${size}px`,
       fontWeight: settings.dlBold ? 800 : 600,
       color: mainColor.value,
+      margin: settings.dlZoomActive ? '4px 0' : '0',
       opacity: Math.min(1, Math.max(0.2, settings.dlOpacity)),
     }
   }
@@ -97,24 +110,29 @@ function lineStyle(i: number): Record<string, string | number> {
     fontSize: `${Math.round(size * 0.78)}px`,
     fontWeight: settings.dlBold ? 700 : 400,
     color: settings.dlDualColor ? unplayColor : mainColor.value,
-    opacity: Math.max(0.25, Math.min(1, Math.max(0.2, settings.dlOpacity)) - i * 0.12),
   }
 }
 
-const wrapStyle = computed(() => ({
-  alignItems: settings.dlAlign === 'left' ? 'flex-start' : settings.dlAlign === 'right' ? 'flex-end' : 'center',
+function playedStyle(l: { cur: boolean }): Record<string, string | number> {
+  return l.cur ? {} : { color: playedColor }
+}
+
+const rootStyle = computed(() => ({
+  textAlign: settings.dlAlign,
+  opacity: Math.min(1, Math.max(0.2, settings.dlOpacity)),
 }))
 </script>
 
 <template>
-  <div class="float" :class="{ locked }" :style="wrapStyle" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
+  <div class="float" :class="{ locked }" :style="rootStyle" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
     <template v-if="!empty">
-      <div v-for="(l, i) in shown" :key="i" class="line" :style="lineStyle(i)">
-        <div class="text">{{ l.t }}</div>
-        <div v-if="i === 0 && l.tr" class="trans">{{ l.tr }}</div>
+      <div v-for="(l, i) in shown" :key="i" class="line" :style="lineStyle(l)">
+        <div v-if="l.cur && l.tr && settings.dlTransPos === 'above'" class="trans">{{ l.tr }}</div>
+        <div class="text" :style="playedStyle(l)">{{ l.t }}</div>
+        <div v-if="l.cur && l.tr && settings.dlTransPos === 'below'" class="trans">{{ l.tr }}</div>
       </div>
     </template>
-    <div v-else class="idle" :style="lineStyle(0)">
+    <div v-else class="idle" :style="lineStyle({ cur: true })">
       {{ title || '洛雪音乐 AM' }}<span v-if="singer" class="singer"> — {{ singer }}</span>
     </div>
     <div v-if="hover && !locked" class="tools" @mousedown.stop>
@@ -147,10 +165,11 @@ const wrapStyle = computed(() => ({
   cursor: not-allowed;
 }
 .line {
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
 }
-.text {
+.text,
+.trans {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -161,11 +180,7 @@ const wrapStyle = computed(() => ({
 .trans {
   font-size: 0.62em;
   margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   color: rgba(255, 255, 255, 0.75);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 .idle {
   white-space: nowrap;
