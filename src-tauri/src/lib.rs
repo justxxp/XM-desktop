@@ -176,6 +176,15 @@ fn lyrics_window_save_pos(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Servi
     Ok(())
 }
 
+/// 样式变化时同步窗口尺寸（宽度随设置，高度随字号）。
+#[tauri::command]
+fn lyrics_window_resize(app: tauri::AppHandle, width: f64, height: f64) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("lyrics") {
+        let _ = w.set_size(tauri::LogicalSize::new(width.max(400.0).min(1100.0), height.max(80.0).min(220.0)));
+    }
+    Ok(())
+}
+
 fn query_param(query: &str, key: &str) -> Option<String> {
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
@@ -307,7 +316,8 @@ pub fn run() {
             lyrics_window_open,
             lyrics_window_close,
             lyrics_window_lock,
-            lyrics_window_save_pos
+            lyrics_window_save_pos,
+            lyrics_window_resize
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -2,10 +2,12 @@
 // 桌面歌词悬浮窗：只渲染主窗口推来的行，自身不解析歌词、不持音频。
 // 拖动 = mousedown 上 startDragging（锁定穿透时不响应鼠标）；
 // 位置由 Rust 侧 onMoved 落盘，锁定状态记在 store 的 lyricsWindow 键。
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { api } from '../lib/api'
+import { dlColorOf } from '../lib/lyricColors'
+import { settings } from '../stores/settings'
 
 const cur = ref('')
 const trans = ref('')
@@ -44,15 +46,25 @@ onMounted(async () => {
       empty.value = e.payload.empty
     }),
   )
+  // 主窗口的解锁按钮（锁定穿透后本窗口收不到鼠标，解锁只能从设置来）
+  offs.push(await listen<boolean>('dl-lock', v => applyLock(v.payload)))
+  // 样式即时生效（字号/粗体/对齐/颜色）
+  offs.push(
+    await listen<{ fontSize: number; bold: boolean; align: string; color: string }>('dl-style', v => {
+      Object.assign(settings, v.payload)
+    }),
+  )
   // 拖动结束后让 Rust 记录窗口位置
   offs.push(await win.onMoved(() => api.lyricsSavePos().catch(() => {})))
-  try {
-    const saved = await api.storeGet<{ locked?: boolean }>('lyricsWindow')
-    if (saved?.locked) await applyLock(true)
-  } catch {
-    /* 主窗口未就绪也无妨 */
-  }
 })
+
+// 样式全部来自共享 settings store（启动时从 store 恢复 + dl-style 事件热更）
+const curStyle = computed(() => ({
+  fontSize: `${Math.round(settings.dlFontSize)}px`,
+  fontWeight: settings.dlBold ? 800 : 600,
+  color: dlColorOf(settings.dlColor).main,
+}))
+const wrapStyle = computed(() => ({ alignItems: settings.dlAlign === 'left' ? 'flex-start' : settings.dlAlign === 'right' ? 'flex-end' : 'center' }))
 
 onUnmounted(() => offs.forEach(off => off()))
 
@@ -62,10 +74,6 @@ function onDragStart() {
 
 async function toggleLock() {
   await applyLock(!locked.value)
-  try {
-    const saved = (await api.storeGet<Record<string, unknown>>('lyricsWindow')) ?? {}
-    await api.storeSet('lyricsWindow', { ...saved, locked: locked.value })
-  } catch {}
 }
 
 async function close() {
@@ -74,15 +82,15 @@ async function close() {
 </script>
 
 <template>
-  <div class="float" :class="{ locked }" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
+  <div class="float" :class="{ locked }" :style="wrapStyle" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
     <template v-if="!empty">
-      <div class="cur-row">
+      <div class="cur-row" :style="curStyle">
         <span class="cur">{{ cur }}</span>
         <span v-if="trans" class="trans">{{ trans }}</span>
       </div>
       <div class="next">{{ next }}</div>
     </template>
-    <div v-else class="idle">
+    <div v-else class="idle" :style="curStyle">
       {{ title || '洛雪音乐 AM' }}<span v-if="singer" class="singer"> — {{ singer }}</span>
     </div>
     <div v-if="hover && !locked" class="tools" @mousedown.stop>

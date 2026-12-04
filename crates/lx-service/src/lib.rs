@@ -178,8 +178,16 @@ impl Service {
         if let Ok(v) = self.store.get("download") {
             Self::apply_download_config(&self.downloads, &v);
         }
-        // 音源运行时按导入后的清单重启
-        self.userapis.restore().await;
+        // 音源运行时重启放后台：脚本 init 可能做网络请求（真机实录：卡住导入几十秒无响应），
+        // 摘要先返回给 UI，源加载完自动可用。
+        if let Some(me) = self.me.get().and_then(|w| w.upgrade()) {
+            tokio::spawn(async move {
+                me.userapis.restore().await;
+                eprintln!("import: 源运行时已按导入清单重启");
+            });
+        } else {
+            self.userapis.restore().await;
+        }
         Ok(json!({ "storeKeys": n_keys, "sources": n_sources }))
     }
 

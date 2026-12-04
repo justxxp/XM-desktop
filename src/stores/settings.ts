@@ -1,4 +1,5 @@
 import { reactive, watch } from 'vue'
+import { isTauri } from '../lib/api'
 import { api } from '../lib/api'
 import type { Quality, Source } from '../lib/types'
 import { debounce } from '../lib/format'
@@ -18,6 +19,12 @@ export interface Settings {
   searchHistory: string[]
   /** 桌面歌词悬浮窗（第二个 webview，开启才有内存开销） */
   desktopLyrics: boolean
+  /** 桌面歌词样式：字号 / 粗体 / 对齐 / 颜色预设（key 见 lib/lyricColors）/ 窗口宽度 */
+  dlFontSize: number
+  dlBold: boolean
+  dlAlign: 'left' | 'center' | 'right'
+  dlColor: string
+  dlWidth: number
 }
 
 export const settings = reactive<Settings>({
@@ -34,6 +41,11 @@ export const settings = reactive<Settings>({
   repeat: 'all',
   searchHistory: [],
   desktopLyrics: false,
+  dlFontSize: 24,
+  dlBold: true,
+  dlAlign: 'center',
+  dlColor: 'gold',
+  dlWidth: 720,
 })
 
 let loaded = false
@@ -52,6 +64,25 @@ const save = debounce(() => {
   if (loaded) api.storeSet('settings', settings).catch(() => {})
 }, 400)
 watch(settings, save, { deep: true })
+
+// 桌面歌词样式变更实时推给悬浮窗（悬浮窗自身的 settings 在启动时从 store 恢复，
+// 这里负责「正在运行时的即时生效」）。悬浮窗同样会触发本 watch，但事件载荷一致，无副作用。
+watch(
+  () => [settings.dlFontSize, settings.dlBold, settings.dlAlign, settings.dlColor],
+  () => {
+    if (!isTauri) return
+    import('@tauri-apps/api/event')
+      .then(({ emit }) =>
+        emit('dl-style', {
+          fontSize: settings.dlFontSize,
+          bold: settings.dlBold,
+          align: settings.dlAlign,
+          color: settings.dlColor,
+        }),
+      )
+      .catch(() => {})
+  },
+)
 
 const media = window.matchMedia('(prefers-color-scheme: dark)')
 export function applyTheme() {

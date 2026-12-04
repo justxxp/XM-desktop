@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { emit } from '@tauri-apps/api/event'
 import { api, isWebUrl, openExternal } from '../lib/api'
+import { DL_COLORS } from '../lib/lyricColors'
 import type { Quality, Source } from '../lib/types'
 import { QUALITY_NAMES, SOURCES, SOURCE_NAMES } from '../lib/types'
 import { settings } from '../stores/settings'
@@ -69,6 +71,26 @@ async function toggleDesktopLyrics() {
     toast(e instanceof Error ? e.message : String(e), 'error', 4000)
   } finally {
     busyLyrics.value = false
+  }
+}
+
+// 锁定穿透后悬浮窗收不到鼠标，解锁只能从主窗口来
+async function unlockLyrics() {
+  try {
+    await api.lyricsLock(false)
+    await emit('dl-lock', false)
+    toast('已解锁，可以拖动了')
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), 'error', 4000)
+  }
+}
+
+// 字号/宽度变化同步窗口尺寸（宽度+高度随字号），文字样式由 dl-style 事件热更
+async function applyLyricsSize() {
+  try {
+    await api.lyricsResize(settings.dlWidth, Math.round(70 + settings.dlFontSize * 1.6))
+  } catch {
+    /* 窗口未开时静默 */
   }
 }
 
@@ -346,11 +368,59 @@ onMounted(() => {
           @change="toggleDesktopLyrics"
         />
       </div>
-      <div class="row" v-if="settings.desktopLyrics">
-        <span class="hint" style="flex: 1">
-          歌词窗口可拖动，位置自动记忆；右下角 🔒 可锁定为点击穿透（防误点，解锁需回到这里关掉开关再开）。
-        </span>
-      </div>
+      <template v-if="settings.desktopLyrics">
+        <div class="row">
+          <span class="label">解锁悬浮窗<span class="muted"> · 锁定（鼠标穿透）后从这里解锁</span></span>
+          <button class="pill-btn small ghost" @click="unlockLyrics">解锁</button>
+        </div>
+        <div class="row">
+          <span class="label">字号<span class="muted"> · {{ settings.dlFontSize }}px</span></span>
+          <input
+            v-model.number="settings.dlFontSize"
+            type="range"
+            min="16"
+            max="48"
+            step="2"
+            class="slider"
+            @change="applyLyricsSize"
+          />
+        </div>
+        <div class="row">
+          <span class="label">宽度<span class="muted"> · {{ settings.dlWidth }}px</span></span>
+          <input
+            v-model.number="settings.dlWidth"
+            type="range"
+            min="400"
+            max="1100"
+            step="20"
+            class="slider"
+            @change="applyLyricsSize"
+          />
+        </div>
+        <div class="row">
+          <span class="label">颜色</span>
+          <select v-model="settings.dlColor" class="select" @change="undefined">
+            <option v-for="c in DL_COLORS" :key="c.key" :value="c.key">{{ c.name }}</option>
+          </select>
+        </div>
+        <div class="row">
+          <span class="label">对齐</span>
+          <select v-model="settings.dlAlign" class="select">
+            <option value="left">靠左</option>
+            <option value="center">居中</option>
+            <option value="right">靠右</option>
+          </select>
+        </div>
+        <div class="row">
+          <span class="label">粗体</span>
+          <input v-model="settings.dlBold" type="checkbox" class="switch" />
+        </div>
+        <div class="row">
+          <span class="hint" style="flex: 1">
+            歌词窗口可拖动，位置自动记忆；🔒 锁定为鼠标穿透（防误点），锁定后用上面的「解锁」按钮恢复。
+          </span>
+        </div>
+      </template>
     </div>
 
     <h2 class="group-title">数据</h2>
