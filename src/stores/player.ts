@@ -1,4 +1,5 @@
 import { computed, reactive, watch } from 'vue'
+import { emit } from '@tauri-apps/api/event'
 import { api, img, isTauri, playSrc } from '../lib/api'
 import { byPlayable, notePlayable, pickAlts, searchAll } from '../lib/aggregate'
 import { buildLyric, type LyricLine } from '../lib/lyric'
@@ -455,3 +456,38 @@ const saveQueue = debounce(() => {
 // A string key so the watcher only fires when one of these actually changes,
 // not on every timeupdate (which would keep resetting the debounce).
 watch(() => `${player.queue.length}:${player.index}:${Math.floor(player.time / 5)}`, saveQueue)
+
+// ---- desktop lyrics: push the active line to the float window ----------------
+// The main window owns the <audio> element and the parsed lines, so it is the
+// single source of truth; the lyrics window only renders what arrives here.
+
+let dlLine = -2
+function pushDesktopLine() {
+  if (!settings.desktopLyrics) return
+  const lines = player.lyric.lines
+  const t = player.time
+  let idx = -1
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].time <= t + 0.02) idx = i
+    else break
+  }
+  if (idx === dlLine) return
+  dlLine = idx
+  const cur = idx >= 0 && lines[idx] ? lines[idx] : null
+  const nxt = idx >= 0 && lines[idx + 1] ? lines[idx + 1] : null
+  void emit('dl-line', {
+    cur: cur?.text ?? '',
+    trans: cur?.trans && settings.showTranslation ? cur.trans : '',
+    next: nxt?.text ?? '',
+    title: current.value?.name ?? '',
+    singer: current.value?.singer ?? '',
+    empty: !lines.length,
+  }).catch(() => {})
+}
+
+// timeupdate 粒度足够行级推进；切歌重置行号让首行立即推送
+watch(() => [player.time, player.lyric.lines, settings.desktopLyrics, settings.showTranslation], pushDesktopLine)
+watch(current, () => {
+  dlLine = -2
+  pushDesktopLine()
+})

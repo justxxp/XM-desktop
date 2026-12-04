@@ -39,4 +39,20 @@ impl Store {
         std::fs::rename(tmp, path)?;
         Ok(())
     }
+
+    /// All persisted keys (skips temp files). Used by export/import of user data.
+    pub fn keys(&self) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.ends_with(".json") || name.starts_with('.') {
+                continue;
+            }
+            out.push(name.trim_end_matches(".json").to_string());
+        }
+        out.sort();
+        Ok(out)
+    }
 }

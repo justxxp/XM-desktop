@@ -64,6 +64,118 @@ fn open_url(url: String) -> Result<(), String> {
     cmd.arg(url).spawn().map(drop).map_err(|e| format!("无法打开浏览器：{e}"))
 }
 
+/// 导出用户数据（设置/歌单/最近播放/音源）到 JSON 文件。对话框阻塞在
+/// spawn_blocking 里，不占异步运行时。
+#[tauri::command]
+async fn export_data(svc: tauri::State<'_, Arc<Service>>) -> Result<String, String> {
+    let payload = svc.export_payload().map_err(|e| format!("{e:#}"))?;
+    let bytes = serde_json::to_vec_pretty(&payload).map_err(|e| format!("序列化失败：{e}"))?;
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let path = rfd::FileDialog::new()
+            .set_title("导出用户数据")
+            .add_filter("LX-AM 备份 (json)", &["json"])
+            .set_file_name("lx-am-backup.json")
+            .save_file();
+        match path {
+            Some(p) => std::fs::write(&p, &bytes)
+                .map(|_| p.to_string_lossy().into_owned())
+                .map_err(|e| format!("写入失败：{e}")),
+            None => Err("已取消".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| format!("任务失败：{e}"))?;
+    res
+}
+
+/// 从备份 JSON 恢复用户数据：设置/歌单/音源（音源按内容去重，已存在的跳过）。
+#[tauri::command]
+async fn import_data(svc: tauri::State<'_, Arc<Service>>) -> Result<Value, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("导入用户数据")
+            .add_filter("LX-AM 备份 (json)", &["json"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| format!("任务失败：{e}"))?;
+    let Some(path) = picked else {
+        return Err("已取消".into());
+    };
+    let raw = std::fs::read(&path).map_err(|e| format!("读取失败：{e}"))?;
+    let payload: Value = serde_json::from_slice(&raw).map_err(|e| format!("不是有效的备份 JSON：{e}"))?;
+    svc.import_payload(&payload).await.map_err(|e| format!("{e:#}"))
+}
+
+/// 打开桌面歌词悬浮窗（透明、置顶、不进任务栏）。已存在则显示。
+#[tauri::command]
+async fn lyrics_window_open(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Service>>) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("lyrics") {
+        let _ = w.show();
+        return Ok(());
+    }
+    // 上次拖动后记忆的位置
+    let mut pos: Option<(f64, f64)> = None;
+    if let Ok(v) = svc.call("storeGet", serde_json::json!({ "key": "lyricsWindow" })).await {
+        if let (Some(x), Some(y)) = (
+            v.get("x").and_then(|v| v.as_f64()),
+            v.get("y").and_then(|v| v.as_f64()),
+        ) {
+            pos = Some((x, y));
+        }
+    }
+    let mut builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        "lyrics",
+        tauri::WebviewUrl::App("index.html#/lyrics-float".into()),
+    )
+    .title("桌面歌词")
+    .transparent(true)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .inner_size(720.0, 130.0);
+    if let Some((x, y)) = pos {
+        builder = builder.position(x, y);
+    }
+    builder.build().map_err(|e| format!("创建桌面歌词窗口失败：{e}"))?;
+    Ok(())
+}
+
+/// 关闭桌面歌词窗口（销毁，归还内存）。
+#[tauri::command]
+fn lyrics_window_close(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("lyrics") {
+        w.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 锁定/解锁点击穿透：锁定后鼠标事件直接穿到下层窗口，歌词不被误点。
+#[tauri::command]
+fn lyrics_window_lock(app: tauri::AppHandle, lock: bool) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("lyrics") {
+        w.set_ignore_cursor_events(lock).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 拖动结束后的位置记忆（歌词窗口在 onMoved 里调用）。
+#[tauri::command]
+fn lyrics_window_save_pos(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Service>>) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("lyrics") {
+        if let Ok(pos) = w.outer_position() {
+            let _ = svc.call(
+                "storeSet",
+                serde_json::json!({ "key": "lyricsWindow", "value": { "x": pos.x, "y": pos.y } }),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn query_param(query: &str, key: &str) -> Option<String> {
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
@@ -187,7 +299,16 @@ pub fn run() {
                 hide_to_menu_bar(&window.app_handle());
             }
         })
-        .invoke_handler(tauri::generate_handler![call, open_url])
+        .invoke_handler(tauri::generate_handler![
+            call,
+            open_url,
+            export_data,
+            import_data,
+            lyrics_window_open,
+            lyrics_window_close,
+            lyrics_window_lock,
+            lyrics_window_save_pos
+        ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, _event| {

@@ -16,6 +16,8 @@ export interface Settings {
   shuffle: boolean
   repeat: 'off' | 'all' | 'one'
   searchHistory: string[]
+  /** 桌面歌词悬浮窗（第二个 webview，开启才有内存开销） */
+  desktopLyrics: boolean
 }
 
 export const settings = reactive<Settings>({
@@ -31,6 +33,7 @@ export const settings = reactive<Settings>({
   shuffle: false,
   repeat: 'all',
   searchHistory: [],
+  desktopLyrics: false,
 })
 
 let loaded = false

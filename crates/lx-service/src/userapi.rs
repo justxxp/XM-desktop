@@ -271,6 +271,34 @@ impl UserApis {
         Ok(UserApiInfo { script: String::new(), ..info })
     }
 
+    /// All imported sources with their compressed scripts — the export payload.
+    pub fn export_all(&self) -> Result<Vec<UserApiInfo>> {
+        Ok(self.list.lock().unwrap().clone())
+    }
+
+    /// Bulk import for user-data restore. Skips entries whose compressed script
+    /// is already present (dedupe by content), and entries without a script.
+    /// Returns how many were actually imported; the caller restarts runtimes.
+    pub fn import_all(&self, items: &[UserApiInfo]) -> Result<usize> {
+        let mut n = 0;
+        for item in items {
+            if item.script.is_empty() {
+                continue;
+            }
+            let script = match inflate(&item.script) {
+                Ok(s) => s,
+                Err(e) => return Err(e),
+            };
+            match self.import_sync(&script) {
+                Ok(_) => n += 1,
+                // 同内容去重失败是预期路径，不是错误
+                Err(e) if e.to_string().contains("相同") => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(n)
+    }
+
     fn import_sync(&self, script: &str) -> Result<UserApiInfo> {
         let meta = parse_script_info(script)?;
         let stored = deflate(script);

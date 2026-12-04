@@ -14,6 +14,7 @@ export const router = createRouter({
     { path: '/library/recent', component: () => import('./views/Detail.vue'), props: { kind: 'recent' } },
     { path: '/library/list/:id', component: () => import('./views/Detail.vue'), props: r => ({ kind: 'list', ...r.params }) },
     { path: '/settings', component: () => import('./views/Settings.vue') },
+    { path: '/lyrics-float', component: () => import('./views/LyricsFloat.vue') },
     { path: '/:p(.*)*', redirect: '/' },
   ],
 })

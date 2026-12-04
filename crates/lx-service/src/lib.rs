@@ -98,23 +98,7 @@ impl Service {
         )?;
         // Restore the folder the listener picked last time.
         if let Ok(v) = store.get("download") {
-            if let Some(p) = v.get("pace").and_then(|x| x.as_str()) {
-                downloads.set_pace(download::Pace::parse(p));
-            }
-            if let Some(d) = v.get("dir").and_then(|x| x.as_str()) {
-                if !d.trim().is_empty() {
-                    let _ = downloads.set_dir(PathBuf::from(d));
-                }
-            }
-            if let Some(n) = v.get("parallel").and_then(|x| x.as_u64()) {
-                downloads.set_concurrency(n as usize);
-            }
-            if let Some(f) = v.get("fileName").and_then(|x| x.as_str()) {
-                downloads.set_file_name_template(download::FileNameTemplate::parse(f));
-            }
-            if let Some(b) = v.get("skipExisting").and_then(|x| x.as_bool()) {
-                downloads.set_skip_existing(b);
-            }
+            Self::apply_download_config(&downloads, &v);
         }
         Ok(Self {
             store,
@@ -131,6 +115,72 @@ impl Service {
     /// Lets download tasks reach `music_url`; call once after wrapping in `Arc`.
     pub fn init_self(self: &Arc<Self>) {
         let _ = self.me.set(Arc::downgrade(self));
+    }
+
+    /// 把 store「download」键重放到 Downloads 状态（new 与导入共用）。
+    fn apply_download_config(downloads: &download::Downloads, v: &Value) {
+        if let Some(p) = v.get("pace").and_then(|x| x.as_str()) {
+            downloads.set_pace(download::Pace::parse(p));
+        }
+        if let Some(d) = v.get("dir").and_then(|x| x.as_str()) {
+            if !d.trim().is_empty() {
+                let _ = downloads.set_dir(PathBuf::from(d));
+            }
+        }
+        if let Some(n) = v.get("parallel").and_then(|x| x.as_u64()) {
+            downloads.set_concurrency(n as usize);
+        }
+        if let Some(f) = v.get("fileName").and_then(|x| x.as_str()) {
+            downloads.set_file_name_template(download::FileNameTemplate::parse(f));
+        }
+        if let Some(b) = v.get("skipExisting").and_then(|x| x.as_bool()) {
+            downloads.set_skip_existing(b);
+        }
+    }
+
+    /// 全量用户数据（设置/歌单/最近播放等 store 键 + 音源脚本）→ 备份 JSON。
+    pub fn export_payload(&self) -> Result<Value> {
+        let mut store = serde_json::Map::new();
+        for key in self.store.keys()? {
+            if let Ok(v) = self.store.get(&key) {
+                if !v.is_null() {
+                    store.insert(key, v);
+                }
+            }
+        }
+        Ok(json!({
+            "app": "lx-am",
+            "schema": 1,
+            "exportedAt": lx_core::util::now_ms(),
+            "store": Value::Object(store),
+            "sources": self.userapis.export_all()?,
+        }))
+    }
+
+    /// 导入备份：写回 store 键、去重导入音源并重启运行时、重放下载设置。
+    /// 返回摘要（键数 / 新导入的源数）。
+    pub async fn import_payload(&self, payload: &Value) -> Result<Value> {
+        if payload.get("app").and_then(|v| v.as_str()) != Some("lx-am") {
+            bail!("不是 lx-am 的备份文件");
+        }
+        let empty_map = serde_json::Map::new();
+        let store_obj = payload.get("store").and_then(|v| v.as_object()).unwrap_or(&empty_map);
+        let mut n_keys = 0usize;
+        for (k, v) in store_obj {
+            self.store.set(k, v)?;
+            n_keys += 1;
+        }
+        let sources: Vec<userapi::UserApiInfo> = payload
+            .get("sources")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let n_sources = self.userapis.import_all(&sources)?;
+        if let Ok(v) = self.store.get("download") {
+            Self::apply_download_config(&self.downloads, &v);
+        }
+        // 音源运行时按导入后的清单重启
+        self.userapis.restore().await;
+        Ok(json!({ "storeKeys": n_keys, "sources": n_sources }))
     }
 
     fn me_arc(&self) -> Option<Arc<Service>> {

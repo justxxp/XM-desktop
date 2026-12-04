@@ -18,3 +18,4 @@ lx-service.workspace = true
 lx-core.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+rfd = "0.15"

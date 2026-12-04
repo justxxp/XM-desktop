@@ -56,7 +56,9 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="app">
+  <!-- 桌面歌词悬浮窗：无侧栏无顶栏的裸布局，窗口本身透明 -->
+  <RouterView v-if="route.path.startsWith('/lyrics-float')" />
+  <div v-else class="app">
     <Sidebar />
     <div class="main">
       <TopBar />

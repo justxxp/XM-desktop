@@ -55,6 +55,51 @@ async function saveDownload() {
   }
 }
 const busy = ref(false)
+const busyData = ref(false)
+const busyLyrics = ref(false)
+
+// 桌面歌词开关：开=建悬浮窗，关=销毁窗口归还内存
+async function toggleDesktopLyrics() {
+  busyLyrics.value = true
+  try {
+    if (settings.desktopLyrics) await api.lyricsOpen()
+    else await api.lyricsClose()
+  } catch (e) {
+    settings.desktopLyrics = false
+    toast(e instanceof Error ? e.message : String(e), 'error', 4000)
+  } finally {
+    busyLyrics.value = false
+  }
+}
+
+async function doExport() {
+  busyData.value = true
+  try {
+    const path = await api.exportData()
+    toast(`已导出到 ${path}`)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    if (msg !== '已取消') toast(msg, 'error', 4000)
+  } finally {
+    busyData.value = false
+  }
+}
+
+async function doImport() {
+  const ok = await confirmDialog('导入会覆盖现有设置与歌单（音源按内容去重），继续？', { okLabel: '导入' })
+  if (!ok) return
+  busyData.value = true
+  try {
+    const r = await api.importData()
+    toast(`已导入 ${r.storeKeys} 项数据与 ${r.sources} 个音源；部分设置重启应用后完全生效`)
+    await loadDownload()
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    if (msg !== '已取消') toast(msg, 'error', 4000)
+  } finally {
+    busyData.value = false
+  }
+}
 const cacheInfo = ref({ bytes: 0, count: 0, label: '0B' })
 const fileInput = ref<HTMLInputElement>()
 const showLogs = ref(false)
@@ -286,6 +331,40 @@ onMounted(() => {
       <div class="row">
         <input v-model="dlFfmpeg" class="text-input" placeholder="留空则自动探测（程序目录 / 系统 PATH）" @keydown.enter="saveDownload" />
         <button class="pill-btn small ghost" @click="saveDownload">保存</button>
+      </div>
+    </div>
+
+    <h2 class="group-title">桌面歌词</h2>
+    <div class="card">
+      <div class="row">
+        <span class="label">桌面歌词<span class="muted"> · 独立悬浮窗，默认关闭（开启约占 30–60MB 内存，关闭即释放）</span></span>
+        <input
+          v-model="settings.desktopLyrics"
+          type="checkbox"
+          class="switch"
+          :disabled="busyLyrics"
+          @change="toggleDesktopLyrics"
+        />
+      </div>
+      <div class="row" v-if="settings.desktopLyrics">
+        <span class="hint" style="flex: 1">
+          歌词窗口可拖动，位置自动记忆；右下角 🔒 可锁定为点击穿透（防误点，解锁需回到这里关掉开关再开）。
+        </span>
+      </div>
+    </div>
+
+    <h2 class="group-title">数据</h2>
+    <p class="hint">
+      备份与恢复「设置、歌单（我喜欢的/自建歌单/最近播放）、音源」。导入时同名文件覆盖，音源按内容去重；部分设置重启应用后完全生效。
+    </p>
+    <div class="card">
+      <div class="row">
+        <span class="label">导出用户数据</span>
+        <button class="pill-btn small ghost" :disabled="busyData" @click="doExport">{{ busyData ? '导出中…' : '导出到文件…' }}</button>
+      </div>
+      <div class="row">
+        <span class="label">导入用户数据<span class="muted"> · 会覆盖现有设置与歌单</span></span>
+        <button class="pill-btn small ghost" :disabled="busyData" @click="doImport">{{ busyData ? '导入中…' : '从文件导入…' }}</button>
       </div>
     </div>
 

@@ -129,6 +129,12 @@ export const api = {
   userApiActivate: (id: string | null) => call<UserApiStatus>('userApiActivate', { id }),
   storeGet: <T>(key: string) => call<T | null>('storeGet', { key }),
   storeSet: (key: string, value: unknown) => call<boolean>('storeSet', { key, value }),
+  exportData: () => call<string>('exportData'),
+  importData: () => call<{ storeKeys: number; sources: number }>('importData'),
+  lyricsOpen: () => call<boolean>('lyrics_window_open'),
+  lyricsClose: () => call<boolean>('lyrics_window_close'),
+  lyricsLock: (lock: boolean) => call<boolean>('lyrics_window_lock', { lock }),
+  lyricsSavePos: () => call<boolean>('lyrics_window_save_pos'),
 }
 
 /** Tiny in-memory cache for browse pages so going back is instant. */
