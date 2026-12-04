@@ -464,6 +464,20 @@ watch(() => `${player.queue.length}:${player.index}:${Math.floor(player.time / 5
 let dlLine = -2
 function pushDesktopLine() {
   if (!settings.desktopLyrics) return
+  // 队列空/播放结束：清空悬浮窗，别让最后一行永远挂在桌面上
+  if (!current.value) {
+    if (dlLine === -3) return
+    dlLine = -3
+    void emit('dl-line', {
+      cur: '',
+      trans: '',
+      next: '',
+      title: '',
+      singer: '',
+      empty: true,
+    }).catch(() => {})
+    return
+  }
   const lines = player.lyric.lines
   const t = player.time
   let idx = -1

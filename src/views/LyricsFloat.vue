@@ -48,9 +48,9 @@ onMounted(async () => {
   )
   // 主窗口的解锁按钮（锁定穿透后本窗口收不到鼠标，解锁只能从设置来）
   offs.push(await listen<boolean>('dl-lock', v => applyLock(v.payload)))
-  // 样式即时生效（字号/粗体/对齐/颜色）
+  // 样式即时生效（字号/粗体/对齐/颜色；键名与 settings 字段一致）
   offs.push(
-    await listen<{ fontSize: number; bold: boolean; align: string; color: string }>('dl-style', v => {
+    await listen<{ dlFontSize: number; dlBold: boolean; dlAlign: string; dlColor: string }>('dl-style', v => {
       Object.assign(settings, v.payload)
     }),
   )

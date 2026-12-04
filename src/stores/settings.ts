@@ -74,10 +74,11 @@ watch(
     import('@tauri-apps/api/event')
       .then(({ emit }) =>
         emit('dl-style', {
-          fontSize: settings.dlFontSize,
-          bold: settings.dlBold,
-          align: settings.dlAlign,
-          color: settings.dlColor,
+          // 键名必须与 settings 字段一致：悬浮窗直接 Object.assign(settings, payload)
+          dlFontSize: settings.dlFontSize,
+          dlBold: settings.dlBold,
+          dlAlign: settings.dlAlign,
+          dlColor: settings.dlColor,
         }),
       )
       .catch(() => {})
