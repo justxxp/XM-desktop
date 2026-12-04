@@ -405,34 +405,8 @@ onMounted(() => {
           </select>
         </div>
         <div class="row">
-          <span class="label">显示行数<span class="muted"> · 实际行数随窗口高度自适应</span></span>
-          <select v-model.number="settings.dlMaxLines" class="select">
-            <option :value="1">1 行</option>
-            <option :value="2">2 行</option>
-            <option :value="3">3 行</option>
-            <option :value="4">4 行</option>
-            <option :value="5">5 行</option>
-            <option :value="6">6 行</option>
-          </select>
-        </div>
-        <div class="row">
-          <span class="label">翻译位置</span>
-          <select v-model="settings.dlTransPos" class="select">
-            <option value="below">当前行下方</option>
-            <option value="above">当前行上方</option>
-          </select>
-        </div>
-        <div class="row">
-          <span class="label">行间距<span class="muted"> · {{ settings.dlLineGap }}px</span></span>
-          <input v-model.number="settings.dlLineGap" type="range" min="0" max="40" step="2" class="slider" />
-        </div>
-        <div class="row">
           <span class="label">当前行放大</span>
           <input v-model="settings.dlZoomActive" type="checkbox" class="switch" />
-        </div>
-        <div class="row">
-          <span class="label">双色歌词<span class="muted"> · 当前行主题色，未播放行暗色</span></span>
-          <input v-model="settings.dlDualColor" type="checkbox" class="switch" />
         </div>
         <div class="row">
           <span class="label">透明度<span class="muted"> · {{ Math.round(settings.dlOpacity * 100) }}%</span></span>
@@ -456,10 +430,6 @@ onMounted(() => {
             <option value="center">居中</option>
             <option value="right">靠右</option>
           </select>
-        </div>
-        <div class="row">
-          <span class="label">粗体</span>
-          <input v-model="settings.dlBold" type="checkbox" class="switch" />
         </div>
         <div class="row">
           <span class="hint" style="flex: 1">

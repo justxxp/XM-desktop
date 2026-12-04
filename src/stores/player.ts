@@ -457,58 +457,74 @@ const saveQueue = debounce(() => {
 // not on every timeupdate (which would keep resetting the debounce).
 watch(() => `${player.queue.length}:${player.index}:${Math.floor(player.time / 5)}`, saveQueue)
 
-// ---- desktop lyrics: push the active line to the float window ----------------
-// The main window owns the <audio> element and the parsed lines, so it is the
-// single source of truth; the lyrics window only renders what arrives here.
+// ---- desktop lyrics: feed AMLL renderer in the float window ------------------
+// The main window owns the <audio> element, the parsed lines and the clock.
+// 推两类数据：dl-song（切歌/歌词加载时全量行+逐字时间轴）、dl-time（timeupdate
+// 节流的进度+播放态；悬浮窗用本地时钟插值出 60fps 的 currentTime 喂 AMLL）。
 
-let dlLine = -2
-function pushDesktopLine() {
-  if (!settings.desktopLyrics) return
-  // 队列空/播放结束：清空悬浮窗，别让最后一行永远挂在桌面上
-  if (!current.value) {
-    if (dlLine === -3) return
-    dlLine = -3
-    void emit('dl-line', {
-      lines: [],
-      curIndex: 0,
-      title: '',
-      singer: '',
-      empty: true,
-    }).catch(() => {})
-    return
-  }
+const isFloatWin = typeof location !== 'undefined' && location.hash.startsWith('#/lyrics-float')
+
+/** 我们的 LyricLine[] → AMLL LyricLine[]（无逐字数据时整行当一个 word） */
+function buildAmllLines(): Array<Record<string, unknown>> {
   const lines = player.lyric.lines
-  const t = player.time
-  let idx = -1
+  const out: Array<Record<string, unknown>> = []
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].time <= t + 0.02) idx = i
-    else break
-  }
-  if (idx === dlLine) return
-  dlLine = idx
-  // 当前行居中窗口：前 3 行（已播放）+ 当前行 + 后 5 行；curIndex 告诉悬浮窗
-  // 当前行在数组里的下标（开头不足 3 行时小于 3）
-  const out: Array<{ t: string; tr: string }> = []
-  for (let i = Math.max(idx - 3, 0); i < lines.length && out.length < 9; i++) {
+    const l = lines[i]
+    const startMs = Math.round(l.time * 1000)
+    const endMs = Math.round((i + 1 < lines.length ? lines[i + 1].time : l.time + 6) * 1000)
+    const words = (l.words ?? []).length
+      ? l.words!.map(w => ({
+          word: w.text,
+          startTime: Math.round(w.start * 1000),
+          endTime: Math.round(w.end * 1000),
+        }))
+      : [{ word: l.text, startTime: startMs, endTime: Math.max(endMs, startMs + 1) }]
     out.push({
-      t: lines[i].text,
-      tr: settings.showTranslation && lines[i].trans ? lines[i].trans : '',
+      words,
+      translatedLyric: settings.showTranslation && l.trans ? l.trans : '',
+      romanLyric: settings.showRoma && l.roma ? l.roma : '',
+      startTime: startMs,
+      endTime: endMs,
+      isBG: false,
+      isDuet: false,
+      needTime: 0,
     })
   }
-  void emit('dl-line', {
-    lines: idx < 0 ? [] : out,
-    curIndex: idx < 0 ? 0 : Math.min(idx, 3),
-    title: current.value?.name ?? '',
-    singer: current.value?.singer ?? '',
-    empty: !lines.length,
+  return out
+}
+
+function pushDesktopSong() {
+  if (isFloatWin || !settings.desktopLyrics) return
+  const song = current.value
+  void emit('dl-song', {
+    lines: song ? buildAmllLines() : [],
+    title: song?.name ?? '',
+    singer: song?.singer ?? '',
   }).catch(() => {})
 }
 
-// timeupdate 粒度足够行级推进；切歌重置行号让首行立即推送
-watch(() => [player.time, player.lyric.lines, settings.desktopLyrics, settings.showTranslation], pushDesktopLine)
+let lastDlTime = -1
+function pushDesktopTime() {
+  if (isFloatWin || !settings.desktopLyrics) return
+  const t = Math.round(player.time * 1000)
+  if (t === lastDlTime) return
+  lastDlTime = t
+  void emit('dl-time', { time: t, playing: player.playing }).catch(() => {})
+}
+
+audio.addEventListener('timeupdate', pushDesktopTime)
+watch(
+  () => [player.playing, settings.desktopLyrics, settings.showTranslation, settings.showRoma] as const,
+  () => {
+    if (isFloatWin) return
+    pushDesktopSong()
+    pushDesktopTime()
+  },
+)
 watch(current, () => {
-  dlLine = -2
-  pushDesktopLine()
+  lastDlTime = -1
+  pushDesktopSong()
+  pushDesktopTime()
 })
 
 // 暂停隐藏（官方 pauseHide）：暂停→隐藏歌词窗，恢复播放→显示

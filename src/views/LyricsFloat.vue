@@ -1,28 +1,38 @@
 <script setup lang="ts">
-// 桌面歌词悬浮窗（B 架构）：只渲染主窗口推来的行数组，配置全量从 settings store
-// 拉取（启动恢复 + 2.5s 轮询兜底），不再逐键收事件。
-// 多行显示：行数 = min(设置行数, 窗口高度能容纳的行数)；当前行尽量居中，
-// 未唱到的行一开始就全部摆好，行切换用 transform 过渡做出向上滚动动画。
+// 桌面歌词悬浮窗：渲染交给 AMLL（@applemusic-like-lyrics/vue，2231★ 成熟轮子），
+// 弹簧滚动/当前行居中放大/逐字发光/模糊都是库内置能力，不再手搓。
+// 配置全量从 settings store 拉取（启动恢复 + 2.5s 轮询兜底）。
+// 进度流：主窗口 timeupdate 推 dl-time（4Hz），本地时钟插值出 60fps currentTime。
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { api } from '../lib/api'
+import { LyricPlayer } from '@applemusic-like-lyrics/vue'
 import { dlColorOf } from '../lib/lyricColors'
 import { settings } from '../stores/settings'
 
-interface DlLine { t: string; tr: string }
+interface DlLine { words: { word: string; startTime: number; endTime: number }[]; translatedLyric: string; romanLyric: string; startTime: number; endTime: number; isBG: boolean; isDuet: boolean; needTime: number }
 
-const lines = ref<DlLine[]>([])
-const curIndex = ref(0)
+const amllLines = ref<unknown[]>([])
 const title = ref('')
 const singer = ref('')
 const locked = ref(false)
 const hover = ref(false)
 const empty = ref(false)
-const winH = ref(150)
+const time = ref(0)
+const playing = ref(false)
 
 let offs: UnlistenFn[] = []
 const win = getCurrentWindow()
+
+// 本地插值时钟：dl-time 4Hz 校准 + rAF 60fps 插值，AMLL 吃高频 currentTime
+let baseWall = 0
+let baseTime = 0
+let playingFlag = false
+let raf = 0
+function tick() {
+  time.value = playingFlag ? baseTime + (performance.now() - baseWall) : baseTime
+  raf = requestAnimationFrame(tick)
+}
 
 async function applyLock(v: boolean) {
   locked.value = v
@@ -34,24 +44,26 @@ onMounted(async () => {
   document.documentElement.style.background = 'transparent'
   document.body.style.background = 'transparent'
   offs.push(
-    await listen<{ lines: DlLine[]; curIndex: number; title: string; singer: string; empty: boolean }>('dl-line', e => {
-      lines.value = e.payload.lines
-      curIndex.value = e.payload.curIndex
+    await listen<{ lines: unknown[]; title: string; singer: string }>('dl-song', e => {
+      amllLines.value = e.payload.lines
       title.value = e.payload.title
       singer.value = e.payload.singer
-      empty.value = e.payload.empty
+      empty.value = !e.payload.lines.length
+    }),
+  )
+  offs.push(
+    await listen<{ time: number; playing: boolean }>('dl-time', e => {
+      baseTime = e.payload.time
+      baseWall = performance.now()
+      playingFlag = e.payload.playing
+      playing.value = playingFlag
+      if (!playingFlag) time.value = baseTime
     }),
   )
   // 主窗口的解锁按钮（锁定穿透后本窗口收不到鼠标，解锁只能从设置来）
   offs.push(await listen<boolean>('dl-lock', v => applyLock(v.payload)))
   // 拖动结束后让 Rust 记录窗口位置
   offs.push(await win.onMoved(() => api.lyricsSavePos().catch(() => {})))
-  // 窗口大小实时感知（多行数随高度自适应）
-  offs.push(
-    await win.onResized(({ payload }) => {
-      winH.value = payload.height / (window.devicePixelRatio || 1)
-    }),
-  )
   // 配置全量拉取（唯一配置通道）
   const poll = setInterval(() => {
     api.storeGet<Record<string, unknown>>('settings')
@@ -59,9 +71,13 @@ onMounted(async () => {
       .catch(() => {})
   }, 2500)
   offs.push(() => clearInterval(poll))
+  raf = requestAnimationFrame(tick)
 })
 
-onUnmounted(() => offs.forEach(off => off()))
+onUnmounted(() => {
+  cancelAnimationFrame(raf)
+  offs.forEach(off => off())
+})
 
 function onDragStart() {
   if (!locked.value) void win.startDragging()
@@ -76,80 +92,38 @@ async function close() {
 }
 
 const mainColor = computed(() => dlColorOf(settings.dlColor).main)
-const playedColor = 'rgba(255, 255, 255, 0.4)'
-const unplayColor = 'rgba(255, 255, 255, 0.55)'
 
-/** 行槽高度：所有行共用一个槽距，当前行字号更大但占同一槽 */
-const lineH = computed(() => Math.round(settings.dlFontSize * 1.7 + 8 + (settings.dlLineGap || 0)))
-
-// 窗口高度能容纳几行，再夹到设置的行数上限
-const visibleCount = computed(() => {
-  const cap = Math.max(1, Math.floor((winH.value - 26) / lineH.value))
-  return Math.max(1, Math.min(settings.dlMaxLines, cap))
-})
-
-// 当前行的槽位：逐步从顶部滑向中间（前 centerSlot 行唱过后停在正中）
-const centerSlot = computed(() => Math.floor((visibleCount.value - 1) / 2))
-const curSlot = computed(() => Math.min(centerSlot.value, curIndex.value))
-
-/** 每行相对当前行的偏移（行数），用于定位与透明度 */
-function offset(i: number): number {
-  return i - curIndex.value
-}
-
-function slotStyle(i: number): Record<string, string | number> {
-  const off = offset(i)
-  const inView = Math.abs(off) <= Math.max(centerSlot.value, visibleCount.value - 1 - centerSlot.value) + 0.5
-  return {
-    transform: `translateY(${(curSlot.value + off) * lineH.value}px)`,
-    opacity: inView ? 1 : 0,
-  }
-}
-
-function lineStyle(i: number): Record<string, string | number> {
-  const size = Math.round(settings.dlFontSize)
-  if (i === curIndex.value) {
-    return {
-      fontSize: settings.dlZoomActive ? `${Math.round(size * 1.3)}px` : `${size}px`,
-      fontWeight: settings.dlBold ? 800 : 600,
-      color: mainColor.value,
-    }
-  }
-  return {
-    fontSize: `${Math.round(size * 0.78)}px`,
-    fontWeight: settings.dlBold ? 700 : 400,
-    color: settings.dlDualColor ? unplayColor : mainColor.value,
-  }
-}
-
-function dimStyle(i: number): Record<string, string | number> {
-  if (i === curIndex.value) return {}
-  // 已播放行比未播放行更暗
-  return {
-    color: settings.dlDualColor ? (offset(i) < 0 ? playedColor : unplayColor) : mainColor.value,
-    opacity: Math.max(0.15, 0.85 - Math.abs(offset(i)) * 0.25),
-  }
-}
-
-const rootStyle = computed(() => ({
+const amllStyle = computed(() => ({
+  fontSize: `${Math.round(settings.dlFontSize)}px`,
+  '--amll-lp-color': mainColor.value,
+  '--amll-lp-hover-bg-color': 'transparent',
   textAlign: settings.dlAlign,
+  pointerEvents: locked.value ? 'none' : 'auto',
+}))
+const rootStyle = computed(() => ({
   opacity: Math.min(1, Math.max(0.2, settings.dlOpacity)),
 }))
-const stageH = computed(() => visibleCount.value * lineH.value)
 </script>
 
 <template>
   <div class="float" :class="{ locked }" :style="rootStyle" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
-    <div v-if="!empty" class="stage" :style="{ height: `${stageH}px` }">
-      <div v-for="(l, i) in lines" :key="i" class="slot" :style="slotStyle(i)">
-        <div class="line" :style="lineStyle(i)">
-          <div v-if="l.cur && l.tr && settings.dlTransPos === 'above'" class="trans">{{ l.tr }}</div>
-          <div class="text" :style="dimStyle(i)">{{ l.t }}</div>
-          <div v-if="l.cur && l.tr && settings.dlTransPos === 'below'" class="trans">{{ l.tr }}</div>
-        </div>
-      </div>
+    <div v-if="!empty" class="amll-wrap">
+      <LyricPlayer
+        class="amll"
+        :lyric-lines="amllLines as never"
+        :current-time="Math.round(time)"
+        :playing="playing"
+        :disabled="locked"
+        align-anchor="center"
+        :align-position="0.5"
+        :enable-spring="true"
+        :enable-scale="settings.dlZoomActive"
+        :enable-blur="settings.lyricBlur"
+        :hide-passed-lines="false"
+        :style="amllStyle as never"
+      />
     </div>
-    <div v-else class="idle" :style="lineStyle(0)">
+    <div v-else class="idle">
       {{ title || '洛雪音乐 AM' }}<span v-if="singer" class="singer"> — {{ singer }}</span>
     </div>
     <div v-if="hover && !locked" class="tools" @mousedown.stop>
@@ -186,39 +160,23 @@ const stageH = computed(() => visibleCount.value * lineH.value)
   background: transparent;
   box-shadow: none;
 }
-.stage {
-  position: relative;
+.amll-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.amll {
+  flex: 1;
   width: 100%;
-}
-.slot {
-  position: absolute;
-  left: 0;
-  right: 0;
-  will-change: transform;
-  transition: transform 0.45s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.3s ease;
-}
-.line {
-  width: 100%;
-  min-width: 0;
-}
-.text,
-.trans {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-shadow:
-    0 0 6px rgba(0, 0, 0, 0.9),
-    0 1px 3px rgba(0, 0, 0, 0.9);
-}
-.trans {
-  font-size: 0.55em;
-  margin-top: 2px;
-  color: rgba(255, 255, 255, 0.75);
 }
 .idle {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 20px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 .idle .singer {
   font-size: 0.6em;
@@ -234,6 +192,7 @@ const stageH = computed(() => visibleCount.value * lineH.value)
   background: rgba(0, 0, 0, 0.55);
   border-radius: 8px;
   padding: 2px 6px;
+  z-index: 3;
 }
 .tool {
   border: 0;
