@@ -1,11 +1,15 @@
-# Builds macOS (Apple Silicon + Intel), Windows and Linux installers and attaches
-# them to a draft GitHub release named after the version in src-tauri/tauri.conf.json.
-# Run it from the Actions tab ("Run workflow") or by pushing a tag like v0.1.0.
+# Build installers for GitHub releases.
+#
+# - Pushing a tag (v0.2.7) builds ALL platforms and attaches them to a draft
+#   release named after the version in src-tauri/tauri.conf.json.
+# - Pushing to main builds Windows ONLY as a fast compile check (no release).
+# - "Run workflow" from the Actions tab builds all platforms.
 name: Build installers
 
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
@@ -17,18 +21,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: Windows (dev check)
+            os: windows-latest
+            args: ''
+            full: false
           - name: macOS (Apple Silicon)
             os: macos-latest
             args: --target aarch64-apple-darwin
+            full: true
           - name: macOS (Intel)
             os: macos-latest
             args: --target x86_64-apple-darwin
+            full: true
           - name: Windows
             os: windows-latest
             args: ''
+            full: true
           - name: Linux
             os: ubuntu-22.04
             args: ''
+            full: true
+    # 日常 main 推送：只跑 Windows 快速检查；tag / 手动触发：全平台
+    if: >-
+      (matrix.full == true && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')) ||
+      (matrix.full != true && github.ref_type == 'branch')
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -58,6 +74,8 @@ jobs:
         run: npm ci
 
       - uses: tauri-apps/tauri-action@v0
+        # 只有 tag 构建才挂到 release；main 的快速检查不产生发布物
+        if: github.ref_type == 'tag'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

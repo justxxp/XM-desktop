@@ -140,7 +140,8 @@ async fn lyrics_window_open(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Ser
     .title("桌面歌词")
     .transparent(true)
     .decorations(false)
-    .always_on_top(true)
+    // 普通窗口 z 序：不抢前台、不遮挡正在用的应用（要贴壁纸用「钉在桌面层」）
+    .always_on_top(false)
     .skip_taskbar(true)
     // 自由缩放：拖边缘调大小（与锁定穿透互斥；拖主体走 startDragging）
     .resizable(true)
@@ -222,15 +223,18 @@ fn lyrics_window_desktop_layer(app: tauri::AppHandle, enable: bool) -> Result<()
 
 #[cfg(target_os = "windows")]
 mod desktop_layer {
-    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, FindWindowW, SendMessageTimeoutW, SetParent,
+        EnumWindows, FindWindowExW, FindWindowW, SendMessageTimeoutW, SetParent,
     };
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    /// Win11 上 SHELLDLL_DefView 常不在 Progman 直下，而在某个 WorkerW 下；
+    /// 正确做法是枚举全部顶层窗口找到含该子窗口的那个，再取 z 序其后
+    /// 的第一个 WorkerW。发 0x052C 让 Explorer 生成可挂载的 WorkerW。
     pub fn set(hwnd: HWND, enable: bool) -> Result<(), String> {
         unsafe {
             if enable {
@@ -239,15 +243,30 @@ mod desktop_layer {
                 if progman.is_null() {
                     return Err("找不到 Progman 桌面宿主".into());
                 }
-                // 0x052C：让 Explorer 生成可挂载的 WorkerW
                 let mut result: usize = 0;
                 SendMessageTimeoutW(progman, 0x052C, 0, 0, 0x0002, 1000, &mut result);
-                let defview_class = wide("SHELLDLL_DefView");
+
+                struct Ctx {
+                    wrapper: HWND,
+                }
+                unsafe extern "system" fn enum_proc(top: HWND, lparam: LPARAM) -> BOOL {
+                    let ctx = &mut *(lparam as *mut Ctx);
+                    let cls = wide("SHELLDLL_DefView");
+                    if !FindWindowExW(top, std::ptr::null_mut(), cls.as_ptr(), std::ptr::null()).is_null() {
+                        ctx.wrapper = top;
+                        return 0; // 找到即停
+                    }
+                    1
+                }
+                let mut ctx = Ctx { wrapper: std::ptr::null_mut() };
+                EnumWindows(Some(enum_proc), &mut ctx as *mut Ctx as LPARAM);
+                if ctx.wrapper.is_null() {
+                    return Err("找不到桌面图标层（SHELLDLL_DefView）".into());
+                }
                 let workerw_class = wide("WorkerW");
-                let defview = FindWindowExW(progman, std::ptr::null_mut(), defview_class.as_ptr(), std::ptr::null());
                 let workerw = FindWindowExW(
                     std::ptr::null_mut(),
-                    defview,
+                    ctx.wrapper,
                     workerw_class.as_ptr(),
                     std::ptr::null(),
                 );

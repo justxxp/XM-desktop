@@ -470,6 +470,7 @@ function pushDesktopLine() {
     dlLine = -3
     void emit('dl-line', {
       lines: [],
+      curIndex: 0,
       title: '',
       singer: '',
       empty: true,
@@ -485,8 +486,8 @@ function pushDesktopLine() {
   }
   if (idx === dlLine) return
   dlLine = idx
-  // 当前行居中窗口：前 3 行（已播放）+ 当前行 + 后 5 行；悬浮窗按可视行数
-  // 从中取窗口并让下标 3（当前行）尽量居中
+  // 当前行居中窗口：前 3 行（已播放）+ 当前行 + 后 5 行；curIndex 告诉悬浮窗
+  // 当前行在数组里的下标（开头不足 3 行时小于 3）
   const out: Array<{ t: string; tr: string }> = []
   for (let i = Math.max(idx - 3, 0); i < lines.length && out.length < 9; i++) {
     out.push({
@@ -496,6 +497,7 @@ function pushDesktopLine() {
   }
   void emit('dl-line', {
     lines: idx < 0 ? [] : out,
+    curIndex: idx < 0 ? 0 : Math.min(idx, 3),
     title: current.value?.name ?? '',
     singer: current.value?.singer ?? '',
     empty: !lines.length,

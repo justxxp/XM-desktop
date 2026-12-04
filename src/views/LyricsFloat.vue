@@ -2,7 +2,7 @@
 // 桌面歌词悬浮窗（B 架构）：只渲染主窗口推来的行数组，配置全量从 settings store
 // 拉取（启动恢复 + 2.5s 轮询兜底），不再逐键收事件。
 // 多行显示：行数 = min(设置行数, 窗口高度能容纳的行数)；当前行尽量居中，
-// 上方保留已播放行（暗色）、下方为即将播放的行。
+// 未唱到的行一开始就全部摆好，行切换用 transform 过渡做出向上滚动动画。
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -12,22 +12,21 @@ import { settings } from '../stores/settings'
 
 interface DlLine { t: string; tr: string }
 
-/** 主窗口推送窗口里当前行的固定下标（前 3 行已播放） */
-const CUR_AT = 3
-
 const lines = ref<DlLine[]>([])
+const curIndex = ref(0)
 const title = ref('')
 const singer = ref('')
 const locked = ref(false)
 const hover = ref(false)
 const empty = ref(false)
-const winH = ref(130)
+const winH = ref(150)
 
 let offs: UnlistenFn[] = []
 const win = getCurrentWindow()
 
 async function applyLock(v: boolean) {
   locked.value = v
+  if (v) hover.value = false // 穿透后 mouseleave 不会再触发，提示必须手动收起
   await api.lyricsLock(v)
 }
 
@@ -35,8 +34,9 @@ onMounted(async () => {
   document.documentElement.style.background = 'transparent'
   document.body.style.background = 'transparent'
   offs.push(
-    await listen<{ lines: DlLine[]; title: string; singer: string; empty: boolean }>('dl-line', e => {
+    await listen<{ lines: DlLine[]; curIndex: number; title: string; singer: string; empty: boolean }>('dl-line', e => {
       lines.value = e.payload.lines
+      curIndex.value = e.payload.curIndex
       title.value = e.payload.title
       singer.value = e.payload.singer
       empty.value = e.payload.empty
@@ -79,21 +79,32 @@ const mainColor = computed(() => dlColorOf(settings.dlColor).main)
 const playedColor = 'rgba(255, 255, 255, 0.4)'
 const unplayColor = 'rgba(255, 255, 255, 0.55)'
 
-// 窗口高度能容纳几行（含行距），再夹到设置的行数上限
+/** 行槽高度：所有行共用一个槽距，当前行字号更大但占同一槽 */
+const lineH = computed(() => Math.round(settings.dlFontSize * 1.9 + 8))
+
+// 窗口高度能容纳几行，再夹到设置的行数上限
 const visibleCount = computed(() => {
-  const lineH = settings.dlFontSize * 1.5 + 8
-  const cap = Math.max(1, Math.floor((winH.value - 26) / lineH))
+  const cap = Math.max(1, Math.floor((winH.value - 26) / lineH.value))
   return Math.max(1, Math.min(settings.dlMaxLines, cap))
 })
 
-// 取行窗口：当前行尽量落在中间（推送窗口内有前 3 行已播放余量可滑动）
-const shown = computed(() => {
-  const n = visibleCount.value
-  if (!lines.value.length) return []
-  const curIdx = Math.min(CUR_AT, lines.value.length - 1)
-  const start = Math.max(0, Math.min(curIdx - Math.floor((n - 1) / 2), lines.value.length - n))
-  return lines.value.slice(start, start + n).map((l, i) => ({ ...l, cur: start + i === curIdx }))
-})
+// 当前行的槽位：逐步从顶部滑向中间（前 centerSlot 行唱过后停在正中）
+const centerSlot = computed(() => Math.floor((visibleCount.value - 1) / 2))
+const curSlot = computed(() => Math.min(centerSlot.value, curIndex.value))
+
+/** 每行相对当前行的偏移（行数），用于定位与透明度 */
+function offset(i: number): number {
+  return i - curIndex.value
+}
+
+function slotStyle(i: number): Record<string, string | number> {
+  const off = offset(i)
+  const inView = Math.abs(off) <= Math.max(centerSlot.value, visibleCount.value - 1 - centerSlot.value) + 0.5
+  return {
+    top: `${(curSlot.value + off) * lineH.value}px`,
+    opacity: inView ? 1 : 0,
+  }
+}
 
 function lineStyle(l: { cur: boolean }): Record<string, string | number> {
   const size = Math.round(settings.dlFontSize)
@@ -102,8 +113,6 @@ function lineStyle(l: { cur: boolean }): Record<string, string | number> {
       fontSize: settings.dlZoomActive ? `${Math.round(size * 1.3)}px` : `${size}px`,
       fontWeight: settings.dlBold ? 800 : 600,
       color: mainColor.value,
-      margin: settings.dlZoomActive ? '4px 0' : '0',
-      opacity: Math.min(1, Math.max(0.2, settings.dlOpacity)),
     }
   }
   return {
@@ -113,25 +122,33 @@ function lineStyle(l: { cur: boolean }): Record<string, string | number> {
   }
 }
 
-function playedStyle(l: { cur: boolean }): Record<string, string | number> {
-  return l.cur ? {} : { color: playedColor }
+function dimStyle(l: { cur: boolean }, i: number): Record<string, string | number> {
+  if (l.cur) return {}
+  // 已播放行比未播放行更暗
+  return {
+    color: settings.dlDualColor ? (offset(i) < 0 ? playedColor : unplayColor) : mainColor.value,
+    opacity: Math.max(0.15, 0.85 - Math.abs(offset(i)) * 0.25),
+  }
 }
 
 const rootStyle = computed(() => ({
   textAlign: settings.dlAlign,
   opacity: Math.min(1, Math.max(0.2, settings.dlOpacity)),
 }))
+const stageH = computed(() => visibleCount.value * lineH.value)
 </script>
 
 <template>
   <div class="float" :class="{ locked }" :style="rootStyle" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
-    <template v-if="!empty">
-      <div v-for="(l, i) in shown" :key="i" class="line" :style="lineStyle(l)">
-        <div v-if="l.cur && l.tr && settings.dlTransPos === 'above'" class="trans">{{ l.tr }}</div>
-        <div class="text" :style="playedStyle(l)">{{ l.t }}</div>
-        <div v-if="l.cur && l.tr && settings.dlTransPos === 'below'" class="trans">{{ l.tr }}</div>
+    <div v-if="!empty" class="stage" :style="{ height: `${stageH}px` }">
+      <div v-for="(l, i) in lines" :key="i" class="slot" :style="slotStyle(i)">
+        <div class="line" :style="lineStyle(l)">
+          <div v-if="l.cur && l.tr && settings.dlTransPos === 'above'" class="trans">{{ l.tr }}</div>
+          <div class="text" :style="dimStyle(l, i)">{{ l.t }}</div>
+          <div v-if="l.cur && l.tr && settings.dlTransPos === 'below'" class="trans">{{ l.tr }}</div>
+        </div>
       </div>
-    </template>
+    </div>
     <div v-else class="idle" :style="lineStyle({ cur: true })">
       {{ title || '洛雪音乐 AM' }}<span v-if="singer" class="singer"> — {{ singer }}</span>
     </div>
@@ -154,15 +171,30 @@ const rootStyle = computed(() => ({
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
   background: transparent;
   cursor: default;
   user-select: none;
   overflow: hidden;
   position: relative;
+  border-radius: 12px;
+  /* 未锁定时给一层淡背景+阴影，能看清窗口边界；锁定/穿透后完全隐形 */
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 4px 18px rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.28);
 }
 .float.locked {
   cursor: not-allowed;
+  background: transparent;
+  box-shadow: none;
+}
+.stage {
+  position: relative;
+  width: 100%;
+}
+.slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  transition: top 0.35s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.3s ease;
 }
 .line {
   width: 100%;
@@ -178,7 +210,7 @@ const rootStyle = computed(() => ({
     0 1px 3px rgba(0, 0, 0, 0.9);
 }
 .trans {
-  font-size: 0.62em;
+  font-size: 0.55em;
   margin-top: 2px;
   color: rgba(255, 255, 255, 0.75);
 }
