@@ -36,6 +36,16 @@ export async function call<T>(cmd: string, args: Record<string, unknown> = {}): 
   return j.data as T
 }
 
+/**
+ * UI-layer commands registered in `generate_handler` (file dialogs, the lyrics
+ * window): they live on the Tauri level, NOT in `Service::call`, so they must
+ * be invoked directly. Browser/dev-bridge mode has no window system — reject.
+ */
+async function uiCall<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (!isTauri) throw new Error('该功能仅桌面应用内可用')
+  return invoke<T>(cmd, args)
+}
+
 /** True for http(s) links; custom source `homepage` fields are often free text. */
 export function isWebUrl(s?: string | null): s is string {
   return !!s && /^https?:\/\/\S+$/i.test(s.trim())
@@ -129,12 +139,12 @@ export const api = {
   userApiActivate: (id: string | null) => call<UserApiStatus>('userApiActivate', { id }),
   storeGet: <T>(key: string) => call<T | null>('storeGet', { key }),
   storeSet: (key: string, value: unknown) => call<boolean>('storeSet', { key, value }),
-  exportData: () => call<string>('exportData'),
-  importData: () => call<{ storeKeys: number; sources: number }>('importData'),
-  lyricsOpen: () => call<boolean>('lyrics_window_open'),
-  lyricsClose: () => call<boolean>('lyrics_window_close'),
-  lyricsLock: (lock: boolean) => call<boolean>('lyrics_window_lock', { lock }),
-  lyricsSavePos: () => call<boolean>('lyrics_window_save_pos'),
+  exportData: () => uiCall<string>('export_data'),
+  importData: () => uiCall<{ storeKeys: number; sources: number }>('import_data'),
+  lyricsOpen: () => uiCall<boolean>('lyrics_window_open'),
+  lyricsClose: () => uiCall<boolean>('lyrics_window_close'),
+  lyricsLock: (lock: boolean) => uiCall<boolean>('lyrics_window_lock', { lock }),
+  lyricsSavePos: () => uiCall<boolean>('lyrics_window_save_pos'),
 }
 
 /** Tiny in-memory cache for browse pages so going back is instant. */
