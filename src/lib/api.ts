@@ -145,8 +145,9 @@ export const api = {
   lyricsClose: () => uiCall<boolean>('lyrics_window_close'),
   lyricsLock: (lock: boolean) => uiCall<boolean>('lyrics_window_lock', { lock }),
   lyricsSavePos: () => uiCall<boolean>('lyrics_window_save_pos'),
-  lyricsResize: (width: number, height: number) => uiCall<boolean>('lyrics_window_resize', { width, height }),
+  lyricsResize: (width: number) => uiCall<boolean>('lyrics_window_resize', { width }),
   lyricsShow: (visible: boolean) => uiCall<boolean>('lyrics_window_show', { visible }),
+  lyricsDesktopLayer: (enable: boolean) => uiCall<boolean>('lyrics_window_desktop_layer', { enable }),
 }
 
 /** Tiny in-memory cache for browse pages so going back is instant. */

@@ -130,7 +130,8 @@ async fn lyrics_window_open(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Ser
         width = v.get("dlWidth").and_then(|x| x.as_f64()).unwrap_or(720.0);
         font_size = v.get("dlFontSize").and_then(|x| x.as_f64()).unwrap_or(24.0);
     }
-    let height = 70.0 + font_size * 1.6;
+    // 默认高度按两行字号估；用户可自由拖拽缩放，行数随高度自适应
+    let height = 60.0 + font_size * 1.5 * 2.0 + 16.0;
     let mut builder = tauri::WebviewWindowBuilder::new(
         &app,
         "lyrics",
@@ -186,13 +187,84 @@ fn lyrics_window_save_pos(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Servi
     Ok(())
 }
 
-/// 样式变化时同步窗口尺寸（宽度随设置，高度随字号）。
+/// 样式变化时同步窗口宽度（高度留给用户自由拖拽，行数随高度自适应）。
 #[tauri::command]
-fn lyrics_window_resize(app: tauri::AppHandle, width: f64, height: f64) -> Result<(), String> {
+fn lyrics_window_resize(app: tauri::AppHandle, width: f64) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("lyrics") {
-        let _ = w.set_size(tauri::LogicalSize::new(width.max(400.0).min(1100.0), height.max(80.0).min(220.0)));
+        let scale = w.scale_factor().unwrap_or(1.0);
+        let h = w.inner_size().map(|s| s.height as f64 / scale).unwrap_or(130.0);
+        let _ = w.set_size(tauri::LogicalSize::new(width.max(400.0).min(1100.0), h.max(80.0)));
     }
     Ok(())
+}
+
+/// 钉在桌面层（Windows）：把歌词窗 SetParent 到壁纸层 WorkerW，
+/// 效果 = 永远在桌面/图标之上、被一切应用窗口覆盖。关闭恢复普通窗口。
+#[tauri::command]
+fn lyrics_window_desktop_layer(app: tauri::AppHandle, enable: bool) -> Result<(), String> {
+    let Some(w) = app.get_webview_window("lyrics") else {
+        return Ok(());
+    };
+    #[cfg(target_os = "windows")]
+    {
+        let hwnd = w.hwnd().map_err(|e| format!("取窗口句柄失败：{e}"))?.0;
+        desktop_layer::set(hwnd as _, enable).map_err(|e| e)?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enable;
+        return Err("桌面层仅支持 Windows".into());
+    }
+    // 桌图层下窗口由桌面 z 序管理，置顶无意义
+    let _ = w.set_always_on_top(false);
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+mod desktop_layer {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, FindWindowW, SendMessageTimeoutW, SetParent,
+    };
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn set(hwnd: HWND, enable: bool) -> Result<(), String> {
+        unsafe {
+            if enable {
+                let progman_class = wide("Progman");
+                let progman = FindWindowW(progman_class.as_ptr(), std::ptr::null());
+                if progman.is_null() {
+                    return Err("找不到 Progman 桌面宿主".into());
+                }
+                // 0x052C：让 Explorer 生成可挂载的 WorkerW
+                let mut result: usize = 0;
+                SendMessageTimeoutW(progman, 0x052C, 0, 0, 0x0002, 1000, &mut result);
+                let defview_class = wide("SHELLDLL_DefView");
+                let workerw_class = wide("WorkerW");
+                let defview = FindWindowExW(progman, std::ptr::null_mut(), defview_class.as_ptr(), std::ptr::null());
+                let workerw = FindWindowExW(
+                    std::ptr::null_mut(),
+                    defview,
+                    workerw_class.as_ptr(),
+                    std::ptr::null(),
+                );
+                if workerw.is_null() {
+                    return Err("找不到 WorkerW 桌面层".into());
+                }
+                if SetParent(hwnd, workerw).is_null() {
+                    return Err("挂载桌面层失败".into());
+                }
+            } else {
+                if SetParent(hwnd, std::ptr::null_mut()).is_null() {
+                    return Err("脱离桌面层失败".into());
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// 暂停隐藏联动：显示/隐藏歌词窗（窗口已销毁时静默）。
@@ -341,7 +413,8 @@ pub fn run() {
             lyrics_window_lock,
             lyrics_window_save_pos,
             lyrics_window_resize,
-            lyrics_window_show
+            lyrics_window_show,
+            lyrics_window_desktop_layer
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

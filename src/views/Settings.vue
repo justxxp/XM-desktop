@@ -85,12 +85,23 @@ async function unlockLyrics() {
   }
 }
 
-// 字号/宽度变化同步窗口尺寸（宽度+高度随字号），文字样式由 dl-style 事件热更
+// 字号/宽度变化同步窗口宽度（高度由用户拖拽决定，行数随高度自适应）
 async function applyLyricsSize() {
   try {
-    await api.lyricsResize(settings.dlWidth, Math.round(70 + settings.dlFontSize * 1.6))
+    await api.lyricsResize(settings.dlWidth)
   } catch {
     /* 窗口未开时静默 */
+  }
+}
+
+// 钉在桌面层 / 恢复普通窗口
+async function applyDesktopLayer() {
+  try {
+    await api.lyricsDesktopLayer(settings.dlDesktopLayer)
+    toast(settings.dlDesktopLayer ? '已钉在桌面层（鼠标不可交互）' : '已恢复普通窗口，可拖动')
+  } catch (e) {
+    settings.dlDesktopLayer = false
+    toast(e instanceof Error ? e.message : String(e), 'error', 4000)
   }
 }
 
@@ -399,9 +410,28 @@ onMounted(() => {
         </div>
         <div class="row">
           <span class="label">颜色</span>
-          <select v-model="settings.dlColor" class="select" @change="undefined">
+          <select v-model="settings.dlColor" class="select">
             <option v-for="c in DL_COLORS" :key="c.key" :value="c.key">{{ c.name }}</option>
           </select>
+        </div>
+        <div class="row">
+          <span class="label">显示行数<span class="muted"> · 实际行数随窗口高度自适应</span></span>
+          <select v-model.number="settings.dlMaxLines" class="select">
+            <option :value="1">1 行</option>
+            <option :value="2">2 行</option>
+            <option :value="3">3 行</option>
+            <option :value="4">4 行</option>
+            <option :value="5">5 行</option>
+            <option :value="6">6 行</option>
+          </select>
+        </div>
+        <div class="row">
+          <span class="label">当前行放大</span>
+          <input v-model="settings.dlZoomActive" type="checkbox" class="switch" />
+        </div>
+        <div class="row">
+          <span class="label">双色歌词<span class="muted"> · 当前行主题色，未播放行暗色</span></span>
+          <input v-model="settings.dlDualColor" type="checkbox" class="switch" />
         </div>
         <div class="row">
           <span class="label">透明度<span class="muted"> · {{ Math.round(settings.dlOpacity * 100) }}%</span></span>
@@ -417,6 +447,10 @@ onMounted(() => {
         <div class="row">
           <span class="label">暂停时隐藏<span class="muted"> · 恢复播放自动显示</span></span>
           <input v-model="settings.dlPauseHide" type="checkbox" class="switch" />
+        </div>
+        <div class="row">
+          <span class="label">钉在桌面层<span class="muted"> · 仅 Windows：挂在壁纸上，不被任何应用窗口盖住（此时不可拖动，取消勾选恢复）</span></span>
+          <input v-model="settings.dlDesktopLayer" type="checkbox" class="switch" @change="applyDesktopLayer" />
         </div>
         <div class="row">
           <span class="label">对齐</span>

@@ -469,9 +469,7 @@ function pushDesktopLine() {
     if (dlLine === -3) return
     dlLine = -3
     void emit('dl-line', {
-      cur: '',
-      trans: '',
-      next: '',
+      lines: [],
       title: '',
       singer: '',
       empty: true,
@@ -487,12 +485,16 @@ function pushDesktopLine() {
   }
   if (idx === dlLine) return
   dlLine = idx
-  const cur = idx >= 0 && lines[idx] ? lines[idx] : null
-  const nxt = idx >= 0 && lines[idx + 1] ? lines[idx + 1] : null
+  // 当前行 + 后续 5 行（悬浮窗按自身行数设置与窗口高度取用）
+  const out: Array<{ t: string; tr: string }> = []
+  for (let i = Math.max(idx, 0); i < lines.length && out.length < 6; i++) {
+    out.push({
+      t: lines[i].text,
+      tr: settings.showTranslation && lines[i].trans ? lines[i].trans : '',
+    })
+  }
   void emit('dl-line', {
-    cur: cur?.text ?? '',
-    trans: cur?.trans && settings.showTranslation ? cur.trans : '',
-    next: nxt?.text ?? '',
+    lines: idx < 0 ? [] : out,
     title: current.value?.name ?? '',
     singer: current.value?.singer ?? '',
     empty: !lines.length,

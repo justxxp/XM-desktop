@@ -19,7 +19,7 @@ export interface Settings {
   searchHistory: string[]
   /** 桌面歌词悬浮窗（第二个 webview，开启才有内存开销） */
   desktopLyrics: boolean
-  /** 桌面歌词样式：字号 / 粗体 / 对齐 / 颜色预设（key 见 lib/lyricColors）/ 窗口宽度 / 透明度 / 暂停隐藏 */
+  /** 桌面歌词样式：字号 / 粗体 / 对齐 / 颜色预设 / 透明度 / 行数 / 当前行放大 / 双色 / 桌图层 */
   dlFontSize: number
   dlBold: boolean
   dlAlign: 'left' | 'center' | 'right'
@@ -28,6 +28,14 @@ export interface Settings {
   dlOpacity: number
   /** 暂停时自动隐藏歌词窗（官方 pauseHide） */
   dlPauseHide: boolean
+  /** 最多显示行数（1–6），实际行数随窗口高度自适应 */
+  dlMaxLines: number
+  /** 当前行放大（官方 isZoomActiveLrc） */
+  dlZoomActive: boolean
+  /** 双色：当前行用主题色，未播放行用暗色（官方 lyricPlayed/UnplayColor 的行级版） */
+  dlDualColor: boolean
+  /** 钉在桌面层（Windows WorkerW，鼠标不可交互；关闭恢复普通窗口） */
+  dlDesktopLayer: boolean
 }
 
 export const settings = reactive<Settings>({
@@ -51,6 +59,10 @@ export const settings = reactive<Settings>({
   dlWidth: 720,
   dlOpacity: 1,
   dlPauseHide: false,
+  dlMaxLines: 2,
+  dlZoomActive: true,
+  dlDualColor: true,
+  dlDesktopLayer: false,
 })
 
 let loaded = false
@@ -70,26 +82,9 @@ const save = debounce(() => {
 }, 400)
 watch(settings, save, { deep: true })
 
-// 桌面歌词样式变更实时推给悬浮窗（悬浮窗自身的 settings 在启动时从 store 恢复，
-// 这里负责「正在运行时的即时生效」）。悬浮窗同样会触发本 watch，但事件载荷一致，无副作用。
-watch(
-  () => [settings.dlFontSize, settings.dlBold, settings.dlAlign, settings.dlColor, settings.dlOpacity],
-  () => {
-    if (!isTauri) return
-    import('@tauri-apps/api/event')
-      .then(({ emit }) =>
-        emit('dl-style', {
-          // 键名必须与 settings 字段一致：悬浮窗直接 Object.assign(settings, payload)
-          dlFontSize: settings.dlFontSize,
-          dlBold: settings.dlBold,
-          dlAlign: settings.dlAlign,
-          dlColor: settings.dlColor,
-          dlOpacity: settings.dlOpacity,
-        }),
-      )
-      .catch(() => {})
-  },
-)
+// 桌面歌词配置同步走「全量拉取」：悬浮窗每 2.5s storeGet('settings') 整包合并
+// （见 LyricsFloat.vue）。不再逐键发事件——v0.2.2/v0.2.3 两次翻车的根源就是
+// 主/浮两端逐键对键名，这里从架构上铲掉这个错法。
 
 const media = window.matchMedia('(prefers-color-scheme: dark)')
 export function applyTheme() {
