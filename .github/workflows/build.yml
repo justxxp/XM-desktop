@@ -1,9 +1,8 @@
-# Build installers for GitHub releases.
+# Windows-only build (personal use).
 #
-# - Pushing a tag (v0.2.7) builds ALL platforms and attaches them to a draft
-#   release named after the version in src-tauri/tauri.conf.json.
-# - Pushing to main builds Windows ONLY as a fast compile check (no release).
-# - "Run workflow" from the Actions tab builds all platforms.
+# - Pushing a tag (v0.2.8) attaches installers to a draft release named after
+#   the version in src-tauri/tauri.conf.json.
+# - Pushing to main is a fast compile check (no release).
 name: Build installers
 
 on:
@@ -16,9 +15,7 @@ permissions:
   contents: write
 
 jobs:
-  # 日常 main 推送：只编 Windows，快速验证编译，不产生发布物
-  dev-check:
-    if: github.ref_type == 'branch'
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -34,71 +31,21 @@ jobs:
         run: npm ci
       - name: Frontend build
         run: npm run build
-      - name: Rust check
-        shell: bash
-        run: cargo check --all
-
-  # tag 推送 / 手动触发：全平台安装包并挂到 draft release
-  release:
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: macOS (Apple Silicon)
-            os: macos-latest
-            args: --target aarch64-apple-darwin
-          - name: macOS (Intel)
-            os: macos-latest
-            args: --target x86_64-apple-darwin
-          - name: Windows
-            os: windows-latest
-            args: ''
-          - name: Linux
-            os: ubuntu-22.04
-            args: ''
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-          key: ${{ matrix.args }}
-
-      - name: Install frontend dependencies
-        run: npm ci
 
       - uses: tauri-apps/tauri-action@v0
+        # 只有 tag 构建才挂到 release；main 的快速检查不产生发布物
+        if: github.ref_type == 'tag'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v__VERSION__
           releaseName: 'LX Music AM v__VERSION__'
           releaseBody: |
-            未签名的测试版本。
+            未签名的测试版本（仅 Windows）。
 
-            - macOS：首次打开若提示“已损坏”或“无法验证开发者”，在终端运行 `xattr -cr "/Applications/LX Music AM.app"` 后再打开。Apple Silicon 选 aarch64，Intel 选 x64。
             - Windows：SmartScreen 提示时点“更多信息 → 仍要运行”。需要 WebView2（Windows 10/11 一般已自带）。
-            - Linux：deb / rpm / AppImage 任选；播放 AAC/M4A 需要 gstreamer1.0-libav。
 
             本软件不提供音乐资源，播放需在「设置 → 自定义源」导入洛雪音乐自定义源脚本。
           releaseDraft: true
           prerelease: false
-          args: ${{ matrix.args }}
+          args: ''

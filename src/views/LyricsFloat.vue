@@ -80,7 +80,7 @@ const playedColor = 'rgba(255, 255, 255, 0.4)'
 const unplayColor = 'rgba(255, 255, 255, 0.55)'
 
 /** 行槽高度：所有行共用一个槽距，当前行字号更大但占同一槽 */
-const lineH = computed(() => Math.round(settings.dlFontSize * 1.9 + 8))
+const lineH = computed(() => Math.round(settings.dlFontSize * 1.7 + 8 + (settings.dlLineGap || 0)))
 
 // 窗口高度能容纳几行，再夹到设置的行数上限
 const visibleCount = computed(() => {
@@ -101,14 +101,14 @@ function slotStyle(i: number): Record<string, string | number> {
   const off = offset(i)
   const inView = Math.abs(off) <= Math.max(centerSlot.value, visibleCount.value - 1 - centerSlot.value) + 0.5
   return {
-    top: `${(curSlot.value + off) * lineH.value}px`,
+    transform: `translateY(${(curSlot.value + off) * lineH.value}px)`,
     opacity: inView ? 1 : 0,
   }
 }
 
-function lineStyle(l: { cur: boolean }): Record<string, string | number> {
+function lineStyle(i: number): Record<string, string | number> {
   const size = Math.round(settings.dlFontSize)
-  if (l.cur) {
+  if (i === curIndex.value) {
     return {
       fontSize: settings.dlZoomActive ? `${Math.round(size * 1.3)}px` : `${size}px`,
       fontWeight: settings.dlBold ? 800 : 600,
@@ -122,8 +122,8 @@ function lineStyle(l: { cur: boolean }): Record<string, string | number> {
   }
 }
 
-function dimStyle(l: { cur: boolean }, i: number): Record<string, string | number> {
-  if (l.cur) return {}
+function dimStyle(i: number): Record<string, string | number> {
+  if (i === curIndex.value) return {}
   // 已播放行比未播放行更暗
   return {
     color: settings.dlDualColor ? (offset(i) < 0 ? playedColor : unplayColor) : mainColor.value,
@@ -142,14 +142,14 @@ const stageH = computed(() => visibleCount.value * lineH.value)
   <div class="float" :class="{ locked }" :style="rootStyle" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
     <div v-if="!empty" class="stage" :style="{ height: `${stageH}px` }">
       <div v-for="(l, i) in lines" :key="i" class="slot" :style="slotStyle(i)">
-        <div class="line" :style="lineStyle(l)">
+        <div class="line" :style="lineStyle(i)">
           <div v-if="l.cur && l.tr && settings.dlTransPos === 'above'" class="trans">{{ l.tr }}</div>
-          <div class="text" :style="dimStyle(l, i)">{{ l.t }}</div>
+          <div class="text" :style="dimStyle(i)">{{ l.t }}</div>
           <div v-if="l.cur && l.tr && settings.dlTransPos === 'below'" class="trans">{{ l.tr }}</div>
         </div>
       </div>
     </div>
-    <div v-else class="idle" :style="lineStyle({ cur: true })">
+    <div v-else class="idle" :style="lineStyle(0)">
       {{ title || '洛雪音乐 AM' }}<span v-if="singer" class="singer"> — {{ singer }}</span>
     </div>
     <div v-if="hover && !locked" class="tools" @mousedown.stop>
@@ -194,7 +194,8 @@ const stageH = computed(() => visibleCount.value * lineH.value)
   position: absolute;
   left: 0;
   right: 0;
-  transition: top 0.35s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.3s ease;
+  will-change: transform;
+  transition: transform 0.45s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.3s ease;
 }
 .line {
   width: 100%;

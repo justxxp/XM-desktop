@@ -94,16 +94,6 @@ async function applyLyricsSize() {
   }
 }
 
-// 钉在桌面层 / 恢复普通窗口
-async function applyDesktopLayer() {
-  try {
-    await api.lyricsDesktopLayer(settings.dlDesktopLayer)
-    toast(settings.dlDesktopLayer ? '已钉在桌面层（鼠标不可交互）' : '已恢复普通窗口，可拖动')
-  } catch (e) {
-    settings.dlDesktopLayer = false
-    toast(e instanceof Error ? e.message : String(e), 'error', 4000)
-  }
-}
 
 async function doExport() {
   busyData.value = true
@@ -433,6 +423,10 @@ onMounted(() => {
           </select>
         </div>
         <div class="row">
+          <span class="label">行间距<span class="muted"> · {{ settings.dlLineGap }}px</span></span>
+          <input v-model.number="settings.dlLineGap" type="range" min="0" max="40" step="2" class="slider" />
+        </div>
+        <div class="row">
           <span class="label">当前行放大</span>
           <input v-model="settings.dlZoomActive" type="checkbox" class="switch" />
         </div>
@@ -454,10 +448,6 @@ onMounted(() => {
         <div class="row">
           <span class="label">暂停时隐藏<span class="muted"> · 恢复播放自动显示</span></span>
           <input v-model="settings.dlPauseHide" type="checkbox" class="switch" />
-        </div>
-        <div class="row">
-          <span class="label">钉在桌面层<span class="muted"> · 仅 Windows：挂在壁纸上，不被任何应用窗口盖住（此时不可拖动，取消勾选恢复）</span></span>
-          <input v-model="settings.dlDesktopLayer" type="checkbox" class="switch" @change="applyDesktopLayer" />
         </div>
         <div class="row">
           <span class="label">对齐</span>
