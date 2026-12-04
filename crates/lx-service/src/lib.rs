@@ -106,6 +106,15 @@ impl Service {
                     let _ = downloads.set_dir(PathBuf::from(d));
                 }
             }
+            if let Some(n) = v.get("parallel").and_then(|x| x.as_u64()) {
+                downloads.set_concurrency(n as usize);
+            }
+            if let Some(f) = v.get("fileName").and_then(|x| x.as_str()) {
+                downloads.set_file_name_template(download::FileNameTemplate::parse(f));
+            }
+            if let Some(b) = v.get("skipExisting").and_then(|x| x.as_bool()) {
+                downloads.set_skip_existing(b);
+            }
         }
         Ok(Self {
             store,
@@ -363,7 +372,12 @@ impl Service {
                 Ok(Value::Bool(true))
             }
             "downloadSettings" => {
-                let want_read = args.get("dir").is_none() && args.get("ffmpeg").is_none() && args.get("pace").is_none();
+                let want_read = args.get("dir").is_none()
+                    && args.get("ffmpeg").is_none()
+                    && args.get("pace").is_none()
+                    && args.get("parallel").is_none()
+                    && args.get("fileName").is_none()
+                    && args.get("skipExisting").is_none();
                 if want_read {
                     let custom = self.ffmpeg_path();
                     let found = download::find_ffmpeg(custom.as_deref());
@@ -373,6 +387,9 @@ impl Service {
                         "ffmpegFound": found.map(|p| p.to_string_lossy().into_owned()),
                         "pace": self.downloads.pace().key(),
                         "concurrency": download::DEFAULT_CONCURRENCY,
+                        "parallel": self.downloads.concurrency(),
+                        "fileName": self.downloads.file_name_template().key(),
+                        "skipExisting": self.downloads.skip_existing(),
                     }));
                 }
                 if let Some(d) = args.get("dir").and_then(|v| v.as_str()) {
@@ -394,6 +411,19 @@ impl Service {
                     self.downloads.set_pace(pace);
                     cur["pace"] = json!(pace.key());
                 }
+                if let Some(n) = args.get("parallel").and_then(|v| v.as_u64()) {
+                    self.downloads.set_concurrency(n as usize);
+                    cur["parallel"] = json!(self.downloads.concurrency());
+                }
+                if let Some(f) = args.get("fileName").and_then(|v| v.as_str()) {
+                    let t = download::FileNameTemplate::parse(f);
+                    self.downloads.set_file_name_template(t);
+                    cur["fileName"] = json!(t.key());
+                }
+                if let Some(b) = args.get("skipExisting").and_then(|v| v.as_bool()) {
+                    self.downloads.set_skip_existing(b);
+                    cur["skipExisting"] = json!(b);
+                }
                 cur["dir"] = json!(self.downloads.dir().to_string_lossy());
                 self.store.set("download", &cur)?;
                 let custom = self.ffmpeg_path();
@@ -403,6 +433,9 @@ impl Service {
                     "ffmpeg": custom.unwrap_or_default(),
                     "ffmpegFound": found.map(|p| p.to_string_lossy().into_owned()),
                     "pace": self.downloads.pace().key(),
+                    "parallel": self.downloads.concurrency(),
+                    "fileName": self.downloads.file_name_template().key(),
+                    "skipExisting": self.downloads.skip_existing(),
                 }))
             }
             "storeGet" => {
@@ -740,7 +773,7 @@ impl Service {
         // shows a half-written track.
         let tmp_dir = dir.join(".lx-tmp");
         let _ = std::fs::create_dir_all(&tmp_dir);
-        let stem = download::file_stem(&song.name, &song.singer);
+        let stem = download::file_stem(&song.name, &song.singer, dl.file_name_template());
         let id_owned = id.to_string();
 
         let fetched: Result<(std::path::PathBuf, String)> = if download::is_stream(&url) {
@@ -792,11 +825,21 @@ impl Service {
             return Ok(());
         }
 
+        // 对齐官方「跳过已存在文件」：同名完整文件已在下载目录时不再重复下载。
+        // 尺寸合理性一并检查（0 字节残件不算已存在）。
+        if dl.skip_existing() {
+            let existing = dl.dir().join(format!("{stem}.{ext}"));
+            if std::fs::metadata(&existing).map(|m| m.len() > 1024).unwrap_or(false) {
+                dl.succeed(id, &existing, &ext);
+                return Ok(());
+            }
+        }
+
         // Tags are best-effort: a file that plays without them still beats a
-        // failed download.
-        if let Some(ff) = download::find_ffmpeg(self.ffmpeg_path().as_deref()) {
+        // failed download. Pure-Rust lofty path — no ffmpeg needed for tags.
+        {
             let lyric = self.lyric_for_tag(song).await;
-            if let Err(e) = crate::tag::write_tags(&ff, &tmp, song, &ext, lyric).await {
+            if let Err(e) = crate::tag::write_tags(&tmp, song, lyric).await {
                 eprintln!("tag: {e:#}");
             }
         }

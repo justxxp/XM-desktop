@@ -115,10 +115,18 @@ export interface DownloadList {
 /** How hard the queue leans on the source. `real` mimics playback speed. */
 export type DownloadPace = 'fast' | 'gentle' | 'real'
 
+/** 文件命名模板，对齐官方桌面版的三种格式 */
+export type DownloadFileName = 'title-artist' | 'artist-title' | 'title'
+
 export interface DownloadSettings {
   dir: string
   ffmpeg: string
   ffmpegFound: string | null
   pace: DownloadPace
   concurrency?: number
+  /** 并行下载数（1..=6），对齐官方「并行数」设置 */
+  parallel?: number
+  fileName?: DownloadFileName
+  /** 下载目录已有同名同格式文件时跳过下载（官方默认开启） */
+  skipExisting?: boolean
 }

@@ -13,7 +13,7 @@ use lx_core::{anyhow, bail, MusicInfo, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt;
@@ -25,8 +25,10 @@ const MIN_BYTES: u64 = 8 * 1024;
 /// Whole-body timeout for one download (the shared client uses 20 s).
 const FETCH_TIMEOUT: Duration = Duration::from_secs(900);
 
-/// Two at a time: enough to feel fast without tripping platform rate limits.
-pub const DEFAULT_CONCURRENCY: usize = 2;
+/// Two at a time felt fast without tripping platform rate limits; the official
+/// desktop ships 3, so that is the default now. Users can dial it 1..=MAX.
+pub const DEFAULT_CONCURRENCY: usize = 3;
+pub const MAX_CONCURRENCY: usize = 6;
 
 /// How hard to lean on the source. The polite presets exist so a whole playlist
 /// can be queued and left overnight: `Real` downloads at roughly the song's own
@@ -172,15 +174,55 @@ pub fn safe_component(s: &str) -> String {
     }
 }
 
-/// `Track - Artist`; the artist half is dropped when the source has none.
-pub fn file_stem(name: &str, singer: &str) -> String {
+/// `Track - Artist` is the listener's stated preference; the official desktop
+/// also offers `Artist - Track` and bare `Track`, so both are honored here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileNameTemplate {
+    TitleArtist,
+    ArtistTitle,
+    Title,
+}
+
+impl Default for FileNameTemplate {
+    fn default() -> Self {
+        Self::TitleArtist
+    }
+}
+
+impl FileNameTemplate {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "artist-title" => Self::ArtistTitle,
+            "title" => Self::Title,
+            _ => Self::TitleArtist,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::TitleArtist => "title-artist",
+            Self::ArtistTitle => "artist-title",
+            Self::Title => "title",
+        }
+    }
+}
+
+/// The naming pattern a download's file stem follows.
+pub fn file_stem(name: &str, singer: &str, template: FileNameTemplate) -> String {
     let n = safe_component(name);
+    if template == FileNameTemplate::Title {
+        return n;
+    }
     let raw = singer.trim();
     if raw.is_empty() || raw == "未知" {
         return n;
     }
     let s = safe_component(raw);
-    safe_component(&format!("{n} - {s}"))
+    match template {
+        FileNameTemplate::ArtistTitle => safe_component(&format!("{s} - {n}")),
+        _ => safe_component(&format!("{n} - {s}")),
+    }
 }
 
 /// Picks a free `<dir>/<stem>.<ext>`, `(1)`-suffixing on collision.
@@ -246,7 +288,13 @@ pub struct Downloads {
     /// the same name while both are still downloading.
     reserved: Mutex<HashSet<String>>,
     canceled: Mutex<HashSet<String>>,
-    sem: Arc<Semaphore>,
+    /// Swappable so a settings change can raise or lower the lane count; old
+    /// permits keep working until their download finishes.
+    sem: Mutex<Arc<Semaphore>>,
+    concurrency_cfg: AtomicUsize,
+    file_name: Mutex<FileNameTemplate>,
+    /// 对齐官方「跳过已存在文件」：同名完整文件已在下载目录时不再下载，直接标记完成。
+    skip_existing: AtomicBool,
     pace: Mutex<Pace>,
     /// Stops the queue from starting new tracks; a track already on the wire
     /// finishes first, so a pause never leaves a half-written file behind.
@@ -279,7 +327,10 @@ impl Downloads {
             jobs: Mutex::new(jobs),
             reserved: Mutex::new(HashSet::new()),
             canceled: Mutex::new(HashSet::new()),
-            sem: Arc::new(Semaphore::new(concurrency.max(1))),
+            sem: Mutex::new(Arc::new(Semaphore::new(concurrency.max(1)))),
+            concurrency_cfg: AtomicUsize::new(concurrency.max(1)),
+            file_name: Mutex::new(FileNameTemplate::default()),
+            skip_existing: AtomicBool::new(true),
             pace: Mutex::new(Pace::default()),
             paused: std::sync::atomic::AtomicBool::new(false),
             seq: AtomicU64::new(0),
@@ -458,13 +509,45 @@ impl Downloads {
         self.paused.store(paused, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Blocks while the queue is paused, before a slot is taken, so resuming
-    /// does not suddenly release a burst of transfers.
+    /// 逐首任务的准入。先拿并发名额，再查暂停标志并持名额等待——
+    /// 顺序不能反：v0.1.9 的旧实现先查暂停再 acquire，排队中的任务
+    /// 早在入队瞬间就通过了暂停检查，暂停后名额一空照样下载（真机复现）。
+    /// 拿住名额等待可保恢复时顺序天然有序，也不会突然放出并发洪峰。
     pub async fn permit(&self) -> Result<OwnedSemaphorePermit> {
+        let sem = Arc::clone(&*self.sem.lock().unwrap());
+        let permit = sem.acquire_owned().await.map_err(|_| anyhow!("下载队列已关闭"))?;
         while self.is_paused() {
             tokio::time::sleep(Duration::from_millis(400)).await;
         }
-        Arc::clone(&self.sem).acquire_owned().await.map_err(|_| anyhow!("下载队列已关闭"))
+        Ok(permit)
+    }
+
+    /// 设置并行数（1..=MAX_CONCURRENCY）。重建信号量：调整后新任务走新名额，
+    /// 已在下载的旧名额继续用完，瞬时可能略超新上限——对个人使用可接受。
+    pub fn set_concurrency(&self, n: usize) {
+        let n = n.clamp(1, MAX_CONCURRENCY);
+        self.concurrency_cfg.store(n, Ordering::Relaxed);
+        *self.sem.lock().unwrap() = Arc::new(Semaphore::new(n));
+    }
+
+    pub fn concurrency(&self) -> usize {
+        self.concurrency_cfg.load(Ordering::Relaxed)
+    }
+
+    pub fn file_name_template(&self) -> FileNameTemplate {
+        *self.file_name.lock().unwrap()
+    }
+
+    pub fn set_file_name_template(&self, t: FileNameTemplate) {
+        *self.file_name.lock().unwrap() = t;
+    }
+
+    pub fn skip_existing(&self) -> bool {
+        self.skip_existing.load(Ordering::Relaxed)
+    }
+
+    pub fn set_skip_existing(&self, v: bool) {
+        self.skip_existing.store(v, Ordering::Relaxed);
     }
 
     /// Hands out the final path for a finished file, honouring the reserved set.
@@ -847,8 +930,10 @@ mod tests {
         assert_eq!(safe_component("a/b:c*d?e\"f<g>h|i"), "a_b_c_d_e_f_g_h_i");
         assert_eq!(safe_component("  name.  "), "name");
         assert_eq!(safe_component(""), "未命名");
-        assert_eq!(file_stem("晴天", "周杰伦"), "晴天 - 周杰伦");
-        assert_eq!(file_stem("晴天", ""), "晴天");
+        assert_eq!(file_stem("晴天", "周杰伦", FileNameTemplate::TitleArtist), "晴天 - 周杰伦");
+        assert_eq!(file_stem("晴天", "周杰伦", FileNameTemplate::ArtistTitle), "周杰伦 - 晴天");
+        assert_eq!(file_stem("晴天", "周杰伦", FileNameTemplate::Title), "晴天");
+        assert_eq!(file_stem("晴天", "", FileNameTemplate::ArtistTitle), "晴天");
     }
 
     #[test]

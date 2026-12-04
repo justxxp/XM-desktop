@@ -119,7 +119,7 @@ export const api = {
   downloadPause: (paused: boolean) => call<{ paused: boolean }>('downloadPause', { paused }),
   downloadClear: () => call<{ removed: number }>('downloadClear'),
   downloadOpenDir: () => call<boolean>('downloadOpenDir'),
-  downloadSettings: (patch: { dir?: string; ffmpeg?: string; pace?: string } = {}) =>
+  downloadSettings: (patch: { dir?: string; ffmpeg?: string; pace?: string; parallel?: number; fileName?: string; skipExisting?: boolean } = {}) =>
     call<DownloadSettings>('downloadSettings', patch),
   userApiList: () => call<UserApiInfo[]>('userApiList'),
   userApiStatus: () => call<UserApiStatus>('userApiStatus'),

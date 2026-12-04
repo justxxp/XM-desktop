@@ -14,6 +14,9 @@ const dlDir = ref('')
 const dlFfmpeg = ref('')
 const dlFound = ref<string | null>(null)
 const dlPace = ref<'fast' | 'gentle' | 'real'>('fast')
+const dlParallel = ref(3)
+const dlFileName = ref<'title-artist' | 'artist-title' | 'title'>('title-artist')
+const dlSkipExisting = ref(true)
 
 async function loadDownload() {
   try {
@@ -22,6 +25,9 @@ async function loadDownload() {
     dlFfmpeg.value = s.ffmpeg
     dlFound.value = s.ffmpegFound
     dlPace.value = s.pace ?? 'fast'
+    dlParallel.value = s.parallel ?? 3
+    dlFileName.value = s.fileName ?? 'title-artist'
+    dlSkipExisting.value = s.skipExisting ?? true
   } catch {
     /* the bridge may not be up yet */
   }
@@ -29,10 +35,20 @@ async function loadDownload() {
 
 async function saveDownload() {
   try {
-    const s = await api.downloadSettings({ dir: dlDir.value, ffmpeg: dlFfmpeg.value, pace: dlPace.value })
+    const s = await api.downloadSettings({
+      dir: dlDir.value,
+      ffmpeg: dlFfmpeg.value,
+      pace: dlPace.value,
+      parallel: dlParallel.value,
+      fileName: dlFileName.value,
+      skipExisting: dlSkipExisting.value,
+    })
     dlDir.value = s.dir
     dlFound.value = s.ffmpegFound
     dlPace.value = s.pace ?? 'fast'
+    dlParallel.value = s.parallel ?? 3
+    dlFileName.value = s.fileName ?? 'title-artist'
+    dlSkipExisting.value = s.skipExisting ?? true
     toast('下载设置已保存')
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e), 'error', 4000)
@@ -224,13 +240,36 @@ onMounted(() => {
 
     <h2 class="group-title">下载</h2>
     <p class="hint">
-      下载的文件按「歌名 - 歌手」命名，写入歌名、歌手、专辑、封面与歌词。流式音源（m3u8/mpd）需要 FFmpeg，直链不需要。
+      下载的文件按下方模板命名，写入歌名、歌手、专辑、封面与歌词。流式音源（m3u8/mpd）需要 FFmpeg，直链下载与写标签不再需要。
     </p>
     <div class="card">
       <div class="row">
         <span class="label">下载目录</span>
         <input v-model="dlDir" class="text-input" placeholder="默认为系统音乐目录" @keydown.enter="saveDownload" />
         <button class="pill-btn small ghost" @click="saveDownload">保存</button>
+      </div>
+      <div class="row">
+        <span class="label">并行数<span class="muted"> · 同时下载的任务数，越高越快也越容易触发音源风控</span></span>
+        <select v-model.number="dlParallel" class="select" @change="saveDownload">
+          <option :value="1">1（最稳）</option>
+          <option :value="2">2</option>
+          <option :value="3">3（官方默认）</option>
+          <option :value="4">4</option>
+          <option :value="5">5</option>
+          <option :value="6">6（最快）</option>
+        </select>
+      </div>
+      <div class="row">
+        <span class="label">文件命名</span>
+        <select v-model="dlFileName" class="select" @change="saveDownload">
+          <option value="title-artist">歌名 - 歌手</option>
+          <option value="artist-title">歌手 - 歌名</option>
+          <option value="title">歌名</option>
+        </select>
+      </div>
+      <div class="row">
+        <span class="label">跳过已存在<span class="muted"> · 下载目录里已有同名同格式文件时不重复下载</span></span>
+        <input v-model="dlSkipExisting" type="checkbox" class="switch" @change="saveDownload" />
       </div>
       <div class="row">
         <span class="label">下载速度<span class="muted"> · 批量下载时避免被音源限流</span></span>
@@ -241,8 +280,8 @@ onMounted(() => {
         </select>
       </div>
       <div class="row">
-        <span class="label">FFmpeg<span class="muted"> · 只用于流式音源与写标签</span></span>
-        <span class="muted" :title="dlFound || ''">{{ dlFound ? '已找到' : '未找到' }}</span>
+        <span class="label">FFmpeg<span class="muted"> · 仅流式音源（m3u8/mpd）需要</span></span>
+        <span class="muted" :title="dlFound || ''">{{ dlFound ? '已找到' : '未找到（不影响直链下载与标签）' }}</span>
       </div>
       <div class="row">
         <input v-model="dlFfmpeg" class="text-input" placeholder="留空则自动探测（程序目录 / 系统 PATH）" @keydown.enter="saveDownload" />

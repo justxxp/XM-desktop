@@ -1,153 +1,111 @@
-//! Writes song info into a downloaded file.
+//! Writes song info into a downloaded file — pure Rust via lofty, no external tools.
 //!
-//! Done through ffmpeg rather than a tag crate: the app already needs ffmpeg for
-//! stream sources, it covers mp3 / flac / m4a / ogg with one code path, and it
-//! keeps the installer small. When no ffmpeg is around the download still
-//! succeeds — it simply has no tags.
+//! Replaces the old ffmpeg tag path (v0.1.9 and earlier): tag writing no longer
+//! needs ffmpeg at all, so a missing ffmpeg only disables stream sources
+//! (m3u8/mpd), never tags. Lyrics go into ID3v2 USLT / Vorbis LYRICS / MP4 ©lyr
+//! depending on the container; the cover replaces any existing front cover.
 
+use lofty::config::WriteOptions;
+use lofty::file::{AudioFile, FileType, TaggedFileExt};
+use lofty::picture::{Picture, PictureType};
+use lofty::tag::{Accessor, ItemKey, Tag, TagType};
 use lx_core::{anyhow, MusicInfo, Result};
-use std::path::{Path, PathBuf};
+use std::io::Cursor;
+use std::path::Path;
 
-/// Everything worth embedding. Empty fields are skipped, not written blank.
-struct Meta {
-    title: String,
-    artist: String,
-    album: String,
-    lyric: Option<String>,
-}
-
-async fn cover_bytes(song: &MusicInfo) -> Option<(Vec<u8>, &'static str)> {
+/// Cover bytes via the same sniffing as the mobile sibling. The Referer mirrors
+/// the audio fetch: some platforms' image CDNs answer 403 without it.
+async fn cover_bytes(song: &MusicInfo) -> Option<Vec<u8>> {
     let url = song.meta.pic_url.as_deref()?;
-    let bytes = lx_core::http::get_bytes(url, &[("User-Agent", lx_core::http::UA_DESKTOP), ("Accept", "*/*")])
-        .await
-        .ok()?;
-    if bytes.len() < 512 {
-        return None;
-    }
-    let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        "png"
-    } else if bytes.starts_with(b"RIFF") {
-        "webp"
-    } else {
-        "jpg"
-    };
-    Some((bytes, ext))
+    let referer = crate::download::referer_for(url);
+    let bytes = lx_core::http::get_bytes(
+        url,
+        &[
+            ("User-Agent", lx_core::http::UA_DESKTOP),
+            ("Accept", "*/*"),
+            ("Referer", referer.as_str()),
+        ],
+    )
+    .await
+    .ok()?;
+    (bytes.len() > 512).then_some(bytes)
 }
 
-/// Rewrites `path` in place with tags (and a cover when one could be fetched).
-///
-/// The tagged copy is produced next to the original and swapped in only on
-/// success: a failed ffmpeg run must never leave the listener with a truncated
-/// file where a song used to be.
-pub async fn write_tags(ffmpeg: &Path, path: &Path, song: &MusicInfo, ext: &str, lyric: Option<String>) -> Result<()> {
-    let meta = Meta {
-        title: song.name.clone(),
-        artist: song.singer.clone(),
-        album: song.meta.album_name.clone(),
-        lyric,
-    };
-    let cover = cover_bytes(song).await;
+/// The tag container a file type should carry. AAC (ADTS) cannot hold tags;
+/// lofty still accepts an ID3v2 prepended to it, which most players read.
+fn tag_type_for(ft: FileType) -> TagType {
+    match ft {
+        FileType::Flac | FileType::Vorbis | FileType::Opus => TagType::VorbisComments,
+        FileType::Mp4 => TagType::Mp4Ilst,
+        FileType::Ape | FileType::WavPack => TagType::Ape,
+        FileType::Wav => TagType::RiffInfo,
+        FileType::Mpeg => TagType::Id3v2,
+        _ => TagType::Id3v2,
+    }
+}
 
-    let ffmpeg = ffmpeg.to_path_buf();
-    let ext_s = ext.to_string();
-    let src = path.to_path_buf();
-    let out = path.with_file_name(format!(
-        ".tag-{}.{}",
-        std::process::id(),
-        ext
-    ));
-    let cover_file: Option<PathBuf> = match &cover {
-        Some((bytes, ext)) => {
-            let p = path.with_file_name(format!(".tag-cover-{}.{}", std::process::id(), ext));
-            match tokio::fs::write(&p, bytes).await {
-                Ok(_) => Some(p),
-                Err(_) => None,
+/// Rewrites `path` in place with song tags. Best-effort by contract: the caller
+/// treats failure as non-fatal, and inside this function a cover failure only
+/// costs the cover — text tags and lyrics still commit.
+pub async fn write_tags(path: &Path, song: &MusicInfo, lyric: Option<String>) -> Result<()> {
+    let mut tagged = lofty::read_from_path(path).map_err(|e| anyhow!("无法读取音频：{e}"))?;
+
+    if tagged.primary_tag_mut().is_none() && tagged.first_tag_mut().is_none() {
+        tagged.insert_tag(Tag::new(tag_type_for(tagged.file_type())));
+    }
+    // 逐段取借用，避免两处可变借用同时存活（E0499）
+    let tag = if let Some(t) = tagged.primary_tag_mut() {
+        t
+    } else if let Some(t) = tagged.first_tag_mut() {
+        t
+    } else {
+        return Err(anyhow!("音频没有可写入的标签容器"));
+    };
+
+    tag.set_title(song.name.clone());
+    let artist = song.singer.trim();
+    if !artist.is_empty() && artist != "未知" {
+        tag.set_artist(artist.to_string());
+    }
+    let album = song.meta.album_name.trim();
+    if !album.is_empty() {
+        tag.set_album(album.to_string());
+    }
+    if let Some(lrc) = lyric.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        // ID3v2 落在 USLT（UnsyncLyrics），FLAC/MP4/OGG 走 LYRICS；两处都写，
+        // 不支持的那份 insert_text 会静默返回 false，无害。
+        tag.insert_text(ItemKey::Lyrics, lrc.to_string());
+        tag.insert_text(ItemKey::UnsyncLyrics, lrc.to_string());
+    }
+
+    if let Some(bytes) = cover_bytes(song).await {
+        // 封面单独兜底：解析失败只丢封面，不连坐歌词（同手机端教训）
+        match Picture::from_reader(&mut Cursor::new(&bytes)) {
+            Ok(mut pic) => {
+                pic.set_pic_type(PictureType::CoverFront);
+                tag.remove_picture_type(PictureType::CoverFront);
+                tag.push_picture(pic);
+            }
+            Err(e) => {
+                eprintln!("tag: 封面解析失败，跳过封面：{e}");
             }
         }
-        None => None,
-    };
+    }
 
-    let out2 = out.clone();
-    let cover2 = cover_file.clone();
-    let res = tokio::task::spawn_blocking(move || run_ffmpeg(&ffmpeg, &src, &out2, &meta, cover2.as_deref(), &ext_s))
-        .await
-        .map_err(|e| anyhow!("写标签任务失败：{e}"))?;
-
-    if let Some(c) = &cover_file {
-        let _ = tokio::fs::remove_file(c).await;
-    }
-    match res {
-        Ok(()) => {
-            tokio::fs::rename(&out, path).await.map_err(|e| {
-                let _ = std::fs::remove_file(&out);
-                anyhow!("替换原文件失败：{e}")
-            })?;
-            Ok(())
-        }
-        Err(e) => {
-            let _ = tokio::fs::remove_file(&out).await;
-            Err(e)
-        }
-    }
-}
-
-fn run_ffmpeg(ffmpeg: &Path, src: &Path, out: &Path, meta: &Meta, cover: Option<&Path>, ext: &str) -> Result<()> {
-    let mut cmd = std::process::Command::new(ffmpeg);
-    cmd.arg("-hide_banner").arg("-loglevel").arg("error").arg("-nostdin").arg("-y");
-    cmd.arg("-i").arg(src);
-    if let Some(c) = cover {
-        cmd.arg("-i").arg(c);
-    }
-    cmd.arg("-map").arg("0:a");
-    if cover.is_some() {
-        cmd.arg("-map").arg("1:v");
-    }
-    cmd.arg("-c").arg("copy");
-    if cover.is_some() {
-        // Marks the picture as cover art instead of a video track.
-        if matches!(ext, "mp3") {
-            cmd.arg("-id3v2_version").arg("3");
-        }
-        cmd.arg("-disposition:v").arg("attached_pic");
-        cmd.arg("-metadata:s:v").arg("title=Album cover");
-        cmd.arg("-metadata:s:v").arg("comment=Cover (front)");
-    }
-    cmd.arg("-metadata").arg(format!("title={}", meta.title));
-    if !meta.artist.is_empty() {
-        cmd.arg("-metadata").arg(format!("artist={}", meta.artist));
-    }
-    if !meta.album.is_empty() {
-        cmd.arg("-metadata").arg(format!("album={}", meta.album));
-    }
-    if let Some(l) = &meta.lyric {
-        if !l.trim().is_empty() {
-            cmd.arg("-metadata").arg(format!("lyrics={l}"));
-        }
-    }
-    cmd.arg("-f").arg(container_for(ext));
-    cmd.arg(out);
-    cmd.stdin(std::process::Stdio::null());
-    cmd.stdout(std::process::Stdio::null());
-    cmd.stderr(std::process::Stdio::piped());
-    let res = cmd.output().map_err(|e| anyhow!("无法运行 ffmpeg：{e}"))?;
-    if !res.status.success() {
-        let err = String::from_utf8_lossy(&res.stderr);
-        let tail: Vec<&str> = err.lines().rev().take(2).collect();
-        return Err(anyhow!("写标签失败：{}", tail.into_iter().rev().collect::<Vec<_>>().join(" / ")));
-    }
-    if std::fs::metadata(out).map(|m| m.len()).unwrap_or(0) == 0 {
-        return Err(anyhow!("写标签后文件为空"));
-    }
+    tagged
+        .save_to_path(path, WriteOptions::default())
+        .map_err(|e| anyhow!("标签写入失败：{e}"))?;
     Ok(())
 }
 
-fn container_for(ext: &str) -> &'static str {
-    match ext {
-        "flac" => "flac",
-        "m4a" | "mp4" => "mp4",
-        "ogg" => "ogg",
-        "opus" => "opus",
-        "wav" => "wav",
-        _ => "mp3",
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tag_type_mapping() {
+        assert!(matches!(tag_type_for(FileType::Flac), TagType::VorbisComments));
+        assert!(matches!(tag_type_for(FileType::Mpeg), TagType::Id3v2));
+        assert!(matches!(tag_type_for(FileType::Mp4), TagType::Mp4Ilst));
     }
 }
