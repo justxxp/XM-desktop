@@ -9,4 +9,5 @@
     <string name="oauth_app_unavailable">Install or enable the supported sign-in app, then try again.</string>
     <string name="native_songlist_square">Playlists</string>
     <string name="native_lx_coming_soon">Coming soon</string>
+    <string name="native_lx_no_playable_url">No playable URL for this song (the source upstream may be unavailable). Try another source script.</string>
 </resources>

@@ -62,14 +62,14 @@ internal object LxSourceBridge {
     }
 
     /** 预取一首歌的播放地址；失败仅记录，不打断播放流程 */
-    suspend fun prefetch(core: NativeCoreApi, track: Track) {
-        if (track.providerId.isNotBlank() && track.providerId != PROVIDER_ID) return
+    suspend fun prefetch(core: NativeCoreApi, track: Track): Boolean {
+        if (track.providerId.isNotBlank() && track.providerId != PROVIDER_ID) return false
         val id = track.id
         val source = id.substringBefore('_')
         val pure = id.substringAfter('_', "")
         if (source.length != 2 || pure.isEmpty()) {
             Log.w(TAG, "无法解析歌曲来源: $id")
-            return
+            return false
         }
         Log.i(TAG, "预取 $id source=$source")
         val musicInfo = buildMusicInfo(track, source, pure)
@@ -77,14 +77,16 @@ internal object LxSourceBridge {
         val available = (0 until (list?.length() ?: 0)).mapNotNull { list!!.optString(it) }
         val candidates = qualityOrder.filter { available.contains(it) }.ifEmpty { listOf("320k", "128k") }
 
+        // 只试两种音质，避免把上游打出 429 限流
         var url: String? = null
-        for (quality in candidates) {
+        for (quality in candidates.take(2)) {
             url = LxSourceEngine.musicUrl(source, musicInfo, quality)
             if (!url.isNullOrBlank()) break
+            kotlinx.coroutines.delay(300)
         }
         if (url.isNullOrBlank()) {
             Log.w(TAG, "脚本未返回 URL: $id")
-            return
+            return false
         }
         runCatching {
             core.invoke(
@@ -96,5 +98,6 @@ internal object LxSourceBridge {
             )
             Log.i(TAG, "已注入播放地址: $id")
         }.onFailure { Log.w(TAG, "注入失败: ${it.message}") }
+        return true
     }
 }

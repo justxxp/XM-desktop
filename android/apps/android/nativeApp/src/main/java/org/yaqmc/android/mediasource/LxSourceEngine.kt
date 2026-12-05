@@ -49,6 +49,7 @@ internal object LxSourceEngine {
     private const val HTTP_READ_TIMEOUT_MS = 30_000
     private const val EVENT_TIMEOUT_MS = 20_000L
     private const val TASK_TIMEOUT_MS = 30_000L
+    private const val DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
     private val engine = Executors.newSingleThreadExecutor { r ->
         Thread(r, "lx-source-engine").apply { isDaemon = true }
@@ -460,6 +461,7 @@ internal object LxSourceEngine {
 
     // ================= 工具 =================
 
+    /** 与官方一致：body 尽量解析成对象；headers 用小写键；带 statusCode/statusMessage/url/ok */
     private fun httpRequest(url: String, options: JSONObject): Pair<String?, JSONObject> {
         return try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -467,6 +469,8 @@ internal object LxSourceEngine {
                 connectTimeout = HTTP_CONNECT_TIMEOUT_MS
                 readTimeout = HTTP_READ_TIMEOUT_MS
                 instanceFollowRedirects = true
+                setRequestProperty("User-Agent", DEFAULT_UA)
+                setRequestProperty("Accept", "*/*")
             }
             val headers = options.optJSONObject("headers")
             headers?.keys()?.forEach { k -> conn.setRequestProperty(k, headers.optString(k)) }
@@ -479,9 +483,16 @@ internal object LxSourceEngine {
             val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             val headerJson = JSONObject()
-            conn.headerFields.forEach { (k, v) -> if (k != null) headerJson.put(k, v.joinToString(", ")) }
-            null to JSONObject().put("statusCode", code).put("statusMessage", conn.responseMessage ?: "")
-                .put("headers", headerJson).put("body", text)
+            conn.headerFields.forEach { (k, v) -> if (k != null) headerJson.put(k.lowercase(), v.joinToString(", ")) }
+            // 官方实现会尽量把 body 解析成 JSON 对象，脚本据此取 token 等字段
+            val parsed = runCatching { org.json.JSONTokener(text).nextValue() }.getOrNull()
+            val bodyValue = if (parsed != null && (parsed is JSONObject || parsed is JSONArray)) parsed else text
+            null to JSONObject().put("statusCode", code)
+                .put("statusMessage", conn.responseMessage ?: "")
+                .put("headers", headerJson)
+                .put("body", bodyValue)
+                .put("url", conn.url.toString())
+                .put("ok", code in 200..299)
         } catch (e: Exception) {
             (e.message ?: "request failed") to JSONObject()
         }

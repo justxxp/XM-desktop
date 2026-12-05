@@ -624,8 +624,17 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
     }
 
     private suspend fun startTracks(tracks: List<Track>, start: Track? = tracks.firstOrNull(), shuffle: Boolean? = null, continuation: String? = null) {
-        // lx 音源：先用自定义源算好播放地址，注入 Rust provider 缓存
-        start?.let { runCatching { org.yaqmc.android.mediasource.LxSourceEngine.awaitReady(getApplication()); org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, it) } }
+        // lx 音源：先用自定义源算好播放地址，注入 Rust provider 缓存；拿不到就不播
+        if (start != null && start.providerId == "lx") {
+            val ok = runCatching {
+                org.yaqmc.android.mediasource.LxSourceEngine.awaitReady(getApplication())
+                org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, start)
+            }.getOrDefault(false)
+            if (!ok) {
+                notify(R.string.native_lx_no_playable_url)
+                return
+            }
+        }
         // 顺带预取下一首，封面/自动切歌时直接可用
         val startIndex = start?.let { s -> tracks.indexOfFirst { it.id == s.id } } ?: 0
         tracks.getOrNull(startIndex + 1)?.let { next ->
