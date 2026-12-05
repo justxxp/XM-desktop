@@ -61,7 +61,8 @@ internal object LxSourceBridge {
             put("singer", track.artists)
             put("album", track.album)
             put("album_name", track.album)
-            put("interval", (track.duration / 1000).toInt())
+            // 官方洛雪传的是 mm:ss 字符串（上游会校验时长），不是秒数
+            put("interval", "%02d:%02d".format(track.duration / 60000, (track.duration / 1000) % 60))
             put("source", source)
             put("qualitys", JSONArray(qualitys))
         }

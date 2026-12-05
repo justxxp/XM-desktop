@@ -71,7 +71,8 @@ pub(crate) struct RawSong {
 pub(crate) fn song(r: RawSong, qualities: impl IntoIterator<Item = Quality>) -> MusicInfo {
     let non_empty = |s: String| (!s.is_empty() && s != "0").then_some(s);
     let mut m = MusicInfo::online(SOURCE, r.song_id.clone(), decode_name(&r.name), decode_name(&r.singer));
-    m.id = format!("{}_{}", r.song_id, r.hash);
+    // 洛雪约定 id = {source}_{songId}（之前写成 songId_hash，导致安卓侧认不出平台）
+    m.id = format!("{}_{}", SOURCE, r.song_id);
     m.interval = Some(format_play_time(r.secs));
     m.meta.album_name = decode_name(&r.album);
     m.meta.album_id = non_empty(r.album_id);
