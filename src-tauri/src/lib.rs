@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::http::{header, Response, StatusCode};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
 struct AppFlags {
@@ -304,19 +304,28 @@ pub fn run() {
             app.manage(AppFlags { quitting: AtomicBool::new(false) });
             tauri::async_runtime::spawn(async move { svc.restore().await });
 
-            let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
             let play = MenuItem::with_id(app, "play", "播放 / 暂停", true, None::<&str>)?;
             let next = MenuItem::with_id(app, "next", "下一首", true, None::<&str>)?;
             let prev = MenuItem::with_id(app, "prev", "上一首", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出洛雪音乐", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&show, &sep, &play, &next, &prev, &sep, &quit])?;
+            let menu = Menu::with_items(app, &[&play, &next, &prev, &sep, &quit])?;
             let mut tray = TrayIconBuilder::with_id("menu-bar")
                 .menu(&menu)
                 .tooltip("洛雪音乐 AM")
-                .show_menu_on_left_click(true)
+                // 左键直接显示主窗口，右键才弹菜单（常规软件行为）
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main(&tray.app_handle());
+                    }
+                })
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => show_main(app),
                     "play" => {
                         let _ = app.emit("tray", "play-pause");
                     }
@@ -366,7 +375,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|_app, _event| {
             // Clicking the Dock icon brings the hidden window back (macOS only;
-            // elsewhere the tray menu's "显示主窗口" does).
+            // elsewhere the tray icon's left-click does).
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
                 show_main(_app);
