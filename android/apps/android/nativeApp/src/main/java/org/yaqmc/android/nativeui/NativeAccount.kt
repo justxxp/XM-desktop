@@ -73,6 +73,10 @@ internal fun PlaylistActions(model: NativeViewModel, route: NativeRoute, page: C
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (route.kind == "playlist" && summaries[route.id] != null && summary.text("ownership").isNotBlank()) Text(stringResource(NativeModels.ownershipLabel(summary.text("ownership"))))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                val tracks = page.sections.flatMap { it.tracks }
+                if (tracks.isNotEmpty()) model.download(tracks)
+            }) { Text(stringResource(R.string.native_download_playlist)) }
             if (summary.canEdit("canRename")) OutlinedButton(enabled = write && !busy, onClick = { draft = summary.text("title"); renaming = true }) { Text(stringResource(R.string.native_rename_playlist)) }
             if (summary.canEdit("canAddTracks")) OutlinedButton(enabled = write && !busy && player.current?.writable == true, onClick = { player.current?.let { model.mutatePlaylist("add", summary, track = it) } }) { Text(stringResource(R.string.native_add_current)) }
             if (summary.canEdit("canRemoveTracks")) OutlinedButton(enabled = write && !busy && player.current?.writable == true, onClick = { confirmRemove = player.current }) { Text(stringResource(R.string.native_remove_current)) }

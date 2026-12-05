@@ -577,6 +577,29 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
     val downloads: StateFlow<List<org.yaqmc.android.mediasource.DownloadCenter.Task>> =
         org.yaqmc.android.mediasource.DownloadCenter.tasks
 
+    /** 批量下载（歌单整单）：直接入队，由下载中心按目标音质逐首取链 */
+    fun download(tracks: List<Track>) {
+        org.yaqmc.android.mediasource.DownloadCenter.attach(getApplication())
+        val status = sourceStatus.value
+        tracks.forEach { track ->
+            val platform = status.platform.ifBlank { track.id.substringBefore('_') }
+            org.yaqmc.android.mediasource.DownloadCenter.start(
+                org.yaqmc.android.mediasource.DownloadCenter.Task(
+                    id = track.id,
+                    title = track.title,
+                    artist = track.artists,
+                    album = track.album,
+                    quality = status.quality,
+                    platform = platform,
+                    script = status.script,
+                    songInfo = org.yaqmc.android.mediasource.LxSourceBridge.musicInfoFor(track),
+                    coverUrl = track.artwork.takeIf { it.startsWith("http") },
+                ),
+            )
+        }
+        notify(R.string.native_download_started)
+    }
+
     /** 下载当前歌曲（先取地址，再落盘） */
     fun download(track: Track) {
         viewModelScope.launch {
