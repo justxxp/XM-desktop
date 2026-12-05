@@ -61,11 +61,11 @@ val nativeDirectory =
 
 android {
   // Keep source and JNI names stable; applicationId is the installed app identity.
-  namespace = "org.yaqmc.android"
+  namespace = "com.lxmusic.mobile"
   compileSdk = 36
   ndkVersion = "28.2.13676358"
   defaultConfig {
-    applicationId = "top.ltzu.yaqmc"
+    applicationId = "com.lxmusic.mobile"
     minSdk = 26
     targetSdk = 36
     versionCode = appVersionCode
@@ -74,7 +74,7 @@ android {
     // Normal installable builds remain ARM64. Local x86_64 emulators use a matching JNI ABI.
     ndk { abiFilters += nativeAbi }
     testInstrumentationRunner = if (offlineUiTests)
-      "org.yaqmc.android.nativeui.NativeOfflineTestRunner"
+      "com.lxmusic.mobile.nativeui.NativeOfflineTestRunner"
     else "androidx.test.runner.AndroidJUnitRunner"
   }
   signingConfigs {

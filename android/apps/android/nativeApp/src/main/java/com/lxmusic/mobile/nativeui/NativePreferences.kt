@@ -1,0 +1,91 @@
+package com.lxmusic.mobile.nativeui
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import androidx.core.content.edit
+import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal data class NativePreferences(
+    val theme: String = "system", val language: String = "zh-CN", val lyrics: NativeLyricPreferences = NativeLyricPreferences(),
+    val appearance: NativeAppearancePreferences = NativeAppearancePreferences(),
+    val lyricPresets: NativeLyricPresetPreferences = NativeLyricPresetPreferences(),
+    val allowConcurrentPlayback: Boolean = false,
+) {
+    fun isDark(systemDark: Boolean): Boolean = when (theme) {
+        "light" -> false
+        "dark" -> true
+        else -> systemDark
+    }
+
+    fun toggledTheme(systemDark: Boolean): String = if (isDark(systemDark)) "light" else "dark"
+
+    fun resolvedLanguage(@Suppress("UNUSED_PARAMETER") systemLanguages: List<String>): String = "zh-CN"
+}
+
+/** Keeps the existing native-ui/theme value; each edit preserves unrelated preference keys. */
+internal class NativePreferenceStore(private val storage: SharedPreferences) {
+    private val _state = MutableStateFlow(NativePreferences(
+        theme = normalizeTheme(read("theme")), language = normalizeLanguage(read("language") ?: "zh-CN"),
+        lyrics = NativeLyricPreferences.decode(read("lyrics")),
+        appearance = NativeAppearancePreferences.decode(read("appearance")),
+        lyricPresets = NativeLyricPresetPreferences.decode(read("lyric-presets")),
+        allowConcurrentPlayback = readAllowConcurrentPlayback(storage),
+    ))
+    val state = _state.asStateFlow()
+
+    fun setAllowConcurrentPlayback(value: Boolean) {
+        storage.edit { putBoolean(ALLOW_CONCURRENT_PLAYBACK, value) }
+        _state.value = _state.value.copy(allowConcurrentPlayback = value)
+    }
+
+    fun setTheme(value: String) {
+        val normalized = normalizeTheme(value)
+        storage.edit { putString("theme", normalized) }
+        _state.value = _state.value.copy(theme = normalized)
+    }
+
+    fun setLanguage(value: String) {
+        val normalized = normalizeLanguage(value)
+        storage.edit { putString("language", normalized) }
+        _state.value = _state.value.copy(language = normalized)
+    }
+
+    fun setLyrics(value: NativeLyricPreferences) {
+        val normalized = value.normalized()
+        storage.edit { putString("lyrics", normalized.json()) }
+        _state.value = _state.value.copy(lyrics = normalized)
+    }
+
+    fun setAppearance(value: NativeAppearancePreferences) {
+        val normalized = value.normalized()
+        storage.edit { putString("appearance", normalized.json()) }
+        _state.value = _state.value.copy(appearance = normalized)
+    }
+
+    fun setLyricPresets(value: NativeLyricPresetPreferences) {
+        val normalized = value.normalized()
+        storage.edit { putString("lyric-presets", normalized.json()) }
+        _state.value = _state.value.copy(lyricPresets = normalized)
+    }
+
+    private fun read(key: String): String? = try { storage.getString(key, null) } catch (_: ClassCastException) { null }
+
+    companion object {
+        const val ALLOW_CONCURRENT_PLAYBACK = "allow-concurrent-playback"
+        fun readAllowConcurrentPlayback(storage: SharedPreferences): Boolean =
+            try { storage.getBoolean(ALLOW_CONCURRENT_PLAYBACK, false) } catch (_: ClassCastException) { false }
+
+        private fun normalizeTheme(value: String?) = value?.takeIf { it in setOf("system", "light", "dark") } ?: "system"
+        private fun normalizeLanguage(value: String?) = value?.takeIf { it == "zh-CN" } ?: "zh-CN"
+    }
+}
+
+internal fun Context.withNativeLanguage(preference: NativePreferences): Context {
+    val configuration = Configuration(resources.configuration)
+    val languages = (0 until configuration.locales.size()).map { configuration.locales[it].toLanguageTag() }
+    configuration.setLocale(Locale.forLanguageTag(preference.resolvedLanguage(languages)))
+    return createConfigurationContext(configuration)
+}
