@@ -70,8 +70,32 @@ object LxSourceEngine {
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             BundledScript(o.optString("file"), o.optString("name"), o.optString("version"), o.optString("author"))
-        }
+        }.filter { deleted(context).none { d -> d == it.file } }
     }.getOrDefault(emptyList())
+
+    private const val KEY_DELETED = "deleted_files"
+
+    /** 已删除的内置脚本（assets 不可删，用黑名单隐藏） */
+    fun deleted(context: Context): Set<String> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getStringSet(KEY_DELETED, emptySet())?.toSet().orEmpty()
+
+    fun markDeleted(context: Context, file: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val next = deleted(context) + file
+        prefs.edit().putStringSet(KEY_DELETED, next).apply()
+        if (selectedFile(context) == file) {
+            prefs.edit().remove(KEY_FILE).apply()
+            reset()
+        }
+    }
+
+    /** 删除当前外部导入的脚本文件 */
+    fun deleteImported(context: Context) {
+        runCatching { scriptFile(context).delete() }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_FILE).apply()
+        reset()
+    }
 
     fun selectedFile(context: Context): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_FILE, null)

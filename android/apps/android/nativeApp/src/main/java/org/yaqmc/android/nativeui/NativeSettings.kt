@@ -1,6 +1,7 @@
 package org.yaqmc.android.nativeui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
@@ -31,6 +32,7 @@ import org.yaqmc.android.mediasource.LxSourceEngine
 import androidx.media3.common.util.UnstableApi
 import org.yaqmc.android.R
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @UnstableApi
 @Composable
 internal fun Settings(model: NativeViewModel) {
@@ -147,16 +149,23 @@ internal fun Settings(model: NativeViewModel) {
                 )
                 bundled.forEach { script ->
                     Text(
-                        "${script.name} ${script.version}",
-                        Modifier.fillMaxWidth().clickable {
-                            sourceDialog = false
-                            sourceBusy = true
-                            scope.launch {
-                                val ok = LxSourceEngine.loadBundled(context, script)
-                                sourceStatus = if (ok) LxSourceEngine.currentName(context) + " · " + LxSourceEngine.status() else "加载失败"
-                                sourceBusy = false
-                            }
-                        }.padding(vertical = 12.dp),
+                        "${script.name} ${script.version}（长按删除）",
+                        Modifier.fillMaxWidth().combinedClickable(
+                            onClick = {
+                                sourceDialog = false
+                                sourceBusy = true
+                                scope.launch {
+                                    val ok = LxSourceEngine.loadBundled(context, script)
+                                    sourceStatus = if (ok) LxSourceEngine.currentName(context) + " · " + LxSourceEngine.status() else "加载失败"
+                                    sourceBusy = false
+                                }
+                            },
+                            onLongClick = {
+                                LxSourceEngine.markDeleted(context, script.file)
+                                sourceDialog = false
+                                sourceStatus = "已删除 ${script.name}（重新安装可恢复）"
+                            },
+                        ).padding(vertical = 12.dp),
                     )
                 }
             }
