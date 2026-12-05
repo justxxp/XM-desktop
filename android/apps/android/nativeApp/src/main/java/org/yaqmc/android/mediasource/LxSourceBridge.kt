@@ -1,22 +1,63 @@
 package org.yaqmc.android.mediasource
 
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import org.yaqmc.android.nativeui.NativeCoreApi
 import org.yaqmc.android.nativeui.Track
 
 /**
  * 把「Kotlin 侧 QuickJS 算出的播放地址」注入 Rust provider：
- * 1. 取歌曲的平台与纯 id（QQ 是 songmid、酷狗是 hash，必须去掉 `_` 拼接）
- * 2. 调脚本 musicUrl 拿 URL
- * 3. 通过 provider_extension/put_url 写入 Rust 侧缓存，随后 resolve() 直接可读
+ * 1. 拆出平台与歌曲 id（洛雪约定 id = {source}_{songId}）
+ * 2. 组装完整 musicInfo（songmid/hash/rid/id/copyrightId 等平台字段都给脚本）
+ * 3. 调脚本 musicUrl 拿直链
+ * 4. 通过 provider_extension/put_url 写入 Rust 侧缓存，随后 resolve() 直接可读
  */
 internal object LxSourceBridge {
     private const val TAG = "LX-Bridge"
     private const val PROVIDER_ID = "lx"
 
+    /** 洛雪音质名 */
+    private fun lxQuality(quality: String): String? = when (quality.lowercase()) {
+        "standard", "128k" -> "128k"
+        "high", "320k" -> "320k"
+        "lossless", "flac" -> "flac"
+        "hires", "flac24bit" -> "flac24bit"
+        "master" -> "flac24bit"
+        else -> null
+    }
+
+    private val qualityOrder = listOf("flac24bit", "flac", "320k", "128k")
+
+    /** 组装洛雪约定的 musicInfo */
+    private fun buildMusicInfo(track: Track, source: String, pureId: String): JSONObject {
+        val json = track.json
+        val provider = json.optJSONObject("provider")
+        val mediaId = provider?.optString("mediaId").orEmpty().ifBlank { pureId }
+        val formats = json.optJSONArray("audioFormats")
+        val qualitys = (0 until (formats?.length() ?: 0)).mapNotNull { i ->
+            lxQuality(formats!!.optJSONObject(i)?.optString("quality").orEmpty())
+        }.distinct()
+        return JSONObject().apply {
+            put("id", pureId)
+            put("songmid", pureId)
+            put("hash", pureId)
+            put("rid", pureId)
+            put("song_id", mediaId)
+            put("copyrightId", mediaId)
+            put("media_mid", mediaId)
+            put("name", track.title)
+            put("singer", track.artists)
+            put("album", track.album)
+            put("album_name", track.album)
+            put("interval", (track.duration / 1000).toInt())
+            put("source", source)
+            put("qualitys", JSONArray(qualitys))
+        }
+    }
+
     /** 预取一首歌的播放地址；失败仅记录，不打断播放流程 */
-    suspend fun prefetch(core: NativeCoreApi, track: Track, quality: String = "320k") {
+    suspend fun prefetch(core: NativeCoreApi, track: Track) {
         if (track.providerId.isNotBlank() && track.providerId != PROVIDER_ID) return
         val id = track.id
         val source = id.substringBefore('_')
@@ -25,13 +66,16 @@ internal object LxSourceBridge {
             Log.w(TAG, "无法解析歌曲来源: $id")
             return
         }
-        val url = LxSourceEngine.musicUrl(
-            source = source,
-            songmid = pure,
-            quality = quality,
-            name = track.title,
-            singer = track.artists,
-        )
+        val musicInfo = buildMusicInfo(track, source, pure)
+        val list = musicInfo.optJSONArray("qualitys")
+        val available = (0 until (list?.length() ?: 0)).mapNotNull { list!!.optString(it) }
+        val candidates = qualityOrder.filter { available.contains(it) }.ifEmpty { listOf("320k", "128k") }
+
+        var url: String? = null
+        for (quality in candidates) {
+            url = LxSourceEngine.musicUrl(source, musicInfo, quality)
+            if (!url.isNullOrBlank()) break
+        }
         if (url.isNullOrBlank()) {
             Log.w(TAG, "脚本未返回 URL: $id")
             return

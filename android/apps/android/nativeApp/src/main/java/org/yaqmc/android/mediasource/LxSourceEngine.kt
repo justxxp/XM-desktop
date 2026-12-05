@@ -7,14 +7,19 @@ import com.whl.quickjs.android.QuickJSLoader
 import com.whl.quickjs.wrapper.JSCallFunction
 import com.whl.quickjs.wrapper.JSObject
 import com.whl.quickjs.wrapper.QuickJSContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -25,44 +30,47 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.resume
 
 /**
- * 洛雪自定义源运行时（QuickJS）。
+ * 洛雪自定义源运行时。
  *
- * 设计要点（来自参考项目踩坑记录，见 docs/REFERENCE-NOTES.zh-CN.md）：
- * - QuickJSContext 必须单线程访问：所有 JS 操作都在 engineExecutor 里做
- * - 引擎线程内的 native 回调必须立即返回：HTTP 甩到 IO 线程，结果放 pendingHttp 再注入
- * - 每次执行脚本都重建 context（重复顶层 const 会 redeclaration）
- * - 任务 15s 看门狗，超时判定脚本卡死 → 重建引擎
- * - 脚本抛错但已 send(inited)/已注册 handler → 按洛雪规则视为初始化成功
+ * 宿主协议移植自 lx-music-mobile（android/.../userApi/QuickJS.java + assets/script/user-api-preload.js）：
+ * - preload 用官方脚本，本文件只实现它需要的宿主能力
+ * - JS → 宿主：__lx_native_call__(key, action, data)；action: request / response / init
+ * - 宿主 → JS：__lx_native__(key, action, data)；action: request（派发事件）/ response（HTTP 回包）
+ * - 事件派发：宿主调用 __lx_native__(key,'request',{requestKey,data:{source,action,info}})
+ *   脚本 Promise 完成后回调 nativeCall('response',{requestKey,status,result})
+ *
+ * 线程模型：QuickJSContext 只能单线程访问，所有 JS 调用都在 engine 单线程里执行；
+ * HTTP 在独立线程做，完成后投递回引擎线程再注入。
  */
-object LxSourceEngine {
+internal object LxSourceEngine {
     private const val TAG = "LX-Source"
-    private const val TASK_TIMEOUT_MS = 20_000L
+    private const val KEY = "lxam"
     private const val HTTP_CONNECT_TIMEOUT_MS = 15_000
     private const val HTTP_READ_TIMEOUT_MS = 30_000
+    private const val EVENT_TIMEOUT_MS = 20_000L
+    private const val TASK_TIMEOUT_MS = 30_000L
 
     private val engine = Executors.newSingleThreadExecutor { r ->
         Thread(r, "lx-source-engine").apply { isDaemon = true }
     }
 
-    @Volatile private var context: QuickJSContext? = null
+    @Volatile private var ctx: QuickJSContext? = null
     @Volatile private var global: JSObject? = null
     @Volatile private var scriptPath: String? = null
     @Volatile private var initialized: Boolean = false
 
-    /** 最近一次取流的结果说明（用于设置页排查） */
+    /** 脚本 init 信息：{ info: { sources: { kw: {...} } } } */
+    @Volatile var lastInit: JSONObject? = null
+        private set
+
+    /** 最近一次取流结果说明（设置页可见） */
     @Volatile var lastResult: String? = null
         private set
 
-    /** 源脚本 send(inited) 的数据（含 sources 列表） */
-    @Volatile var initedJson: String? = null
-        private set
+    private val eventDeferreds = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
 
-    private val pendingHttp = ConcurrentHashMap<String, JSONObject>()
-    private val pendingTimers = ConcurrentHashMap<Long, Long>()
+    // ================= 脚本库（filesDir/lx-scripts + index.json） =================
 
-    private fun ctxName(): String = "source"
-
-    /** 已安装脚本（存于 filesDir/lx-scripts，索引在 index.json） */
     data class ScriptEntry(val file: String, val name: String, val version: String, val author: String)
 
     private const val PREFS = "lx_source"
@@ -74,7 +82,7 @@ object LxSourceEngine {
     private fun indexFile(context: Context): File = File(dir(context), INDEX)
 
     private fun readIndex(context: Context): MutableList<ScriptEntry> = runCatching {
-        val arr = org.json.JSONArray(indexFile(context).readText())
+        val arr = JSONArray(indexFile(context).readText())
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val file = o.optString("file")
@@ -84,19 +92,19 @@ object LxSourceEngine {
     }.getOrElse { mutableListOf() }
 
     private fun writeIndex(context: Context, list: List<ScriptEntry>) {
-        val arr = org.json.JSONArray()
+        val arr = JSONArray()
         list.forEach { e ->
-            arr.put(org.json.JSONObject().put("file", e.file).put("name", e.name)
+            arr.put(JSONObject().put("file", e.file).put("name", e.name)
                 .put("version", e.version).put("author", e.author))
         }
         indexFile(context).writeText(arr.toString())
     }
 
-    /** 首次启动：把内置脚本铺到应用目录（之后一切以目录里的为准） */
+    /** 首次启动：把内置脚本铺到应用目录 */
     private fun seed(context: Context) {
         if (indexFile(context).exists()) return
         runCatching {
-            val manifest = org.json.JSONArray(context.assets.open("lx-sources/manifest.json").bufferedReader().use { it.readText() })
+            val manifest = JSONArray(context.assets.open("lx-sources/manifest.json").bufferedReader().use { it.readText() })
             val list = mutableListOf<ScriptEntry>()
             for (i in 0 until manifest.length()) {
                 val o = manifest.optJSONObject(i) ?: continue
@@ -114,7 +122,6 @@ object LxSourceEngine {
         }.onFailure { Log.w(TAG, "内置脚本初始化失败: ${it.message}") }
     }
 
-    /** 当前存在的脚本（删除后立即反映） */
     fun scripts(context: Context): List<ScriptEntry> {
         seed(context)
         return readIndex(context)
@@ -128,23 +135,25 @@ object LxSourceEngine {
         return scripts(context).firstOrNull { it.file == file }?.let { "${it.name} ${it.version}" } ?: "未选择脚本"
     }
 
+    fun total(context: Context): Int = scripts(context).size
+
     private fun parseMeta(text: String, hint: String): Pair<String, String> {
         val name = Regex("@name\\s+(.+)").find(text)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { hint }
         val version = Regex("@version\\s+(\\S+)").find(text)?.groupValues?.get(1)?.trim().orEmpty()
         return name to version
     }
 
-    /** 载入某个脚本（真删之后仍在索引里才能载入） */
+    /** 载入脚本 */
     suspend fun load(context: Context, entry: ScriptEntry): Boolean {
         val file = File(dir(context), entry.file)
         if (!file.exists()) return false
         scriptPath = file.absolutePath
         initialized = false
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_FILE, entry.file).apply()
-        return ensureLoaded(context)
+        return ensureLoaded(context, entry)
     }
 
-    /** 删除脚本：删文件 + 删索引项 + 清选择（不做黑名单，允许再次导入） */
+    /** 删除脚本：删文件 + 删索引项 + 清选择（无黑名单，可再次导入） */
     fun delete(context: Context, entry: ScriptEntry) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (selectedFile(context) == entry.file) {
@@ -155,21 +164,21 @@ object LxSourceEngine {
         writeIndex(context, readIndex(context).filterNot { it.file == entry.file })
     }
 
-    /** 导入字节流：写入目录、解析元信息、登记索引，并设为当前脚本 */
+    /** 导入字节流 → 落盘 → 解析元信息 → 登记索引 → 加载 */
     suspend fun import(context: Context, bytes: ByteArray, hint: String): String? {
         if (bytes.isEmpty()) return "内容为空"
         seed(context)
-        val name = hint.ifBlank { "导入脚本" }
         val file = "imp_" + System.currentTimeMillis() + ".js"
         val target = File(dir(context), file)
         runCatching { target.writeBytes(bytes) }.onFailure { return "写入失败：" + (it.message ?: "") }
         val text = runCatching { target.readText() }.getOrDefault("")
-        val (parsedName, version) = parseMeta(text, name)
-        writeIndex(context, readIndex(context) + ScriptEntry(file, parsedName, version, "导入"))
+        val (parsedName, version) = parseMeta(text, hint.ifBlank { "导入脚本" })
+        val entry = ScriptEntry(file, parsedName, version, "导入")
+        writeIndex(context, readIndex(context) + entry)
         scriptPath = target.absolutePath
         initialized = false
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_FILE, file).apply()
-        return if (ensureLoaded(context)) null else "脚本加载失败（语法或初始化错误）"
+        return if (ensureLoaded(context, entry)) null else "脚本加载失败（语法或初始化错误）"
     }
 
     /** 从链接导入 */
@@ -179,7 +188,7 @@ object LxSourceEngine {
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "LXAM/0.1 (Android)")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LXAM/0.1")
             }
             val code = conn.responseCode
             if (code !in 200..299) return@withContext "HTTP " + code
@@ -188,21 +197,20 @@ object LxSourceEngine {
         import(context, bytes, url.substringAfterLast('/').substringBefore('?'))
     }
 
-    fun total(context: Context): Int = scripts(context).size
+    // ================= 引擎 =================
 
     private fun reset() {
         runCatching {
             engine.submit {
-                runCatching { context?.destroy() }
-                context = null
+                runCatching { ctx?.destroy() }
+                ctx = null
                 global = null
                 initialized = false
-                initedJson = null
+                lastInit = null
             }.get(5, TimeUnit.SECONDS)
         }
     }
 
-    /** 在引擎线程执行并等待结果（带看门狗） */
     private suspend fun <T> onEngine(block: () -> T): T = withContext(Dispatchers.IO) {
         suspendCancellableCoroutine { cont ->
             val future = engine.submit<T> { block() }
@@ -223,50 +231,73 @@ object LxSourceEngine {
         }
     }
 
-    private fun createContext(): QuickJSContext {
-        QuickJSLoader.init()
-        val ctx = QuickJSContext.create()
-        val g = ctx.globalObject
-        g.setProperty("__lx_native_call__", JSCallFunction { args -> handleNative(args) })
-        context = ctx
-        global = g
-        return ctx
-    }
-
-    /** 执行脚本（幂等：已初始化则跳过） */
-    suspend fun ensureLoaded(context: Context): Boolean {
+    /** 执行脚本：官方 preload + lx_setup + 脚本本体 */
+    suspend fun ensureLoaded(context: Context, entry: ScriptEntry): Boolean {
         val path = scriptPath ?: return false
         val file = File(path)
         if (!file.exists()) return false
         if (initialized && scriptPath == path) return true
         return try {
+            val raw = file.readText()
             onEngine {
-                val ctx = createContext()
-                ctx.evaluate(PRELOAD, "lx-preload.js")
-                val script = file.readText()
-                initedJson = null
-                // 填充 currentScriptInfo（部分源会校验脚本名/版本）
-                runCatching {
-                    val name = Regex("@name\\s+(.+)").find(script)?.groupValues?.get(1)?.trim().orEmpty()
-                    val version = Regex("@version\\s+(\\S+)").find(script)?.groupValues?.get(1)?.trim().orEmpty()
-                    val author = Regex("@author\\s+(.+)").find(script)?.groupValues?.get(1)?.trim().orEmpty()
-                    global?.getJSFunction("__lx_setup__")?.call(
-                        org.json.JSONObject()
-                            .put("name", name)
-                            .put("version", version)
-                            .put("author", author)
-                            .put("rawScript", script).toString(),
-                    )
-                }
+                runCatching { ctx?.destroy() }
+                val c = QuickJSContext.create()
+                val g = c.globalObject
+                g.setProperty("__lx_native_call__", JSCallFunction { args ->
+                    if (args.size >= 3 && args[0]?.toString() == KEY) {
+                        handleNative(args[1]?.toString().orEmpty(), args[2]?.toString() ?: "{}")
+                    }
+                    null
+                })
+                g.setProperty("__lx_native_call__utils_str2b64", JSCallFunction { args ->
+                    Base64.encodeToString(args.firstOrNull()?.toString()?.toByteArray() ?: ByteArray(0), Base64.NO_WRAP)
+                })
+                g.setProperty("__lx_native_call__utils_b642buf", JSCallFunction { args ->
+                    val bytes = Base64.decode(args.firstOrNull()?.toString() ?: "", Base64.NO_WRAP)
+                    bytes.joinToString(",") { (it.toInt() and 0xff).toString() }.let { "[$it]" }
+                })
+                g.setProperty("__lx_native_call__utils_str2md5", JSCallFunction { args ->
+                    val rawArg = args.firstOrNull()?.toString() ?: ""
+                    val decoded = runCatching { java.net.URLDecoder.decode(rawArg, "UTF-8") }.getOrDefault(rawArg)
+                    md5Hex(decoded)
+                })
+                g.setProperty("__lx_native_call__utils_aes_encrypt", JSCallFunction { args ->
+                    runCatching {
+                        aesEncrypt(
+                            args.getOrNull(0)?.toString() ?: "",
+                            args.getOrNull(1)?.toString() ?: "",
+                            args.getOrNull(2)?.toString() ?: "",
+                            args.getOrNull(3)?.toString() ?: "",
+                        )
+                    }.getOrDefault("")
+                })
+                g.setProperty("__lx_native_call__utils_rsa_encrypt", JSCallFunction { args ->
+                    runCatching {
+                        rsaEncrypt(
+                            args.getOrNull(0)?.toString() ?: "",
+                            args.getOrNull(1)?.toString() ?: "",
+                            args.getOrNull(2)?.toString() ?: "",
+                        )
+                    }.getOrDefault("")
+                })
+                g.setProperty("__lx_native_call__set_timeout", JSCallFunction { args ->
+                    val id = (args.getOrNull(0) as? Number)?.toLong() ?: 0L
+                    val delay = (args.getOrNull(1) as? Number)?.toInt() ?: 0
+                    engine.execute { runCatching { callJs("__set_timeout__", JSONObject().put("id", id)) } }
+                    null
+                })
+                ctx = c
+                global = g
+                val preload = context.assets.open("lx-sources/user-api-preload.js").bufferedReader().use { it.readText() }
+                c.evaluate(preload, "user-api-preload.js")
+                g.getJSFunction("lx_setup")?.call(KEY, entry.file, entry.name, "", entry.version, entry.author, "", raw)
                 try {
-                    ctx.evaluate(script, "lx-source.js")
+                    c.evaluate(raw, "lx-source.js")
                 } catch (e: Exception) {
-                    // 混淆源自校验会抛错，但 handler/inited 已就绪时按洛雪规则算成功
-                    val hasHandler = (global?.getJSFunction("__lx_has_handler__")?.call("request") as? Boolean) ?: false
-                    if (initedJson == null && !hasHandler) throw e
-                    Log.w(TAG, "脚本执行抛错但已注册 handler，视为成功: ${e.message}")
+                    // 混淆源自校验会抛错，但 init 已就绪时按洛雪规则算成功
+                    if (lastInit == null) throw e
+                    Log.w(TAG, "脚本执行抛错但已初始化，视为成功: ${e.message}")
                 }
-                scriptPath = file.absolutePath
                 initialized = true
                 true
             }
@@ -276,303 +307,156 @@ object LxSourceEngine {
         }
     }
 
-    /** 源列表（来自脚本 send(inited) 的 sources） */
-    fun sources(): List<Pair<String, String>> {
-        val json = initedJson ?: return emptyList()
-        return runCatching {
-            val obj = JSONObject(json)
-            val sources = obj.optJSONObject("sources") ?: return emptyList()
-            sources.keys().asSequence().mapNotNull { key ->
-                val name = sources.optJSONObject(key)?.optString("name").orEmpty().ifBlank { key }
-                key to name
-            }.toList()
-        }.getOrDefault(emptyList())
+    /** 宿主 → JS */
+    private fun callJs(action: String, data: JSONObject?) {
+        val fn = global?.getJSFunction("__lx_native__") ?: return
+        val payload = data?.toString() ?: "null"
+        fn.call(KEY, action, payload)
+    }
+
+    /** JS → 宿主 */
+    private fun handleNative(action: String, dataJson: String) {
+        when (action) {
+            "request" -> {
+                val data = runCatching { JSONObject(dataJson) }.getOrNull() ?: return
+                val requestKey = data.optString("requestKey")
+                val url = data.optString("url")
+                val options = data.optJSONObject("options") ?: JSONObject()
+                Thread {
+                    val (error, response) = httpRequest(url, options)
+                    engine.execute {
+                        runCatching {
+                            callJs("response", JSONObject().put("requestKey", requestKey)
+                                .put("error", error).put("response", response))
+                        }
+                    }
+                }.start()
+            }
+            "response" -> {
+                val data = runCatching { JSONObject(dataJson) }.getOrNull() ?: return
+                eventDeferreds.remove(data.optString("requestKey"))?.complete(data)
+            }
+            "init" -> {
+                lastInit = runCatching { JSONObject(dataJson) }.getOrNull()
+                Log.i(TAG, "脚本初始化完成")
+            }
+            "showUpdateAlert" -> Unit
+            "log" -> Log.i(TAG, "[js] $dataJson")
+            else -> Log.d(TAG, "native action: $action")
+        }
+    }
+
+    /** 派发事件给脚本并等结果 */
+    private suspend fun dispatchEvent(source: String, action: String, info: JSONObject): JSONObject? {
+        val requestKey = "req" + System.nanoTime()
+        val deferred = CompletableDeferred<JSONObject>()
+        eventDeferreds[requestKey] = deferred
+        try {
+            onEngine {
+                callJs("request", JSONObject().put("requestKey", requestKey)
+                    .put("data", JSONObject().put("source", source).put("action", action).put("info", info)))
+            }
+            val result = withTimeoutOrNull(EVENT_TIMEOUT_MS) { deferred.await() }
+            if (result == null) {
+                lastResult = "取流超时（20s）"
+                return null
+            }
+            if (!result.optBoolean("status")) {
+                lastResult = "脚本返回失败：" + result.optString("errorMessage")
+                return null
+            }
+            return result.optJSONObject("result")
+        } finally {
+            eventDeferreds.remove(requestKey)
+        }
     }
 
     /**
      * 取播放地址。
-     * @param source 平台代码（kw/kg/tx/wy/mg）
-     * @param songmid 该平台的纯 id（QQ 用 songmid、酷狗用 hash，不要带下划线拼接）
+     * @param musicInfo 完整歌曲信息（洛雪约定：songmid/hash/rid/id 等平台字段都要给）
      */
-    suspend fun musicUrl(
-        source: String,
-        songmid: String,
-        quality: String = "320k",
-        name: String = "",
-        singer: String = "",
-    ): String? {
-        if (!initialized) return null
-        val payload = JSONObject().apply {
-            put("source", source)
-            put("action", "musicUrl")
-            put("info", JSONObject().apply {
-                put("type", quality)
-                put("musicInfo", JSONObject().apply {
-                    put("songmid", songmid)
-                    put("hash", songmid)
-                    put("name", name)
-                    put("singer", singer)
-                    put("albumName", "")
-                })
-            })
+    suspend fun musicUrl(source: String, musicInfo: JSONObject, quality: String): String? {
+        if (!initialized) {
+            lastResult = "脚本未加载"
+            return null
         }
+        val info = JSONObject().put("type", quality).put("musicInfo", musicInfo)
+        val result = dispatchEvent(source, "musicUrl", info) ?: return null
+        val url = result.optJSONObject("data")?.optString("url").orEmpty()
+        if (url.isBlank() || !url.startsWith("http")) {
+            lastResult = "脚本返回的地址无效"
+            return null
+        }
+        lastResult = "取流成功：" + source
+        return url
+    }
+
+    /** 脚本支持的源（来自 init 信息） */
+    fun sources(): List<Pair<String, String>> {
+        val info = lastInit?.optJSONObject("info")?.optJSONObject("sources") ?: return emptyList()
+        return info.keys().asSequence().map { it to info.optJSONObject(it)?.optString("type").orEmpty() }.toList()
+    }
+
+    fun status(): String = when {
+        scriptPath == null -> "未导入脚本"
+        !initialized -> "脚本已导入，未加载"
+        else -> "已加载 · ${sources().size} 个源" + (lastResult?.let { " · $it" } ?: "")
+    }
+
+    // ================= 工具 =================
+
+    private fun httpRequest(url: String, options: JSONObject): Pair<String?, JSONObject> {
         return try {
-            onEngine { dispatch(payload.toString()) }
-        } catch (e: Throwable) {
-            Log.e(TAG, "取流失败: ${e.message}", e)
-            lastResult = "取流异常：" + (e.message ?: "")
-            null
-        }
-    }
-
-    /** 引擎线程内：调用 handler，返回 Promise resolve 的字符串 */
-    private fun dispatch(dataJson: String): String? {
-        val g = global ?: return null
-        val fn = g.getJSFunction("__lx_dispatch__") ?: return null
-        val holder = fn.call(dataJson) as? JSObject ?: return null
-        val deadline = System.currentTimeMillis() + TASK_TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline) {
-            pumpOnce()
-            if (holder.getJSFunction("isDone")?.call() == true) {
-                val err = holder.getJSFunction("failure")?.call()?.toString()
-                val out = holder.getJSFunction("get")?.call()?.toString()
-                if (out == null || out == "null" || out == "undefined") {
-                    Log.w(TAG, "脚本返回空 URL，error=" + err)
-                    return null
-                }
-                return out
-            }
-        }
-        Log.w(TAG, "取流超时")
-        return null
-    }
-
-    /** 注入已完成的 HTTP / 到期定时器，并驱动 Promise job */
-    private fun pumpOnce() {
-        val g = global ?: return
-        val inject = g.getJSFunction("__lx_on_response__")
-        if (pendingHttp.isNotEmpty()) {
-            for ((key, value) in pendingHttp.entries.toList()) {
-                pendingHttp.remove(key)
-                runCatching { inject?.call("http", value.toString()) }
-            }
-        }
-        val now = System.currentTimeMillis()
-        val due = pendingTimers.filterValues { it <= now }.keys.toList()
-        for (id in due) {
-            pendingTimers.remove(id)
-            runCatching { inject?.call("timer", JSONObject().put("id", id).toString()) }
-        }
-        runCatching { context?.evaluate("0", "pump") }
-        Thread.sleep(5)
-    }
-
-    /** JS -> Kotlin */
-    private fun handleNative(args: Array<out Any?>): String? {
-        val action = args.getOrNull(0)?.toString().orEmpty()
-        val dataJson = args.getOrNull(1)?.toString() ?: "{}"
-        return try {
-            when (action) {
-                "request" -> {
-                    val data = JSONObject(dataJson)
-                    Thread {
-                        val resp = httpRequest(data)
-                        pendingHttp[data.optString("key")] = resp
-                    }.start()
-                    null
-                }
-                "inited" -> {
-                    initedJson = dataJson
-                    null
-                }
-                "schedule_timer" -> {
-                    val data = JSONObject(dataJson)
-                    pendingTimers[data.optLong("id")] = System.currentTimeMillis() + data.optLong("delay")
-                    null
-                }
-                "clear_timer" -> {
-                    pendingTimers.remove(JSONObject(dataJson).optLong("id"))
-                    null
-                }
-                "log" -> {
-                    Log.i(TAG, "[js] ${JSONObject(dataJson).optString("message")}")
-                    null
-                }
-                "md5" -> md5(dataJson)
-                "aes_encrypt" -> aes(dataJson, decrypt = false)
-                "aes_decrypt" -> aes(dataJson, decrypt = true)
-                "base64_encode" -> Base64.encodeToString(dataJson.toByteArray(), Base64.NO_WRAP)
-                "base64_decode" -> String(Base64.decode(dataJson, Base64.NO_WRAP))
-                "random_bytes" -> {
-                    val n = dataJson.toIntOrNull() ?: 16
-                    val bytes = ByteArray(n).also { java.security.SecureRandom().nextBytes(it) }
-                    bytes.joinToString("") { "%02x".format(it) }
-                }
-                else -> null
-            }
-        } catch (e: Throwable) {
-            Log.w(TAG, "native($action) 失败: ${e.message}")
-            null
-        }
-    }
-
-    private fun httpRequest(data: JSONObject): JSONObject {
-        val key = data.optString("key")
-        return try {
-            val url = URL(data.optString("url"))
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = data.optString("method", "GET").uppercase()
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = (options.optString("method", "get")).uppercase()
                 connectTimeout = HTTP_CONNECT_TIMEOUT_MS
                 readTimeout = HTTP_READ_TIMEOUT_MS
+                instanceFollowRedirects = true
             }
-            val headers = data.optJSONObject("headers")
+            val headers = options.optJSONObject("headers")
             headers?.keys()?.forEach { k -> conn.setRequestProperty(k, headers.optString(k)) }
-            val body = data.optString("body")
+            val body = options.optString("body")
             if (body.isNotBlank() && conn.requestMethod != "GET") {
                 conn.doOutput = true
                 conn.outputStream.use { it.write(body.toByteArray()) }
             }
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            JSONObject().apply {
-                put("key", key)
-                put("statusCode", code)
-                put("body", text)
-            }
+            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val headerJson = JSONObject()
+            conn.headerFields.forEach { (k, v) -> if (k != null) headerJson.put(k, v.joinToString(", ")) }
+            null to JSONObject().put("statusCode", code).put("statusMessage", conn.responseMessage ?: "")
+                .put("headers", headerJson).put("body", text)
         } catch (e: Exception) {
-            JSONObject().apply {
-                put("key", key)
-                put("error", e.message ?: "request failed")
-            }
+            (e.message ?: "request failed") to JSONObject()
         }
     }
 
-    private fun md5(text: String): String =
+    private fun md5Hex(text: String): String =
         MessageDigest.getInstance("MD5").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
-    private fun aes(dataJson: String, decrypt: Boolean): String {
-        val data = JSONObject(dataJson)
-        val input = if (decrypt) Base64.decode(data.optString("data"), Base64.NO_WRAP)
-        else data.optString("data").toByteArray()
-        val mode = data.optString("mode", "cbc").lowercase()
-        val padding = data.optString("padding", "pkcs7")
-        val transformation = buildString {
-            append("AES/")
-            append(if (mode == "ecb") "ECB" else "CBC")
-            append("/")
-            append(if (padding.contains("nopadding")) "NoPadding" else "PKCS5Padding")
+    /** AES 加密（入参出参 base64），mode: AES/CBC/PKCS7Padding 或 AES（ECB/NoPadding） */
+    private fun aesEncrypt(dataB64: String, keyB64: String, ivB64: String, mode: String): String {
+        val cipher = Cipher.getInstance(if (mode.contains("CBC")) "AES/CBC/PKCS7Padding" else "AES/ECB/NoPadding")
+        val key = SecretKeySpec(Base64.decode(keyB64, Base64.NO_WRAP), "AES")
+        if (mode.contains("CBC")) {
+            cipher.init(Cipher.ENCRYPT_MODE, key, IvParameterSpec(Base64.decode(ivB64, Base64.NO_WRAP)))
+        } else {
+            cipher.init(Cipher.ENCRYPT_MODE, key)
         }
-        val cipher = Cipher.getInstance(transformation)
-        val key = SecretKeySpec(data.optString("key").toByteArray().copyOf(16), "AES")
-        val iv = data.optString("iv").ifBlank { "0000000000000000" }.toByteArray().copyOf(16)
-        cipher.init(if (decrypt) Cipher.DECRYPT_MODE else Cipher.ENCRYPT_MODE, key, IvParameterSpec(iv))
-        val out = cipher.doFinal(input)
-        return if (decrypt) String(out) else Base64.encodeToString(out, Base64.NO_WRAP)
+        val out = cipher.doFinal(Base64.decode(dataB64, Base64.NO_WRAP))
+        return Base64.encodeToString(out, Base64.NO_WRAP)
     }
 
-    /** 供日志/设置页显示 */
-    fun status(): String = when {
-        scriptPath == null -> "未导入脚本"
-        !initialized -> "脚本已导入，未加载"
-        else -> "已加载 · ${sources().size} 个源" + (lastResult?.let { " · ${it}" } ?: "")
+    /** RSA 加密（NoPadding），key 为 base64 公钥 */
+    private fun rsaEncrypt(dataB64: String, keyB64: String, padding: String): String {
+        val pub = KeyFactory.getInstance("RSA")
+            .generatePublic(X509EncodedKeySpec(Base64.decode(keyB64, Base64.NO_WRAP)))
+        val cipher = Cipher.getInstance(
+            if (padding.contains("OAEP")) "RSA/ECB/OAEPWithSHA1AndMGF1Padding" else "RSA/ECB/NoPadding",
+        )
+        cipher.init(Cipher.ENCRYPT_MODE, pub)
+        val out = cipher.doFinal(Base64.decode(dataB64, Base64.NO_WRAP))
+        return Base64.encodeToString(out, Base64.NO_WRAP)
     }
-
-    private fun ctxTag(): String = ctxName()
-
-    private const val PRELOAD = """
-(function () {
-  'use strict';
-  var EVENT_NAMES = { request: 'request', inited: 'inited', updateAlert: 'updateAlert' };
-  function nativeCall(action, data) {
-    var payload = (typeof data === 'string') ? data : JSON.stringify(data || {});
-    if (typeof __lx_native_call__ === 'function') return __lx_native_call__(action, payload);
-    return null;
-  }
-  var handlers = {};
-  var requestQueue = {};
-  var seq = 0;
-  globalThis.lx = {
-    version: '2.0.0',
-    env: 'mobile',
-    EVENT_NAMES: EVENT_NAMES,
-    currentScriptInfo: { name: '', version: '', author: '', description: '' },
-    on: function (name, handler) { handlers[name] = handler; },
-    send: function (name, data) {
-      if (name === EVENT_NAMES.inited) nativeCall('inited', JSON.stringify(data || {}));
-    },
-    request: function (url, options, callback) {
-      var opts = options || {};
-      var key = 'r' + (++seq);
-      if (typeof callback === 'function') requestQueue[key] = callback;
-      nativeCall('request', {
-        key: key, url: String(url), method: (opts.method || 'get'),
-        headers: opts.headers || {}, body: opts.body || ''
-      });
-      return key;
-    },
-    utils: {
-      crypto: {
-        md5: function (s) { return nativeCall('md5', String(s)); },
-        aesEncrypt: function (buffer, mode, key, iv) { return nativeCall('aes_encrypt', JSON.stringify({ data: buffer, mode: mode, key: key, iv: iv })); },
-        aesDecrypt: function (buffer, mode, key, iv) { return nativeCall('aes_decrypt', JSON.stringify({ data: buffer, mode: mode, key: key, iv: iv })); },
-        randomBytes: function (n) { return nativeCall('random_bytes', String(n)); }
-      },
-      buffer: {
-        from: function (s) { return String(s); },
-        bufToString: function (b) { return String(b); }
-      }
-    }
-  };
-  globalThis.setTimeout = function (fn, delay) {
-    var id = Date.now() + Math.floor(Math.random() * 1000);
-    nativeCall('schedule_timer', { id: id, delay: delay || 0 });
-    timers[id] = fn;
-    return id;
-  };
-  var timers = {};
-  globalThis.clearTimeout = function (id) { delete timers[id]; nativeCall('clear_timer', { id: id }); };
-  globalThis.__lx_setup__ = function (metaJson) {
-    try {
-      var meta = JSON.parse(metaJson);
-      globalThis.lx.currentScriptInfo = {
-        name: meta.name || '', version: meta.version || '', author: meta.author || '',
-        description: meta.description || '', rawScript: meta.rawScript || ''
-      };
-    } catch (e) {}
-  };
-  globalThis.__lx_on_response__ = function (kind, payload) {
-    payload = JSON.parse(payload);
-    if (kind === 'http') {
-      var cb = requestQueue[payload.key];
-      if (cb) {
-        delete requestQueue[payload.key];
-        // 洛雪语义：回调是 (err, resp)，err 为 null 表示成功
-        var err = payload.error ? { message: payload.error, statusCode: payload.statusCode || 0 } : null;
-        var resp = { statusCode: payload.statusCode || 0, body: payload.body || '', headers: payload.headers || {} };
-        try { cb(err, resp); } catch (e) {}
-      }
-    } else if (kind === 'timer') {
-      var t = timers[payload.id];
-      if (t) { delete timers[payload.id]; try { t(); } catch (e) {} }
-    }
-  };
-  globalThis.__lx_has_handler__ = function (name) { return !!handlers[name]; };
-  globalThis.__lx_dispatch__ = function (dataJson) {
-    var data = JSON.parse(dataJson);
-    var holder = { done: false, result: null, error: null };
-    holder.isDone = function () { return holder.done; };
-    holder.get = function () { return holder.result; };
-    holder.failure = function () { return holder.error; };
-    var handler = handlers[data.action];
-    if (!handler) { holder.done = true; holder.error = 'no handler'; return holder; }
-    try {
-      var p = handler({ source: data.source, action: data.action, info: data.info });
-      Promise.resolve(p).then(function (v) { holder.result = v; holder.done = true; },
-        function (e) { holder.error = String(e); holder.done = true; });
-    } catch (e) { holder.error = String(e); holder.done = true; }
-    return holder;
-  };
-})();
-"""
 }
