@@ -208,7 +208,7 @@ private fun PlayerMetadata(track: Track, model: NativeViewModel, compact: Boolea
 private fun PlayerSongInfo(track: Track, player: PlayerState, model: NativeViewModel) {
     val available = nativeProviderAvailable(model, track.providerId)
     val qualityBusy by model.qualityBusy.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { PlayerMetadata(track, model) }
             PlayerFavorite(track, model)
@@ -300,7 +300,7 @@ private fun UpwardMenu(expanded: Boolean, dismiss: () -> Unit, content: @Composa
             tonalElevation = 3.dp,
             shadowElevation = 6.dp,
         ) {
-            Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+            Column(Modifier.widthIn(min = 150.dp, max = 240.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
                 content()
             }
         }

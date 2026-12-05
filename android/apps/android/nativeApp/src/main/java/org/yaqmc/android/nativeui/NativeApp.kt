@@ -204,6 +204,7 @@ private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, share: 
                         "library" -> LxLibrary(model)
                         "account" -> Account(model, login)
                         "settings" -> Settings(model)
+                        "downloads" -> NativeDownloads(model)
                         "plugins" -> NativePluginManager(model)
                         "comments" -> NativeComments(model, destination)
                         "plugin-store" -> NativePluginStore(model)

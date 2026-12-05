@@ -418,7 +418,7 @@ internal fun LxLibrary(model: NativeViewModel) {
         LibRow("收藏歌曲", "我喜欢的音乐", painterResource(R.drawable.ic_favorite_line)) { model.navigate(NativeRoute("favorites")) },
         LibRow("我的歌单", "新建与收藏的歌单", painterResource(R.drawable.ic_playlist_add_line)) { model.notify(R.string.native_lx_coming_soon) },
         LibRow("最近播放", "最近听过的歌曲", painterResource(R.drawable.ic_history_line)) { model.navigate(NativeRoute("recent")) },
-        LibRow("下载", "离线歌曲管理", painterResource(R.drawable.ic_download_line)) { model.notify(R.string.native_lx_coming_soon) },
+        LibRow("下载", "离线歌曲管理", painterResource(R.drawable.ic_download_line)) { model.openDownloads() },
     )
     val scheme = MaterialTheme.colorScheme
     Column(

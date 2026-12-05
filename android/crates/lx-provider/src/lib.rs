@@ -868,6 +868,23 @@ impl MusicProvider for LxProvider {
                 }
                 Ok(serde_json::json!({ "source": source, "items": items }))
             }
+            // 取已注入的播放地址（下载功能用）
+            "get_url" => {
+                let track_id = params.get("trackId").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+                let entry = self
+                    .urls
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&track_id)
+                    .cloned();
+                match entry {
+                    Some(entry) => Ok(serde_json::json!({
+                        "url": entry.url,
+                        "mimeType": entry.mime_type.clone().unwrap_or_default(),
+                    })),
+                    None => Err(unsupported("没有可用的播放地址")),
+                }
+            }
             // Kotlin 侧算好播放地址后注入：{ trackId, url, ttlSeconds }
             "put_url" => {
                 let track_id = params.get("trackId").and_then(|v| v.as_str()).unwrap_or("").to_owned();

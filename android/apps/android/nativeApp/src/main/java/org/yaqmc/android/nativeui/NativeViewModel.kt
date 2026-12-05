@@ -567,6 +567,64 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
         }
     }
 
+    /** 下载任务列表 */
+    val downloads: StateFlow<List<org.yaqmc.android.mediasource.DownloadCenter.Task>> =
+        org.yaqmc.android.mediasource.DownloadCenter.tasks
+
+    /** 下载当前歌曲（先取地址，再落盘） */
+    fun download(track: Track) {
+        viewModelScope.launch {
+            org.yaqmc.android.mediasource.DownloadCenter.attach(getApplication())
+            val identity = JSONObject().put("providerId", "lx").put("profileId", "default")
+            var info = runCatching {
+                core.objectResult("provider_extension", identity.put("action", "get_url")
+                    .put("params", JSONObject().put("trackId", track.id)))
+            }.getOrNull()
+            var url = info?.optString("url").orEmpty()
+            var mime = info?.optString("mimeType").orEmpty()
+            if (url.isBlank()) {
+                // 还没有播放地址：先取流再下载
+                val ok = runCatching {
+                    org.yaqmc.android.mediasource.LxSourceEngine.awaitReady(getApplication())
+                    org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, track, getApplication(), player.value.selection.requested)
+                }.getOrDefault(false)
+                if (!ok) {
+                    notify(R.string.native_download_no_url)
+                    return@launch
+                }
+                info = runCatching {
+                    core.objectResult("provider_extension", identity.put("action", "get_url")
+                        .put("params", JSONObject().put("trackId", track.id)))
+                }.getOrNull()
+                url = info?.optString("url").orEmpty()
+                mime = info?.optString("mimeType").orEmpty()
+            }
+            if (url.isBlank()) {
+                notify(R.string.native_download_no_url)
+                return@launch
+            }
+            val status = sourceStatus.value
+            org.yaqmc.android.mediasource.DownloadCenter.start(
+                org.yaqmc.android.mediasource.DownloadCenter.Task(
+                    id = track.id,
+                    title = track.title,
+                    artist = track.artists,
+                    album = track.album,
+                    quality = status.quality,
+                    platform = status.platform.ifBlank { track.id.substringBefore('_') },
+                    script = status.script,
+                    url = url,
+                    mimeType = mime,
+                ),
+            )
+            notify(R.string.native_download_started)
+        }
+    }
+
+    /** 打开下载列表 */
+    fun openDownloads() {
+        navigate(NativeRoute("downloads"))
+    }
     /** 已安装的脚本源列表 */
     fun installedScripts(): List<org.yaqmc.android.mediasource.LxSourceEngine.ScriptEntry> =
         org.yaqmc.android.mediasource.LxSourceEngine.scripts(getApplication())

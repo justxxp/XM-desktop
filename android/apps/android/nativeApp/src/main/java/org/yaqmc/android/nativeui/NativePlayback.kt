@@ -143,6 +143,7 @@ internal fun TrackMenu(track: Track, model: NativeViewModel, share: (Track) -> U
             }
             if (playbackOptions) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.native_queue)) }, onClick = { menu = false; model.openQueue() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.native_download_action)) }, enabled = available, onClick = { menu = false; model.download(track) }, modifier = Modifier.testTag("track-download"))
                 DropdownMenuItem(text = { Text(stringResource(R.string.native_select_quality)) }, enabled = available && !qualityBusy, onClick = { menu = false; qualityDialog = true })
             }
             if (queueEntry != null && !isCurrent) {

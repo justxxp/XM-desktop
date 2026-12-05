@@ -88,7 +88,7 @@ internal fun Settings(model: NativeViewModel) {
                 modifier = Modifier.fillMaxWidth().testTag("settings-concurrent-playback")
                     .toggleable(preferences.allowConcurrentPlayback, role = Role.Switch, onValueChange = model::setAllowConcurrentPlayback))
         }
-        item { NativeSettingRow(stringResource(R.string.native_lyric_settings), tag = "settings-lyrics") { model.navigate(NativeRoute("lyric-settings")) } }
+        item { NativeSettingRow(stringResource(R.string.native_lyric_settings), "歌词样式、字体与逐字歌词", "settings-lyrics") { model.navigate(NativeRoute("lyric-settings")) } }
         item {
             NativeSettingRow(
                 title = "音源脚本",
@@ -99,10 +99,10 @@ internal fun Settings(model: NativeViewModel) {
         item { SettingsSection(stringResource(R.string.native_settings_personalization)) }
         item { NativeSettingRow(stringResource(R.string.native_appearance), nativeThemeLabel(preferences.theme), "settings-appearance") { model.navigate(NativeRoute("appearance-settings")) } }
         item { SettingsSection(stringResource(R.string.native_settings_maintenance)) }
-        item { NativeSettingRow(stringResource(R.string.native_plugins), tag = "settings-plugins") { model.navigate(NativeRoute("plugins")) } }
-        item { NativeSettingRow(stringResource(R.string.native_cache_breakdown), tag = "settings-storage") { model.navigate(NativeRoute("storage-settings")) } }
-        item { NativeSettingRow(stringResource(R.string.native_diag_title), tag = "settings-diagnostics") { model.navigate(NativeRoute("diagnostics")) } }
-        item { NativeSettingRow(stringResource(R.string.native_about_title), tag = "settings-about") { model.navigate(NativeRoute("about")) } }
+        item { NativeSettingRow(stringResource(R.string.native_plugins), "已安装插件与插件市场", "settings-plugins") { model.navigate(NativeRoute("plugins")) } }
+        item { NativeSettingRow(stringResource(R.string.native_cache_breakdown), "歌曲、封面与歌词缓存占用", "settings-storage") { model.navigate(NativeRoute("storage-settings")) } }
+        item { NativeSettingRow(stringResource(R.string.native_diag_title), "错误日志、诊断信息与反馈", "settings-diagnostics") { model.navigate(NativeRoute("diagnostics")) } }
+        item { NativeSettingRow(stringResource(R.string.native_about_title), "版本信息与开源许可", "settings-about") { model.navigate(NativeRoute("about")) } }
     }
     if (linkDialog) NativeAlertDialog(
         onDismissRequest = { linkDialog = false },

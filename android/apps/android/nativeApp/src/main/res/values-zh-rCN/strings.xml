@@ -10,4 +10,9 @@
     <string name="native_songlist_square">歌单广场</string>
     <string name="native_lx_coming_soon">暂未开放</string>
     <string name="native_lx_no_playable_url">这首歌没有取到播放地址（可能是该源上游暂时不可用），可换个音源脚本试试</string>
+    <string name="native_download_started">已加入下载队列</string>
+    <string name="native_download_no_url">这首歌暂时没有可下载的地址</string>
+    <string name="native_downloads_title">下载</string>
+    <string name="native_downloads_empty">还没有下载记录</string>
+    <string name="native_download_action">下载</string>
 </resources>

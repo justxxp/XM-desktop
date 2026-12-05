@@ -10,4 +10,9 @@
     <string name="native_songlist_square">Playlists</string>
     <string name="native_lx_coming_soon">Coming soon</string>
     <string name="native_lx_no_playable_url">No playable URL for this song (the source upstream may be unavailable). Try another source script.</string>
+    <string name="native_download_started">已加入下载队列</string>
+    <string name="native_download_no_url">这首歌暂时没有可下载的地址</string>
+    <string name="native_downloads_title">下载</string>
+    <string name="native_downloads_empty">还没有下载记录</string>
+    <string name="native_download_action">下载</string>
 </resources>
