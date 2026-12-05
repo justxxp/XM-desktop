@@ -58,43 +58,62 @@ object LxSourceEngine {
 
     private fun ctxName(): String = "source"
 
-    /** 内置脚本条目（来自 assets/lx-sources/manifest.json） */
-    data class BundledScript(val file: String, val name: String, val version: String, val author: String)
+    /** 已安装脚本（存于 filesDir/lx-scripts，索引在 index.json） */
+    data class ScriptEntry(val file: String, val name: String, val version: String, val author: String)
 
     private const val PREFS = "lx_source"
     private const val KEY_FILE = "script_file"
+    private const val DIR = "lx-scripts"
+    private const val INDEX = "index.json"
 
-    fun bundled(context: Context): List<BundledScript> = runCatching {
-        val json = context.assets.open("lx-sources/manifest.json").bufferedReader().use { it.readText() }
-        val arr = org.json.JSONArray(json)
+    private fun dir(context: Context): File = File(context.filesDir, DIR).apply { mkdirs() }
+    private fun indexFile(context: Context): File = File(dir(context), INDEX)
+
+    private fun readIndex(context: Context): MutableList<ScriptEntry> = runCatching {
+        val arr = org.json.JSONArray(indexFile(context).readText())
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
-            BundledScript(o.optString("file"), o.optString("name"), o.optString("version"), o.optString("author"))
-        }.filter { deleted(context).none { d -> d == it.file } }
-    }.getOrDefault(emptyList())
+            val file = o.optString("file")
+            if (file.isBlank() || !File(dir(context), file).exists()) return@mapNotNull null
+            ScriptEntry(file, o.optString("name"), o.optString("version"), o.optString("author"))
+        }.toMutableList()
+    }.getOrElse { mutableListOf() }
 
-    private const val KEY_DELETED = "deleted_files"
-
-    /** 已删除的内置脚本（assets 不可删，用黑名单隐藏） */
-    fun deleted(context: Context): Set<String> =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getStringSet(KEY_DELETED, emptySet())?.toSet().orEmpty()
-
-    fun markDeleted(context: Context, file: String) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val next = deleted(context) + file
-        prefs.edit().putStringSet(KEY_DELETED, next).apply()
-        if (selectedFile(context) == file) {
-            prefs.edit().remove(KEY_FILE).apply()
-            reset()
+    private fun writeIndex(context: Context, list: List<ScriptEntry>) {
+        val arr = org.json.JSONArray()
+        list.forEach { e ->
+            arr.put(org.json.JSONObject().put("file", e.file).put("name", e.name)
+                .put("version", e.version).put("author", e.author))
         }
+        indexFile(context).writeText(arr.toString())
     }
 
-    /** 删除当前外部导入的脚本文件 */
-    fun deleteImported(context: Context) {
-        runCatching { scriptFile(context).delete() }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_FILE).apply()
-        reset()
+    /** 首次启动：把内置脚本铺到应用目录（之后一切以目录里的为准） */
+    private fun seed(context: Context) {
+        if (indexFile(context).exists()) return
+        runCatching {
+            val manifest = org.json.JSONArray(context.assets.open("lx-sources/manifest.json").bufferedReader().use { it.readText() })
+            val list = mutableListOf<ScriptEntry>()
+            for (i in 0 until manifest.length()) {
+                val o = manifest.optJSONObject(i) ?: continue
+                val file = o.optString("file")
+                if (file.isBlank()) continue
+                val target = File(dir(context), file)
+                if (!target.exists()) {
+                    context.assets.open("lx-sources/" + file).use { input ->
+                        target.outputStream().use { out -> input.copyTo(out) }
+                    }
+                }
+                list += ScriptEntry(file, o.optString("name"), o.optString("version"), o.optString("author"))
+            }
+            writeIndex(context, list)
+        }.onFailure { Log.w(TAG, "内置脚本初始化失败: ${it.message}") }
+    }
+
+    /** 当前存在的脚本（删除后立即反映） */
+    fun scripts(context: Context): List<ScriptEntry> {
+        seed(context)
+        return readIndex(context)
     }
 
     fun selectedFile(context: Context): String? =
@@ -102,25 +121,55 @@ object LxSourceEngine {
 
     fun currentName(context: Context): String {
         val file = selectedFile(context) ?: return "未选择脚本"
-        return bundled(context).firstOrNull { it.file == file }?.let { "${it.name} ${it.version}" } ?: "未选择脚本"
+        return scripts(context).firstOrNull { it.file == file }?.let { "${it.name} ${it.version}" } ?: "未选择脚本"
     }
 
-    /** 从 assets 载入某个内置脚本（复制到 filesDir 再执行） */
-    suspend fun loadBundled(context: Context, script: BundledScript): Boolean {
-        val target = scriptFile(context)
-        runCatching {
-            context.assets.open("lx-sources/" + script.file).use { input ->
-                target.outputStream().use { out -> input.copyTo(out) }
-            }
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_FILE, script.file).apply()
-        }.onFailure { Log.e(TAG, "复制脚本失败", it); return false }
-        scriptPath = null
+    private fun parseMeta(text: String, hint: String): Pair<String, String> {
+        val name = Regex("@name\\s+(.+)").find(text)?.groupValues?.get(1)?.trim().orEmpty().ifBlank { hint }
+        val version = Regex("@version\\s+(\\S+)").find(text)?.groupValues?.get(1)?.trim().orEmpty()
+        return name to version
+    }
+
+    /** 载入某个脚本（真删之后仍在索引里才能载入） */
+    suspend fun load(context: Context, entry: ScriptEntry): Boolean {
+        val file = File(dir(context), entry.file)
+        if (!file.exists()) return false
+        scriptPath = file.absolutePath
         initialized = false
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_FILE, entry.file).apply()
         return ensureLoaded(context)
     }
 
-    /** 从链接导入：下载 → 存为当前脚本 → 加载。返回错误信息（null 表示成功） */
-    suspend fun downloadAndLoad(context: Context, url: String): String? = withContext(Dispatchers.IO) {
+    /** 删除脚本：删文件 + 删索引项 + 清选择（不做黑名单，允许再次导入） */
+    fun delete(context: Context, entry: ScriptEntry) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (selectedFile(context) == entry.file) {
+            prefs.edit().remove(KEY_FILE).apply()
+            reset()
+        }
+        runCatching { File(dir(context), entry.file).delete() }
+        writeIndex(context, readIndex(context).filterNot { it.file == entry.file })
+    }
+
+    /** 导入字节流：写入目录、解析元信息、登记索引，并设为当前脚本 */
+    suspend fun import(context: Context, bytes: ByteArray, hint: String): String? {
+        if (bytes.isEmpty()) return "内容为空"
+        seed(context)
+        val name = hint.ifBlank { "导入脚本" }
+        val file = "imp_" + System.currentTimeMillis() + ".js"
+        val target = File(dir(context), file)
+        runCatching { target.writeBytes(bytes) }.onFailure { return "写入失败：" + (it.message ?: "") }
+        val text = runCatching { target.readText() }.getOrDefault("")
+        val (parsedName, version) = parseMeta(text, name)
+        writeIndex(context, readIndex(context) + ScriptEntry(file, parsedName, version, "导入"))
+        scriptPath = target.absolutePath
+        initialized = false
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_FILE, file).apply()
+        return if (ensureLoaded(context)) null else "脚本加载失败（语法或初始化错误）"
+    }
+
+    /** 从链接导入 */
+    suspend fun importUrl(context: Context, url: String): String? = withContext(Dispatchers.IO) {
         val bytes = runCatching {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
@@ -132,22 +181,10 @@ object LxSourceEngine {
             if (code !in 200..299) return@withContext "HTTP " + code
             conn.inputStream.use { it.readBytes() }
         }.getOrElse { return@withContext "下载失败：" + (it.message ?: "") }
-        if (bytes.isEmpty()) return@withContext "下载内容为空"
-        saveScript(context, bytes)
-        if (ensureLoaded(context)) null else "脚本加载失败（语法或初始化错误）"
+        import(context, bytes, url.substringAfterLast('/').substringBefore('?'))
     }
 
-    fun available(context: Context): Boolean = File(context.filesDir, "lx-source.js").exists()
-
-    fun scriptFile(context: Context): File = File(context.filesDir, "lx-source.js")
-
-    fun saveScript(context: Context, bytes: ByteArray): File {
-        val file = scriptFile(context)
-        file.writeBytes(bytes)
-        scriptPath = file.absolutePath
-        reset()
-        return file
-    }
+    fun total(context: Context): Int = scripts(context).size
 
     private fun reset() {
         runCatching {
@@ -194,9 +231,10 @@ object LxSourceEngine {
 
     /** 执行脚本（幂等：已初始化则跳过） */
     suspend fun ensureLoaded(context: Context): Boolean {
-        val file = scriptFile(context)
+        val path = scriptPath ?: return false
+        val file = File(path)
         if (!file.exists()) return false
-        if (initialized && scriptPath == file.absolutePath) return true
+        if (initialized && scriptPath == path) return true
         return try {
             onEngine {
                 val ctx = createContext()

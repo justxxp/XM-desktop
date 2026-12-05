@@ -46,27 +46,30 @@ internal fun Settings(model: NativeViewModel) {
     var qualityDialog by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var sourceList by remember { mutableStateOf(LxSourceEngine.scripts(context)) }
     var sourceStatus by remember { mutableStateOf(LxSourceEngine.currentName(context)) }
     var sourceBusy by remember { mutableStateOf(false) }
     var sourceDialog by remember { mutableStateOf(false) }
     var linkDialog by remember { mutableStateOf(false) }
     var linkText by remember { mutableStateOf("") }
+    fun refreshScripts() {
+        sourceList = LxSourceEngine.scripts(context)
+        sourceStatus = LxSourceEngine.currentName(context)
+    }
     val picker = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             sourceBusy = true
             scope.launch {
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { LxSourceEngine.saveScript(context, it.readBytes()) }
-                        ?: error("无法读取文件")
-                }.onSuccess {
-                    val ok = LxSourceEngine.ensureLoaded(context)
-                    sourceStatus = if (ok) "外部脚本 · " + LxSourceEngine.status() else "脚本加载失败"
-                }.onFailure { sourceStatus = "导入失败：" + (it.message ?: "") }
+                val bytes = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("无法读取文件")
+                }.getOrNull()
+                val err = if (bytes == null) "无法读取文件" else LxSourceEngine.import(context, bytes, uri.lastPathSegment?.substringAfterLast('/') ?: "")
+                sourceStatus = err ?: LxSourceEngine.currentName(context) + " · " + LxSourceEngine.status()
+                refreshScripts()
                 sourceBusy = false
             }
         }
     }
-    val bundled = remember { LxSourceEngine.bundled(context) }
     LazyColumn(Modifier.fillMaxSize().testTag("settings-list"), contentPadding = PaddingValues(vertical = 8.dp)) {
         item { SettingsSection(stringResource(R.string.native_settings_playback)) }
         item { NativeSettingRow(stringResource(R.string.native_default_quality), stringResource(NativePlayback.qualityLabel(quality)), "settings-quality", !qualityBusy) { qualityDialog = true } }
@@ -82,7 +85,7 @@ internal fun Settings(model: NativeViewModel) {
         item {
             NativeSettingRow(
                 title = "音源脚本",
-                summary = if (sourceBusy) "处理中…" else "$sourceStatus（内置 ${bundled.size} 个）",
+                summary = if (sourceBusy) "处理中…" else "$sourceStatus · 共 ${sourceList.size} 个脚本",
                 tag = "settings-lx-source",
             ) { sourceDialog = true }
         }
@@ -117,8 +120,9 @@ internal fun Settings(model: NativeViewModel) {
                     linkDialog = false
                     sourceBusy = true
                     scope.launch {
-                        val err = LxSourceEngine.downloadAndLoad(context, url)
-                        sourceStatus = if (err == null) "链接脚本 · " + LxSourceEngine.status() else err
+                        val err = LxSourceEngine.importUrl(context, url)
+                        sourceStatus = if (err == null) LxSourceEngine.currentName(context) + " · " + LxSourceEngine.status() else err
+                        refreshScripts()
                         sourceBusy = false
                     }
                 }
@@ -131,6 +135,9 @@ internal fun Settings(model: NativeViewModel) {
         title = { Text("选择音源脚本") },
         text = {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                if (sourceList.isEmpty()) {
+                    Text("暂无脚本，请从链接或文件导入", Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodySmall)
+                }
                 Text(
                     "从链接导入…",
                     Modifier.fillMaxWidth().clickable {
@@ -147,7 +154,7 @@ internal fun Settings(model: NativeViewModel) {
                     }.padding(vertical = 12.dp),
                     color = MaterialTheme.colorScheme.primary,
                 )
-                bundled.forEach { script ->
+                sourceList.forEach { script ->
                     Text(
                         "${script.name} ${script.version}（长按删除）",
                         Modifier.fillMaxWidth().combinedClickable(
@@ -155,15 +162,16 @@ internal fun Settings(model: NativeViewModel) {
                                 sourceDialog = false
                                 sourceBusy = true
                                 scope.launch {
-                                    val ok = LxSourceEngine.loadBundled(context, script)
+                                    val ok = LxSourceEngine.load(context, script)
                                     sourceStatus = if (ok) LxSourceEngine.currentName(context) + " · " + LxSourceEngine.status() else "加载失败"
                                     sourceBusy = false
                                 }
                             },
                             onLongClick = {
-                                LxSourceEngine.markDeleted(context, script.file)
+                                LxSourceEngine.delete(context, script)
+                                refreshScripts()
+                                sourceStatus = "已删除 ${script.name}"
                                 sourceDialog = false
-                                sourceStatus = "已删除 ${script.name}（重新安装可恢复）"
                             },
                         ).padding(vertical = 12.dp),
                     )
