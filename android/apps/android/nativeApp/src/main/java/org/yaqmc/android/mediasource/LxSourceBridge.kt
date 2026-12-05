@@ -79,16 +79,21 @@ internal object LxSourceBridge {
 
         // 取到地址后再验一次（脚本有时给已失效的代理链），失败就换音质再来
         var url: String? = null
+        var mimeType: String? = null
         for (quality in candidates.take(3)) {
             val raw = LxSourceEngine.musicUrl(source, musicInfo, quality)
             if (raw.isNullOrBlank()) continue
             // 明文 http 会被系统网络策略拦下，优先升级成 https 再验
             val candidates = if (raw.startsWith("http://")) listOf("https://" + raw.removePrefix("http://"), raw) else listOf(raw)
-            val usable = candidates.firstOrNull { LxSourceEngine.validateUrl(it) }
-            if (usable != null) {
-                url = usable
-                break
+            for (candidate in candidates) {
+                val (ok, contentType) = LxSourceEngine.validateUrl(candidate)
+                if (ok) {
+                    url = candidate
+                    mimeType = contentType
+                    break
+                }
             }
+            if (url != null) break
             Log.w(TAG, "脚本返回的地址不可用，换音质重试: $raw")
             kotlinx.coroutines.delay(300)
         }
@@ -102,7 +107,8 @@ internal object LxSourceBridge {
                 JSONObject().put("providerId", PROVIDER_ID).put("profileId", "default")
                     .put("action", "put_url")
                     .put("params", JSONObject().put("trackId", id).put("url", url).put("ttlSeconds", 600)
-                        .put("headers", JSONObject().put("User-Agent", LxSourceEngine.DEFAULT_UA))),
+                        .put("headers", JSONObject().put("User-Agent", LxSourceEngine.DEFAULT_UA))
+                        .put("mimeType", mimeType ?: JSONObject.NULL)),
                 host = true,
             )
             Log.i(TAG, "已注入播放地址: $id")

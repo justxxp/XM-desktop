@@ -448,7 +448,7 @@ internal object LxSourceEngine {
     }
 
     /** 校验播放地址：发一个 Range 请求，确认真的能取到音频（脚本有时给已失效的代理链） */
-    suspend fun validateUrl(url: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun validateUrl(url: String): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
         try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -463,15 +463,15 @@ internal object LxSourceEngine {
             conn.inputStream.use { it.readNBytes(2048) }
             if (code !in 200..299) {
                 Log.w(TAG, "地址校验失败 HTTP " + code + " " + url.take(120))
-                return@withContext false
+                return@withContext (false to null)
             }
             val ok = type.startsWith("audio") || type.contains("octet-stream") ||
                 type.startsWith("video") || type.startsWith("application/ogg") || type.startsWith("application/x-")
             if (!ok) Log.w(TAG, "地址校验失败 content-type=" + type + " " + url.take(120))
-            ok
+            (ok to type.ifBlank { null })
         } catch (e: Exception) {
             Log.w(TAG, "地址校验异常: " + (e.message ?: "") + " " + url.take(120))
-            false
+            (false to null)
         }
     }
 

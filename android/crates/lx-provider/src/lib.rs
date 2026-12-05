@@ -44,6 +44,8 @@ struct UrlEntry {
     url: String,
     expires_at_ms: Option<u64>,
     headers: Vec<(String, String)>,
+    /// 实测 content-type（代理链 URL 没有扩展名，只能靠它判格式）
+    mime_type: Option<String>,
 }
 
 pub struct LxProvider {
@@ -457,14 +459,22 @@ impl PlaybackSourceResolver for LxProvider {
             }
         }
         let lower = entry.url.to_lowercase();
-        let (format, mime) = if lower.contains(".flac") {
-            (yaqmc_provider_api::AudioFormat::Flac, "audio/flac")
-        } else if lower.contains(".m4a") || lower.contains(".aac") {
-            (yaqmc_provider_api::AudioFormat::Aac, "audio/mp4")
-        } else if lower.contains(".wav") {
-            (yaqmc_provider_api::AudioFormat::Wav, "audio/wav")
-        } else {
-            (yaqmc_provider_api::AudioFormat::Mp3, "audio/mpeg")
+        let (format, mime) = match entry.mime_type.as_deref() {
+            Some(m) if m.contains("flac") => (yaqmc_provider_api::AudioFormat::Flac, "audio/flac"),
+            Some(m) if m.contains("mp4") || m.contains("aac") => (yaqmc_provider_api::AudioFormat::Aac, "audio/mp4"),
+            Some(m) if m.contains("wav") => (yaqmc_provider_api::AudioFormat::Wav, "audio/wav"),
+            Some(m) if m.contains("mpeg") || m.contains("mp3") => (yaqmc_provider_api::AudioFormat::Mp3, "audio/mpeg"),
+            _ => {
+                if lower.contains(".flac") {
+                    (yaqmc_provider_api::AudioFormat::Flac, "audio/flac")
+                } else if lower.contains(".m4a") || lower.contains(".aac") {
+                    (yaqmc_provider_api::AudioFormat::Aac, "audio/mp4")
+                } else if lower.contains(".wav") {
+                    (yaqmc_provider_api::AudioFormat::Wav, "audio/wav")
+                } else {
+                    (yaqmc_provider_api::AudioFormat::Mp3, "audio/mpeg")
+                }
+            }
         };
         Ok(ResolvedPlaybackSource {
             cache_key: format!("lx:{}", song.id),
@@ -872,6 +882,7 @@ impl MusicProvider for LxProvider {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis() as u64 + ttl * 1000)
                     .ok();
+                let mime_type = params.get("mimeType").and_then(|v| v.as_str()).map(|v| v.to_owned());
                 let headers = params
                     .get("headers")
                     .and_then(|v| v.as_object())
@@ -884,7 +895,7 @@ impl MusicProvider for LxProvider {
                 self.urls
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(track_id, UrlEntry { url, expires_at_ms, headers });
+                    .insert(track_id, UrlEntry { url, expires_at_ms, headers, mime_type });
                 Ok(serde_json::json!({ "ok": true }))
             }
             other => Err(unsupported(other)),
