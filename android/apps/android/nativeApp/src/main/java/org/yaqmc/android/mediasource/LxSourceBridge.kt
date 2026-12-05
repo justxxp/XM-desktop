@@ -69,6 +69,38 @@ internal object LxSourceBridge {
         }
     }
 
+    /**
+     * 跨源同曲（对齐官方 lx-music-mobile 的 getOtherSource）：
+     * 原平台取不到时，用「歌名 + 歌手」去其它平台搜同一首歌，
+     * 拿那个平台的 id 再问同一个脚本要播放地址。
+     */
+    private suspend fun findOtherSource(core: NativeCoreApi, track: Track): Track? {
+        val query = (track.title + " " + track.artists).trim()
+        if (query.isBlank()) return null
+        val value = runCatching {
+            core.objectResult(
+                "provider_search",
+                JSONObject().put("providerId", PROVIDER_ID).put("profileId", "default")
+                    .put("query", query).put("kind", "song").put("page", 1).put("limit", 30),
+            )
+        }.getOrNull() ?: return null
+        val items = value.optJSONArray("items") ?: return null
+        val origin = track.id.substringBefore('_')
+        val norm = { s: String -> s.replace(Regex("\\s+"), "").lowercase() }
+        val targetName = norm(track.title)
+        for (i in 0 until items.length()) {
+            val song = items.optJSONObject(i) ?: continue
+            val id = song.optString("id")
+            val src = id.substringBefore('_')
+            if (src.length != 2 || src == origin) continue
+            if (norm(song.optString("title")) != targetName) continue
+            val other = Track(song)
+            if (track.duration > 0 && other.duration > 0 && kotlin.math.abs(track.duration - other.duration) > 8000) continue
+            Log.i(TAG, "跨源同曲：" + id + " ← " + track.id)
+            return other
+        }
+        return null
+    }
     /** 预取一首歌的播放地址；失败仅记录，不打断播放流程 */
     suspend fun prefetch(core: NativeCoreApi, track: Track, context: Context): Boolean {
         if (track.providerId.isNotBlank() && track.providerId != PROVIDER_ID) return false
@@ -106,8 +138,22 @@ internal object LxSourceBridge {
             kotlinx.coroutines.delay(300)
         }
         if (url.isNullOrBlank()) {
-            Log.w(TAG, "脚本未返回可用 URL: $id")
-            return false
+            // 换源同曲：同一个脚本，用其它平台的同一首歌再试
+            val other = findOtherSource(core, track)
+            if (other != null) {
+                val otherSource = other.id.substringBefore('_')
+                val otherPure = other.id.substringAfter('_', "")
+                val otherInfo = buildMusicInfo(other, otherSource, otherPure)
+                for (quality in candidates.take(2)) {
+                    val otherUrl = LxSourceEngine.musicUrlWithFallback(context, otherSource, otherInfo, quality)
+                    if (otherUrl.isNullOrBlank()) continue
+                    val (ok, contentType) = LxSourceEngine.validateUrl(otherUrl)
+                    if (!ok) continue
+                    url = otherUrl
+                    mimeType = contentType
+                    break
+                }
+            }
         }
         runCatching {
             core.invoke(
