@@ -95,6 +95,24 @@ object LxSourceEngine {
         return ensureLoaded(context)
     }
 
+    /** 从链接导入：下载 → 存为当前脚本 → 加载。返回错误信息（null 表示成功） */
+    suspend fun downloadAndLoad(context: Context, url: String): String? = withContext(Dispatchers.IO) {
+        val bytes = runCatching {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "LXAM/0.1 (Android)")
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) return@withContext "HTTP " + code
+            conn.inputStream.use { it.readBytes() }
+        }.getOrElse { return@withContext "下载失败：" + (it.message ?: "") }
+        if (bytes.isEmpty()) return@withContext "下载内容为空"
+        saveScript(context, bytes)
+        if (ensureLoaded(context)) null else "脚本加载失败（语法或初始化错误）"
+    }
+
     fun available(context: Context): Boolean = File(context.filesDir, "lx-source.js").exists()
 
     fun scriptFile(context: Context): File = File(context.filesDir, "lx-source.js")

@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import org.yaqmc.android.mediasource.LxSourceEngine
@@ -46,6 +47,23 @@ internal fun Settings(model: NativeViewModel) {
     var sourceStatus by remember { mutableStateOf(LxSourceEngine.currentName(context)) }
     var sourceBusy by remember { mutableStateOf(false) }
     var sourceDialog by remember { mutableStateOf(false) }
+    var linkDialog by remember { mutableStateOf(false) }
+    var linkText by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            sourceBusy = true
+            scope.launch {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { LxSourceEngine.saveScript(context, it.readBytes()) }
+                        ?: error("无法读取文件")
+                }.onSuccess {
+                    val ok = LxSourceEngine.ensureLoaded(context)
+                    sourceStatus = if (ok) "外部脚本 · " + LxSourceEngine.status() else "脚本加载失败"
+                }.onFailure { sourceStatus = "导入失败：" + (it.message ?: "") }
+                sourceBusy = false
+            }
+        }
+    }
     val bundled = remember { LxSourceEngine.bundled(context) }
     LazyColumn(Modifier.fillMaxSize().testTag("settings-list"), contentPadding = PaddingValues(vertical = 8.dp)) {
         item { SettingsSection(stringResource(R.string.native_settings_playback)) }
@@ -74,11 +92,59 @@ internal fun Settings(model: NativeViewModel) {
         item { NativeSettingRow(stringResource(R.string.native_diag_title), tag = "settings-diagnostics") { model.navigate(NativeRoute("diagnostics")) } }
         item { NativeSettingRow(stringResource(R.string.native_about_title), tag = "settings-about") { model.navigate(NativeRoute("about")) } }
     }
+    if (linkDialog) NativeAlertDialog(
+        onDismissRequest = { linkDialog = false },
+        title = { Text("从链接导入脚本") },
+        text = {
+            Column {
+                Text("填入 .js 直链（支持 gh-proxy 等加速地址）", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = linkText,
+                    onValueChange = { linkText = it },
+                    singleLine = true,
+                    placeholder = { Text("https://…/latest.js") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val url = linkText.trim()
+                if (url.isNotEmpty()) {
+                    linkDialog = false
+                    sourceBusy = true
+                    scope.launch {
+                        val err = LxSourceEngine.downloadAndLoad(context, url)
+                        sourceStatus = if (err == null) "链接脚本 · " + LxSourceEngine.status() else err
+                        sourceBusy = false
+                    }
+                }
+            }) { Text("导入") }
+        },
+        dismissButton = { TextButton(onClick = { linkDialog = false }) { Text(stringResource(R.string.native_cancel)) } },
+    )
     if (sourceDialog) NativeAlertDialog(
         onDismissRequest = { sourceDialog = false },
         title = { Text("选择音源脚本") },
         text = {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                Text(
+                    "从链接导入…",
+                    Modifier.fillMaxWidth().clickable {
+                        sourceDialog = false
+                        linkDialog = true
+                    }.padding(vertical = 12.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    "从文件导入…",
+                    Modifier.fillMaxWidth().clickable {
+                        sourceDialog = false
+                        picker.launch(arrayOf("*/*"))
+                    }.padding(vertical = 12.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                )
                 bundled.forEach { script ->
                     Text(
                         "${script.name} ${script.version}",
