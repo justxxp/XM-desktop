@@ -74,6 +74,9 @@ internal object LxSourceEngine {
 
     private val eventDeferreds = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
 
+    /** 每个脚本支持哪些平台（init 时记录），兜底时跳过不支持的脚本 */
+    private val scriptSources = ConcurrentHashMap<String, Set<String>>()
+
     @Volatile private var appContext: Context? = null
 
     /** 调试日志：同时写 Logcat 与 files/lx-debug.log */
@@ -393,6 +396,9 @@ internal object LxSourceEngine {
             }
             "init" -> {
                 lastInit = runCatching { JSONObject(dataJson) }.getOrNull()
+                lastInit?.optJSONObject("info")?.optJSONObject("sources")?.keys()?.asSequence()?.forEach { key ->
+                    scriptSources[scriptPath ?: ""] = (scriptSources[scriptPath ?: ""] ?: emptySet()) + key
+                }
                 trace("脚本 init sources=" + (lastInit?.optJSONObject("info")?.optJSONObject("sources")?.length() ?: 0))
             }
             "showUpdateAlert" -> Unit
@@ -485,10 +491,17 @@ internal object LxSourceEngine {
         source: String,
         musicInfo: JSONObject,
         quality: String,
-        maxScripts: Int = 4,
+        maxScripts: Int = 8,
     ): String? {
         musicUrl(source, musicInfo, quality)?.let { return it }
-        val candidates = scripts(context).filter { it.file != selectedFile(context) }.take(maxScripts - 1)
+        val candidates = scripts(context)
+            .filter { it.file != selectedFile(context) }
+            .filter { candidate ->
+                // 已知不支持该平台的脚本直接跳过（未知的一律试）
+                val known = scriptSources[candidate.file]
+                known == null || known.contains(source)
+            }
+            .take(maxScripts - 1)
         for (candidate in candidates) {
             trace("兜底换脚本：" + candidate.name)
             val ok = runCatching { load(context, candidate) }.getOrDefault(false)
