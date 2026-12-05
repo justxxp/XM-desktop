@@ -622,6 +622,8 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
     }
 
     private suspend fun startTracks(tracks: List<Track>, start: Track? = tracks.firstOrNull(), shuffle: Boolean? = null, continuation: String? = null) {
+        // lx 音源：先用自定义源算好播放地址，注入 Rust provider 缓存
+        start?.let { runCatching { org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, it) } }
         val request = JSONObject().put("tracks", JSONArray(tracks.map { it.json })).put("startAtId", start?.id)
         if (continuation != null) {
             request.put("providerId", start?.providerId ?: route.value.providerId).put("kind", continuation)

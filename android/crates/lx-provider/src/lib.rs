@@ -38,8 +38,16 @@ fn no_login() -> ProviderCommandError {
     }
 }
 
+/// 自定义源算出的播放地址（带过期时间）
+#[derive(Clone)]
+struct UrlEntry {
+    url: String,
+    expires_at_ms: Option<u64>,
+}
+
 pub struct LxProvider {
     http: reqwest::Client,
+    urls: Mutex<HashMap<String, UrlEntry>>,
     preferred: Mutex<AudioQualityPreference>,
     generation: AtomicU64,
     songs: Mutex<HashMap<String, MusicInfo>>,
@@ -53,6 +61,7 @@ impl LxProvider {
                 .build()
                 .unwrap_or_default(),
             preferred: Mutex::new(AudioQualityPreference::Automatic),
+            urls: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
             songs: Mutex::new(HashMap::new()),
         })
@@ -411,8 +420,61 @@ fn build_lyric_document(song_id: &str, lyric: &lx_core::models::LyricInfo) -> Ly
 
 #[async_trait]
 impl PlaybackSourceResolver for LxProvider {
-    async fn resolve(&self, _song: &Song) -> Result<ResolvedPlaybackSource, PlaybackSourceError> {
-        Err(PlaybackSourceError::ProviderUnsupported)
+    async fn resolve(&self, song: &Song) -> Result<ResolvedPlaybackSource, PlaybackSourceError> {
+        // URL 由 Kotlin 侧 QuickJS 引擎算好后通过 put_url 注入
+        let entry = self
+            .urls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&song.id)
+            .cloned()
+            .ok_or(PlaybackSourceError::UrlUnavailable)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        if let Some(exp) = entry.expires_at_ms {
+            if now >= exp {
+                return Err(PlaybackSourceError::UrlExpired);
+            }
+        }
+        let lower = entry.url.to_lowercase();
+        let (format, mime) = if lower.contains(".flac") {
+            (yaqmc_provider_api::AudioFormat::Flac, "audio/flac")
+        } else if lower.contains(".m4a") || lower.contains(".aac") {
+            (yaqmc_provider_api::AudioFormat::Aac, "audio/mp4")
+        } else if lower.contains(".wav") {
+            (yaqmc_provider_api::AudioFormat::Wav, "audio/wav")
+        } else {
+            (yaqmc_provider_api::AudioFormat::Mp3, "audio/mpeg")
+        };
+        Ok(ResolvedPlaybackSource {
+            cache_key: format!("lx:{}", song.id),
+            location: yaqmc_provider_api::PlaybackLocation::Http {
+                url: entry.url.clone(),
+                headers: Vec::new(),
+            },
+            format,
+            mime_type: Some(mime.to_owned()),
+            quality_label: format!("{:?}", song.quality).to_lowercase(),
+            bitrate_kbps: None,
+            sample_rate_hz: None,
+            bit_depth: None,
+            content_length: None,
+            supports_range: true,
+            expires_at_ms: entry.expires_at_ms,
+            timeline_offset_ms: 0,
+            timeline_end_ms: Some(song.duration_ms),
+            is_preview: false,
+            selection: yaqmc_provider_api::PlaybackSourceSelection {
+                requested_quality: *self.preferred.lock().unwrap_or_else(|e| e.into_inner()),
+                resolved_quality: song.quality,
+                fallback_reason: None,
+                preview: false,
+                quality_capabilities: Vec::new(),
+            },
+            epoch_guard: yaqmc_provider_api::PlaybackEpochGuard::unrestricted(),
+        })
     }
 }
 
@@ -779,6 +841,24 @@ impl MusicProvider for LxProvider {
                     }));
                 }
                 Ok(serde_json::json!({ "source": source, "items": items }))
+            }
+            // Kotlin 侧算好播放地址后注入：{ trackId, url, ttlSeconds }
+            "put_url" => {
+                let track_id = params.get("trackId").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+                let url = params.get("url").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+                if track_id.is_empty() || url.is_empty() {
+                    return Err(unsupported("put_url 参数"));
+                }
+                let ttl = params.get("ttlSeconds").and_then(|v| v.as_u64()).unwrap_or(600);
+                let expires_at_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64 + ttl * 1000)
+                    .ok();
+                self.urls
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(track_id, UrlEntry { url, expires_at_ms });
+                Ok(serde_json::json!({ "ok": true }))
             }
             other => Err(unsupported(other)),
         }
