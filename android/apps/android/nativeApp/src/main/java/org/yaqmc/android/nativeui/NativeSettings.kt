@@ -34,7 +34,6 @@ internal fun Settings(model: NativeViewModel) {
     val preferences by model.preferences.collectAsStateWithLifecycle()
     val quality by model.quality.collectAsStateWithLifecycle()
     val qualityBusy by model.qualityBusy.collectAsStateWithLifecycle()
-    var languageDialog by rememberSaveable { mutableStateOf(false) }
     var qualityDialog by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize().testTag("settings-list"), contentPadding = PaddingValues(vertical = 8.dp)) {
         item { SettingsSection(stringResource(R.string.native_settings_playback)) }
@@ -50,18 +49,12 @@ internal fun Settings(model: NativeViewModel) {
         item { NativeSettingRow(stringResource(R.string.native_lyric_settings), tag = "settings-lyrics") { model.navigate(NativeRoute("lyric-settings")) } }
         item { SettingsSection(stringResource(R.string.native_settings_personalization)) }
         item { NativeSettingRow(stringResource(R.string.native_appearance), nativeThemeLabel(preferences.theme), "settings-appearance") { model.navigate(NativeRoute("appearance-settings")) } }
-        item { NativeSettingRow(stringResource(R.string.native_language), stringResource(when (preferences.language) {
-            "zh-CN" -> R.string.native_chinese; "en-US" -> R.string.native_english; else -> R.string.native_system
-        }), "settings-language") { languageDialog = true } }
         item { SettingsSection(stringResource(R.string.native_settings_maintenance)) }
         item { NativeSettingRow(stringResource(R.string.native_plugins), tag = "settings-plugins") { model.navigate(NativeRoute("plugins")) } }
         item { NativeSettingRow(stringResource(R.string.native_cache_breakdown), tag = "settings-storage") { model.navigate(NativeRoute("storage-settings")) } }
         item { NativeSettingRow(stringResource(R.string.native_diag_title), tag = "settings-diagnostics") { model.navigate(NativeRoute("diagnostics")) } }
         item { NativeSettingRow(stringResource(R.string.native_about_title), tag = "settings-about") { model.navigate(NativeRoute("about")) } }
     }
-    if (languageDialog) NativeChoiceDialog(stringResource(R.string.native_language), preferences.language,
-        listOf("system" to stringResource(R.string.native_system), "zh-CN" to stringResource(R.string.native_chinese), "en-US" to stringResource(R.string.native_english)),
-        "language", { languageDialog = false }, model::setLanguage)
     if (qualityDialog) NativeAlertDialog(onDismissRequest = { qualityDialog = false }, title = { Text(stringResource(R.string.native_default_quality)) },
         text = { Column { QualityChoices(quality, null) { qualityDialog = false; model.changeQuality(it) } } },
         confirmButton = { TextButton(onClick = { qualityDialog = false }) { Text(stringResource(R.string.native_cancel)) } })

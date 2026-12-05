@@ -94,13 +94,12 @@ class NativePreferencesTest {
         assertTrue(NativePreferences(theme = "dark").isDark(systemDark = false))
     }
 
-    @Test fun localeMatchingRetainsOldClientOrderAndFallback() {
-        val system = NativePreferences()
-        assertEquals("zh-CN", system.resolvedLanguage(listOf("fr-FR", "zh_SG", "en-US")))
-        assertEquals("en-US", system.resolvedLanguage(listOf("en-GB", "zh-CN")))
-        assertEquals("en-US", system.resolvedLanguage(listOf("zh-TW", "ja-JP")))
-        assertEquals("en-US", system.resolvedLanguage(emptyList()))
-        assertEquals("zh-CN", NativePreferences(language = "zh-CN").resolvedLanguage(listOf("en-US")))
+    @Test fun localeIsAlwaysChinese() {
+        val prefs = NativePreferences()
+        assertEquals("zh-CN", prefs.resolvedLanguage(listOf("fr-FR", "zh_SG", "en-US")))
+        assertEquals("zh-CN", prefs.resolvedLanguage(listOf("en-GB", "zh-CN")))
+        assertEquals("zh-CN", prefs.resolvedLanguage(emptyList()))
+        assertEquals("zh-CN", NativePreferences(language = "en-US").resolvedLanguage(listOf("en-US")))
     }
 
     @Test fun libraryChildrenShareOneRootWhileOtherDestinationsKeepTheirIdentity() {

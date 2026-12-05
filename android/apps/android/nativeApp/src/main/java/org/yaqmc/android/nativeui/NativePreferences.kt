@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal data class NativePreferences(
-    val theme: String = "system", val language: String = "system", val lyrics: NativeLyricPreferences = NativeLyricPreferences(),
+    val theme: String = "system", val language: String = "zh-CN", val lyrics: NativeLyricPreferences = NativeLyricPreferences(),
     val appearance: NativeAppearancePreferences = NativeAppearancePreferences(),
     val lyricPresets: NativeLyricPresetPreferences = NativeLyricPresetPreferences(),
     val allowConcurrentPlayback: Boolean = false,
@@ -22,21 +22,13 @@ internal data class NativePreferences(
 
     fun toggledTheme(systemDark: Boolean): String = if (isDark(systemDark)) "light" else "dark"
 
-    fun resolvedLanguage(systemLanguages: List<String>): String {
-        if (language != "system") return language
-        for (candidate in systemLanguages) {
-            val normalized = candidate.replace('_', '-').lowercase(Locale.ROOT)
-            if (normalized == "zh" || normalized.startsWith("zh-cn") || normalized.startsWith("zh-sg")) return "zh-CN"
-            if (normalized == "en" || normalized.startsWith("en-")) return "en-US"
-        }
-        return "en-US"
-    }
+    fun resolvedLanguage(@Suppress("UNUSED_PARAMETER") systemLanguages: List<String>): String = "zh-CN"
 }
 
 /** Keeps the existing native-ui/theme value; each edit preserves unrelated preference keys. */
 internal class NativePreferenceStore(private val storage: SharedPreferences) {
     private val _state = MutableStateFlow(NativePreferences(
-        theme = normalizeTheme(read("theme")), language = normalizeLanguage(read("language")),
+        theme = normalizeTheme(read("theme")), language = normalizeLanguage(read("language") ?: "zh-CN"),
         lyrics = NativeLyricPreferences.decode(read("lyrics")),
         appearance = NativeAppearancePreferences.decode(read("appearance")),
         lyricPresets = NativeLyricPresetPreferences.decode(read("lyric-presets")),
@@ -87,7 +79,7 @@ internal class NativePreferenceStore(private val storage: SharedPreferences) {
             try { storage.getBoolean(ALLOW_CONCURRENT_PLAYBACK, false) } catch (_: ClassCastException) { false }
 
         private fun normalizeTheme(value: String?) = value?.takeIf { it in setOf("system", "light", "dark") } ?: "system"
-        private fun normalizeLanguage(value: String?) = value?.takeIf { it in setOf("system", "zh-CN", "en-US") } ?: "system"
+        private fun normalizeLanguage(value: String?) = value?.takeIf { it == "zh-CN" } ?: "zh-CN"
     }
 }
 

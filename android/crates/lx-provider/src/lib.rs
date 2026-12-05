@@ -173,6 +173,19 @@ impl LxProvider {
     }
 }
 
+/// 取某个榜单的前若干首（供并发调用，不依赖 &self）
+async fn board_songs(source: &str, bang: &str, take: usize) -> anyhow::Result<Vec<MusicInfo>> {
+    let list = match source {
+        "tx" => lx_tx::leaderboard_list(bang, 1).await?.list,
+        "kw" => lx_kw::leaderboard_list(bang, 1).await?.list,
+        "kg" => lx_kg::leaderboard_list(bang, 1).await?.list,
+        "wy" => lx_wy::leaderboard_list(bang, 1).await?.list,
+        "mg" => lx_mg::leaderboard_list(bang, 1).await?.list,
+        other => anyhow::bail!("未知音源 {other}"),
+    };
+    Ok(list.into_iter().take(take).collect())
+}
+
 fn source_label(source: &str) -> &'static str {
     match source {
         "tx" => "QQ音乐",
@@ -611,6 +624,8 @@ impl MusicProvider for LxProvider {
             retryable: true,
         };
         if let Some(bang) = rest_owned.strip_prefix("bd_") {
+            // 榜单 id 可能形如 "wy__19723756"，接口只要裸 id
+            let bang = bang.strip_prefix(&format!("{source_str}__")).unwrap_or(bang);
             let result = self.leaderboard_list(&source_str, bang, 1).await.map_err(|_| net("榜单"))?;
             let tracks: Vec<Song> = result
                 .list
@@ -631,6 +646,7 @@ impl MusicProvider for LxProvider {
             });
         }
         if let Some(sl) = rest_owned.strip_prefix("sl_") {
+            let sl = sl.strip_prefix(&format!("{source_str}__")).unwrap_or(sl);
             let detail = self.songlist_detail(&source_str, sl, 1).await.map_err(|_| net("歌单"))?;
             let tracks: Vec<Song> = detail
                 .list
@@ -713,17 +729,40 @@ impl MusicProvider for LxProvider {
                     message: "排行榜读取失败".to_owned(),
                     retryable: true,
                 })?;
-                let items: Vec<serde_json::Value> = boards
-                    .iter()
-                    .map(|b| {
-                        serde_json::json!({
-                            "id": format!("{}_bd_{}", source, b.id),
-                            "name": b.name,
-                            "pic": b.pic,
-                            "platform": source_label(source),
+                // 每张榜单并发取前三首（最多 12 张，避免请求过多）
+                let mut handles = Vec::new();
+                for board in boards.iter().take(12) {
+                    let src = source.to_owned();
+                    let bare = board
+                        .id
+                        .strip_prefix(&format!("{}__", source))
+                        .unwrap_or(&board.id)
+                        .to_owned();
+                    handles.push(tokio::spawn(async move { board_songs(&src, &bare, 3).await }));
+                }
+                let mut items = Vec::new();
+                for (board, handle) in boards.iter().take(12).zip(handles) {
+                    let top = handle.await.ok().and_then(|r| r.ok()).unwrap_or_default();
+                    let songs: Vec<serde_json::Value> = top
+                        .iter()
+                        .enumerate()
+                        .map(|(i, info)| {
+                            self.remember(info);
+                            serde_json::json!({
+                                "index": i + 1,
+                                "name": info.name,
+                                "artist": info.singer,
+                            })
                         })
-                    })
-                    .collect();
+                        .collect();
+                    items.push(serde_json::json!({
+                        "id": format!("{}_bd_{}", source, board.id.strip_prefix(&format!("{}__", source)).unwrap_or(&board.id)),
+                        "name": board.name,
+                        "pic": board.pic,
+                        "platform": source_label(source),
+                        "top": songs,
+                    }));
+                }
                 Ok(serde_json::json!({ "source": source, "items": items }))
             }
             other => Err(unsupported(other)),

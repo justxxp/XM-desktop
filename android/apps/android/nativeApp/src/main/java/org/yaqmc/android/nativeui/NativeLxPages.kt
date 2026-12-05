@@ -15,10 +15,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.painterResource
@@ -36,6 +41,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +68,13 @@ private val lxSources = listOf(
     LxSource("mg", "咪咕"),
 )
 
+/** 页面级缓存：返回上一页时先显示缓存，再后台刷新（保留平台/榜单/列表状态） */
+private object LxCache {
+    val charts = mutableMapOf<String, MutableList<JSONObject>>()
+    val squareTags = mutableMapOf<String, JSONObject>()
+    val square = mutableMapOf<String, MutableList<JSONObject>>()
+}
+
 @Composable
 private fun columns(): Int = if (LocalConfiguration.current.screenWidthDp >= 720) 5 else 2
 
@@ -81,17 +94,26 @@ private fun SourceChips(selected: String, onSelect: (String) -> Unit) {
  */
 @Composable
 internal fun LxSonglistSquare(model: NativeViewModel) {
-    var source by remember { mutableStateOf("wy") }
-    var sort by remember { mutableStateOf("hot") }
-    var tag by remember { mutableStateOf("") }
-    val sorts = remember { mutableStateListOf<Pair<String, String>>() }
-    val tags = remember { mutableStateListOf<Pair<String, String>>() }
-    val items = remember { mutableStateListOf<JSONObject>() }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var source by rememberSaveable { mutableStateOf("wy") }
+    var sort by rememberSaveable { mutableStateOf("hot") }
+    var tag by rememberSaveable { mutableStateOf("") }
+    val cacheKey = remember(source, sort, tag) { "$source|$sort|$tag" }
+    val cachedItems = remember(cacheKey) { LxCache.square[cacheKey] }
+    val items = remember(cacheKey) { mutableStateListOf<JSONObject>().apply { cachedItems?.let { addAll(it) } } }
+    val sorts = remember(source) { mutableStateListOf<Pair<String, String>>() }
+    val tags = remember(source) { mutableStateListOf<Pair<String, String>>() }
+    var loading by remember(cacheKey) { mutableStateOf(cachedItems.isNullOrEmpty()) }
+    var error by remember(cacheKey) { mutableStateOf<String?>(null) }
+    val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
-    fun loadTags() {
+    LaunchedEffect(source) {
+        // 标签：内存缓存优先
+        LxCache.squareTags[source]?.let { value ->
+            sorts.clear(); value.optJSONArray("sorts")?.objects()?.forEach { sorts += it.text("id") to it.text("name") }
+            tags.clear(); value.optJSONArray("hotTag")?.objects()?.forEach { tags += it.text("id") to it.text("name") }
+            if (sorts.isEmpty()) sorts += "hot" to "最热"
+        }
         scope.launch {
             runCatching {
                 model.core.objectResult(
@@ -101,10 +123,10 @@ internal fun LxSonglistSquare(model: NativeViewModel) {
                     host = true,
                 )
             }.onSuccess { value ->
+                LxCache.squareTags[source] = value
                 sorts.clear()
                 value.optJSONArray("sorts")?.objects()?.forEach { sorts += it.text("id") to it.text("name") }
                 if (sorts.isEmpty()) sorts += "hot" to "最热"
-                tag = ""
                 tags.clear()
                 value.optJSONArray("hotTag")?.objects()?.forEach { tags += it.text("id") to it.text("name") }
                 if (tags.isEmpty()) {
@@ -112,15 +134,12 @@ internal fun LxSonglistSquare(model: NativeViewModel) {
                         group.optJSONArray("list")?.objects()?.take(10)?.forEach { tags += it.text("id") to it.text("name") }
                     }
                 }
-                sort = sorts.first().first
             }
         }
     }
 
-    fun loadPage(reset: Boolean) {
+    LaunchedEffect(cacheKey) {
         scope.launch {
-            loading = true
-            error = null
             runCatching {
                 model.core.objectResult(
                     "provider_extension",
@@ -130,15 +149,17 @@ internal fun LxSonglistSquare(model: NativeViewModel) {
                     host = true,
                 )
             }.onSuccess { value ->
-                if (reset) items.clear()
-                value.optJSONArray("items")?.objects()?.forEach { item -> if (items.none { it.text("id") == item.text("id") }) items += item }
-            }.onFailure { error = it.message ?: "加载失败" }
+                val fresh = value.optJSONArray("items")?.objects()?.toMutableList() ?: mutableListOf()
+                if (fresh.isNotEmpty()) {
+                    LxCache.square[cacheKey] = fresh
+                    items.clear()
+                    items.addAll(fresh)
+                    error = null
+                }
+            }.onFailure { if (items.isEmpty()) error = it.message ?: "加载失败" }
             loading = false
         }
     }
-
-    LaunchedEffect(source) { loadTags() }
-    LaunchedEffect(source, sort, tag) { loadPage(reset = true) }
 
     Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(4.dp))
@@ -149,9 +170,7 @@ internal fun LxSonglistSquare(model: NativeViewModel) {
                 val (id, name) = sorts[index]
                 FilterChip(selected = sort == id, onClick = { sort = id }, label = { Text(name) })
             }
-            item {
-                FilterChip(selected = tag.isEmpty(), onClick = { tag = "" }, label = { Text("全部") })
-            }
+            item { FilterChip(selected = tag.isEmpty(), onClick = { tag = "" }, label = { Text("全部") }) }
             items(tags.size) { index ->
                 val (id, name) = tags[index]
                 FilterChip(selected = tag == id, onClick = { tag = if (tag == id) "" else id }, label = { Text(name) })
@@ -160,6 +179,7 @@ internal fun LxSonglistSquare(model: NativeViewModel) {
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxSize()) {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(columns()),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -185,19 +205,19 @@ internal fun LxSonglistSquare(model: NativeViewModel) {
     }
 }
 
-/** 发现：桌面端风格排行榜（5 源切换 + 渐变色块卡片） */
+/** 排行：参考网易云排行榜样式（封面 + 前三首），5 源可切换 */
 @Composable
 internal fun LxCharts(model: NativeViewModel) {
-    var source by remember { mutableStateOf("wy") }
-    val boards = remember { mutableStateListOf<JSONObject>() }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var source by rememberSaveable { mutableStateOf("wy") }
+    val cached = remember(source) { LxCache.charts[source] }
+    val boards = remember(source) { mutableStateListOf<JSONObject>().apply { cached?.let { addAll(it) } } }
+    var loading by remember(source) { mutableStateOf(cached.isNullOrEmpty()) }
+    var error by remember(source) { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(source) {
         scope.launch {
-            loading = true
-            error = null
             runCatching {
                 model.core.objectResult(
                     "provider_extension",
@@ -206,9 +226,14 @@ internal fun LxCharts(model: NativeViewModel) {
                     host = true,
                 )
             }.onSuccess { value ->
-                boards.clear()
-                value.optJSONArray("items")?.objects()?.forEach { boards += it }
-            }.onFailure { error = it.message ?: "加载失败" }
+                val fresh = value.optJSONArray("items")?.objects()?.toMutableList() ?: mutableListOf()
+                if (fresh.isNotEmpty()) {
+                    LxCache.charts[source] = fresh
+                    boards.clear()
+                    boards.addAll(fresh)
+                    error = null
+                }
+            }.onFailure { if (boards.isEmpty()) error = it.message ?: "加载失败" }
             loading = false
         }
     }
@@ -218,18 +243,18 @@ internal fun LxCharts(model: NativeViewModel) {
         SourceChips(source) { picked -> if (picked != source) source = picked }
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxSize()) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns()),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(boards.size) { index ->
                     val board = boards[index]
-                    ChartCard(
+                    ChartBoardCard(
                         title = board.text("name"),
                         platform = board.text("platform"),
-                        accent = index,
+                        cover = board.text("pic"),
+                        top = board.optJSONArray("top")?.objects().orEmpty(),
                         onClick = { model.navigate(NativeRoute("playlist", id = board.text("id"))) },
                     )
                 }
@@ -240,40 +265,94 @@ internal fun LxCharts(model: NativeViewModel) {
     }
 }
 
-/** 媒体库：四个大色块入口 */
+/** 排行榜卡片：标题 + 封面 + 前三首（对齐网易云样式） */
 @Composable
-internal fun LxLibrary(model: NativeViewModel) {
-    data class LibraryCard(val title: String, val icon: Painter, val color: Color, val action: () -> Unit)
-    val cards = listOf(
-        LibraryCard("我喜欢的音乐", painterResource(R.drawable.ic_favorite_line), Color(0xFFE83469)) { model.navigate(NativeRoute("favorites")) },
-        LibraryCard("新建歌单", painterResource(R.drawable.ic_playlist_add_line), Color(0xFF3B7BE8)) { model.notify(R.string.native_lx_coming_soon) },
-        LibraryCard("下载", painterResource(R.drawable.ic_download_line), Color(0xFF1F9E6E)) { model.notify(R.string.native_lx_coming_soon) },
-        LibraryCard("最近播放", painterResource(R.drawable.ic_history_line), Color(0xFF8E5BE8)) { model.navigate(NativeRoute("recent")) },
-    )
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(if (columns() >= 5) 2 else 2),
-        contentPadding = PaddingValues(20.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxSize(),
+private fun ChartBoardCard(title: String, platform: String, cover: String, top: List<JSONObject>, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(scheme.surfaceVariant.copy(alpha = 0.34f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        items(cards.size) { index ->
-            val card = cards[index]
-            Box(
-                Modifier.fillMaxWidth().aspectRatio(2.1f).clip(RoundedCornerShape(20.dp))
-                    .background(Brush.linearGradient(listOf(card.color, card.color.copy(alpha = 0.72f))))
-                    .clickable(onClick = card.action),
-            ) {
-                Icon(card.icon, null, Modifier.align(Alignment.TopStart).padding(20.dp).size(34.dp), tint = Color.White)
-                Text(
-                    card.title,
-                    Modifier.align(Alignment.BottomStart).padding(20.dp),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Text(platform, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row {
+            Box(Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).background(scheme.surface.copy(alpha = 0.5f))) {
+                if (cover.isNotBlank()) AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (top.isEmpty()) {
+                    Text("暂无数据", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
+                top.forEachIndexed { i, song ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text((i + 1).toString(), Modifier.width(18.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                        Text(
+                            buildString {
+                                append(song.text("name"))
+                                val artist = song.text("artist")
+                                if (artist.isNotBlank()) append(" - ").append(artist)
+                            },
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+/** 媒体库：列表行样式（对齐桌面版：暗色小图标块 + 标题/副标题） */
+@Composable
+internal fun LxLibrary(model: NativeViewModel) {
+    data class LibRow(val title: String, val subtitle: String, val icon: Painter, val action: () -> Unit)
+    val rows = listOf(
+        LibRow("收藏歌曲", "我喜欢的音乐", painterResource(R.drawable.ic_favorite_line)) { model.navigate(NativeRoute("favorites")) },
+        LibRow("我的歌单", "新建与收藏的歌单", painterResource(R.drawable.ic_playlist_add_line)) { model.notify(R.string.native_lx_coming_soon) },
+        LibRow("最近播放", "最近听过的歌曲", painterResource(R.drawable.ic_history_line)) { model.navigate(NativeRoute("recent")) },
+        LibRow("下载", "离线歌曲管理", painterResource(R.drawable.ic_download_line)) { model.notify(R.string.native_lx_coming_soon) },
+    )
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        rows.forEach { row ->
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(scheme.surfaceVariant.copy(alpha = 0.38f))
+                    .clickable(onClick = row.action)
+                    .padding(horizontal = 14.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(46.dp).clip(RoundedCornerShape(12.dp))
+                        .background(scheme.secondary.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(row.icon, null, Modifier.size(24.dp), tint = scheme.secondary)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(row.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    Text(row.subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 

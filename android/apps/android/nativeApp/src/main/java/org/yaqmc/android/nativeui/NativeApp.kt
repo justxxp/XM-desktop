@@ -252,7 +252,7 @@ private fun PageTitle(model: NativeViewModel, route: NativeRoute) {
 @Composable
 private fun NavIcon(kind: String, label: String) {
     if (kind == "discover") {
-        Icon(painterResource(R.drawable.ic_mountain_line), label)
+        Icon(painterResource(R.drawable.ic_library_statistics), label)
         return
     }
     Icon(when (kind) {
