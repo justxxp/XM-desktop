@@ -213,7 +213,18 @@ internal object LxSourceBridge {
         }
     }
     /** 预取一首歌的播放地址；失败仅记录，不打断播放流程 */
-    suspend fun prefetch(core: NativeCoreApi, track: Track, context: Context): Boolean {
+    /** 核心音质 id → 脚本音质名 */
+    private fun scriptQuality(value: String): String? = when (value.lowercase()) {
+        "standard", "128k" -> "128k"
+        "high", "320k" -> "320k"
+        "lossless", "flac" -> "flac"
+        "hi-res", "hires", "flac24bit" -> "flac24bit"
+        "master" -> "flac24bit"
+        else -> null
+    }
+
+    /** 预取；preferredQuality 为用户在播放页选的音质（优先尝试） */
+    suspend fun prefetch(core: NativeCoreApi, track: Track, context: Context, preferredQuality: String? = null): Boolean {
         if (track.providerId.isNotBlank() && track.providerId != PROVIDER_ID) return false
         val id = track.id
         val source = id.substringBefore('_')
@@ -226,7 +237,12 @@ internal object LxSourceBridge {
         val musicInfo = buildMusicInfo(track, source, pure)
         val list = musicInfo.optJSONArray("qualitys")
         val available = (0 until (list?.length() ?: 0)).mapNotNull { list!!.optString(it) }
-        val candidates = qualityOrder.filter { available.contains(it) }.ifEmpty { listOf("320k", "128k") }
+        val availableOrder = qualityOrder.filter { available.contains(it) }.ifEmpty { listOf("320k", "128k") }
+        // 用户选定的音质优先，其次按可用音质从高到低
+        val preferred = preferredQuality?.let { scriptQuality(it) }
+        val candidates = if (preferred != null && availableOrder.contains(preferred)) {
+            listOf(preferred) + availableOrder.filter { it != preferred }
+        } else availableOrder
 
         // 取到地址后再验一次（脚本有时给已失效的代理链），失败就换音质再来
         var url: String? = null

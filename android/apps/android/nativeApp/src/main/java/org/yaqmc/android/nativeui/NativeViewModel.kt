@@ -625,7 +625,7 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
 
     fun playQueueEntry(id: String) {
         val entry = player.value.entries.find { it.id == id } ?: return
-        viewModelScope.launch { runCatching { org.yaqmc.android.mediasource.LxSourceEngine.awaitReady(getApplication()); org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, entry.track, getApplication()) } }
+        viewModelScope.launch { runCatching { org.yaqmc.android.mediasource.LxSourceEngine.awaitReady(getApplication()); org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, entry.track, getApplication(), player.value.selection.requested) } }
         if (player.value.authoritative) command("player_play_queue_entry", JSONObject().put("entryId", id))
         else command("player_play_from_queue", JSONObject().put("index", entry.index))
     }
@@ -711,7 +711,7 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
         if (start != null && start.providerId == "lx") {
             val ok = runCatching {
                 org.yaqmc.android.mediasource.LxSourceEngine.awaitReady(getApplication())
-                org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, start, getApplication())
+                org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, start, getApplication(), player.value.selection.requested)
             }.getOrDefault(false)
             if (!ok) {
                 notify(R.string.native_lx_no_playable_url)
@@ -721,7 +721,7 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
         // 顺带预取下一首，封面/自动切歌时直接可用
         val startIndex = start?.let { s -> tracks.indexOfFirst { it.id == s.id } } ?: 0
         tracks.getOrNull(startIndex + 1)?.let { next ->
-            runCatching { org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, next, getApplication()) }
+            runCatching { org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, next, getApplication(), player.value.selection.requested) }
         }
         val request = JSONObject().put("tracks", JSONArray(tracks.map { it.json })).put("startAtId", start?.id)
         if (continuation != null) {

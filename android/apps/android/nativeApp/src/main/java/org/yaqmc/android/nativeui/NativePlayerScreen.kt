@@ -217,51 +217,53 @@ private fun PlayerSongInfo(track: Track, player: PlayerState, model: NativeViewM
     }
 }
 
-/** 来源信息行：音质 / 音源 / 脚本源，均可点击切换（菜单从点击处弹出） */
+/** 来源信息行：音质 / 音源 / 脚本源，均可点击切换（菜单向上弹出） */
 @UnstableApi
 @Composable
 private fun PlayerSourceRow(track: Track, player: PlayerState, model: NativeViewModel, enabled: Boolean) {
     val status by model.sourceStatus.collectAsStateWithLifecycle()
+    var qualityMenu by remember { mutableStateOf(false) }
     var platformMenu by remember { mutableStateOf(false) }
     var scriptMenu by remember { mutableStateOf(false) }
     val platforms = listOf("kw" to "酷我音乐", "kg" to "酷狗音乐", "tx" to "QQ音乐", "wy" to "网易云音乐", "mg" to "咪咕音乐")
     val currentPlatform = status.platform.ifBlank { track.id.substringBefore('_') }
     val platformName = platforms.firstOrNull { it.first == currentPlatform }?.second ?: currentPlatform
     val scriptName = status.script.ifBlank { model.currentScriptName() }
+    val quality = qualityDisplay(status.quality.ifBlank { player.quality })
 
     Column(Modifier.fillMaxWidth()) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            SourceChip("音质", status.quality.ifBlank { player.quality }.ifBlank { "-" }, enabled = enabled) {
-                model.changeQuality(player.selection.requested.ifBlank { player.quality }, current = true)
+            Box {
+                SourceChip("音质", quality, enabled = enabled) { qualityMenu = true }
+                UpwardMenu(qualityMenu, { qualityMenu = false }) {
+                    QualityChoices(player.selection.requested.ifBlank { player.quality }, player.selection) {
+                        qualityMenu = false
+                        model.changeQuality(it, current = true)
+                    }
+                }
             }
             Box {
                 SourceChip("音源", platformName, enabled = enabled && !status.busy) { platformMenu = true }
-                DropdownMenu(expanded = platformMenu, onDismissRequest = { platformMenu = false }) {
+                UpwardMenu(platformMenu, { platformMenu = false }) {
                     platforms.forEach { (code, name) ->
-                        DropdownMenuItem(
-                            text = { Text(if (code == currentPlatform) "● " + name else "○ " + name) },
-                            onClick = {
-                                platformMenu = false
-                                model.switchPlatform(code)
-                            },
-                        )
+                        UpwardMenuItem((if (code == currentPlatform) "● " else "○ ") + name) {
+                            platformMenu = false
+                            model.switchPlatform(code)
+                        }
                     }
                 }
             }
             Box {
                 SourceChip("脚本源", scriptName.ifBlank { "未选择" }, enabled = enabled && !status.busy) { scriptMenu = true }
-                DropdownMenu(expanded = scriptMenu, onDismissRequest = { scriptMenu = false }) {
+                UpwardMenu(scriptMenu, { scriptMenu = false }) {
                     model.installedScripts().forEach { script ->
-                        DropdownMenuItem(
-                            text = { Text(script.name + " " + script.version) },
-                            onClick = {
-                                scriptMenu = false
-                                model.switchScript(script.file)
-                            },
-                        )
+                        UpwardMenuItem(script.name + " " + script.version) {
+                            scriptMenu = false
+                            model.switchScript(script.file)
+                        }
                     }
                 }
             }
@@ -276,10 +278,49 @@ private fun PlayerSourceRow(track: Track, player: PlayerState, model: NativeView
         }
     }
 }
+/** 实际音质显示：128K / 320K / FLAC / 24BIT（洛雪风格） */
+private fun qualityDisplay(quality: String): String = when (quality.lowercase()) {
+    "128k", "standard" -> "128K"
+    "320k", "high" -> "320K"
+    "flac", "lossless" -> "FLAC"
+    "flac24bit", "hi-res", "hires" -> "24BIT"
+    "master" -> "HiRes"
+    "automatic", "" -> "自动"
+    else -> quality
+}
+
+/** 向上弹出的小菜单（贴着 chip 上方展开） */
+@Composable
+private fun UpwardMenu(expanded: Boolean, dismiss: () -> Unit, content: @Composable () -> Unit) {
+    if (!expanded) return
+    androidx.compose.ui.window.Popup(
+        alignment = Alignment.BottomStart,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            shadowElevation = 6.dp,
+        ) {
+            Column(Modifier.padding(vertical = 4.dp)) { content() }
+        }
+    }
+}
+
+/** 菜单里的一项 */
+@Composable
+private fun UpwardMenuItem(text: String, click: () -> Unit) {
+    Text(
+        text,
+        Modifier.fillMaxWidth().clickable(onClick = click).padding(horizontal = 16.dp, vertical = 12.dp),
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
 /** 小标签（参考洛雪播放页样式） */
 @Composable
-private fun SourceChip(label: String, value: String, enabled: Boolean = true, click: () -> Unit) {
-    Surface(
+private fun SourceChip(label: String, value: String, enabled: Boolean = true, click: () -> Unit) {    Surface(
         shape = RoundedCornerShape(6.dp),
         color = Color.Transparent,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
