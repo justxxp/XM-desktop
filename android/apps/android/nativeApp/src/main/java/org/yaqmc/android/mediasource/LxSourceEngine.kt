@@ -58,6 +58,43 @@ object LxSourceEngine {
 
     private fun ctxName(): String = "source"
 
+    /** 内置脚本条目（来自 assets/lx-sources/manifest.json） */
+    data class BundledScript(val file: String, val name: String, val version: String, val author: String)
+
+    private const val PREFS = "lx_source"
+    private const val KEY_FILE = "script_file"
+
+    fun bundled(context: Context): List<BundledScript> = runCatching {
+        val json = context.assets.open("lx-sources/manifest.json").bufferedReader().use { it.readText() }
+        val arr = org.json.JSONArray(json)
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            BundledScript(o.optString("file"), o.optString("name"), o.optString("version"), o.optString("author"))
+        }
+    }.getOrDefault(emptyList())
+
+    fun selectedFile(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_FILE, null)
+
+    fun currentName(context: Context): String {
+        val file = selectedFile(context) ?: return "未选择脚本"
+        return bundled(context).firstOrNull { it.file == file }?.let { "${it.name} ${it.version}" } ?: "未选择脚本"
+    }
+
+    /** 从 assets 载入某个内置脚本（复制到 filesDir 再执行） */
+    suspend fun loadBundled(context: Context, script: BundledScript): Boolean {
+        val target = scriptFile(context)
+        runCatching {
+            context.assets.open("lx-sources/" + script.file).use { input ->
+                target.outputStream().use { out -> input.copyTo(out) }
+            }
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_FILE, script.file).apply()
+        }.onFailure { Log.e(TAG, "复制脚本失败", it); return false }
+        scriptPath = null
+        initialized = false
+        return ensureLoaded(context)
+    }
+
     fun available(context: Context): Boolean = File(context.filesDir, "lx-source.js").exists()
 
     fun scriptFile(context: Context): File = File(context.filesDir, "lx-source.js")

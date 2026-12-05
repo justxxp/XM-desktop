@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -21,7 +24,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import org.yaqmc.android.mediasource.LxSourceEngine
@@ -41,23 +43,10 @@ internal fun Settings(model: NativeViewModel) {
     var qualityDialog by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var sourceStatus by remember { mutableStateOf(LxSourceEngine.status()) }
+    var sourceStatus by remember { mutableStateOf(LxSourceEngine.currentName(context)) }
     var sourceBusy by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            sourceBusy = true
-            scope.launch {
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { LxSourceEngine.saveScript(context, it.readBytes()) }
-                        ?: error("无法读取文件")
-                }.onSuccess {
-                    val ok = LxSourceEngine.ensureLoaded(context)
-                    sourceStatus = if (ok) LxSourceEngine.status() else "脚本加载失败"
-                }.onFailure { sourceStatus = "导入失败：${it.message}" }
-                sourceBusy = false
-            }
-        }
-    }
+    var sourceDialog by remember { mutableStateOf(false) }
+    val bundled = remember { LxSourceEngine.bundled(context) }
     LazyColumn(Modifier.fillMaxSize().testTag("settings-list"), contentPadding = PaddingValues(vertical = 8.dp)) {
         item { SettingsSection(stringResource(R.string.native_settings_playback)) }
         item { NativeSettingRow(stringResource(R.string.native_default_quality), stringResource(NativePlayback.qualityLabel(quality)), "settings-quality", !qualityBusy) { qualityDialog = true } }
@@ -73,9 +62,9 @@ internal fun Settings(model: NativeViewModel) {
         item {
             NativeSettingRow(
                 title = "音源脚本",
-                summary = if (sourceBusy) "处理中…" else sourceStatus,
+                summary = if (sourceBusy) "处理中…" else "$sourceStatus（内置 ${bundled.size} 个）",
                 tag = "settings-lx-source",
-            ) { picker.launch(arrayOf("*/*")) }
+            ) { sourceDialog = true }
         }
         item { SettingsSection(stringResource(R.string.native_settings_personalization)) }
         item { NativeSettingRow(stringResource(R.string.native_appearance), nativeThemeLabel(preferences.theme), "settings-appearance") { model.navigate(NativeRoute("appearance-settings")) } }
@@ -85,6 +74,29 @@ internal fun Settings(model: NativeViewModel) {
         item { NativeSettingRow(stringResource(R.string.native_diag_title), tag = "settings-diagnostics") { model.navigate(NativeRoute("diagnostics")) } }
         item { NativeSettingRow(stringResource(R.string.native_about_title), tag = "settings-about") { model.navigate(NativeRoute("about")) } }
     }
+    if (sourceDialog) NativeAlertDialog(
+        onDismissRequest = { sourceDialog = false },
+        title = { Text("选择音源脚本") },
+        text = {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                bundled.forEach { script ->
+                    Text(
+                        "${script.name} ${script.version}",
+                        Modifier.fillMaxWidth().clickable {
+                            sourceDialog = false
+                            sourceBusy = true
+                            scope.launch {
+                                val ok = LxSourceEngine.loadBundled(context, script)
+                                sourceStatus = if (ok) LxSourceEngine.currentName(context) + " · " + LxSourceEngine.status() else "加载失败"
+                                sourceBusy = false
+                            }
+                        }.padding(vertical = 12.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { sourceDialog = false }) { Text(stringResource(R.string.native_cancel)) } },
+    )
     if (qualityDialog) NativeAlertDialog(onDismissRequest = { qualityDialog = false }, title = { Text(stringResource(R.string.native_default_quality)) },
         text = { Column { QualityChoices(quality, null) { qualityDialog = false; model.changeQuality(it) } } },
         confirmButton = { TextButton(onClick = { qualityDialog = false }) { Text(stringResource(R.string.native_cancel)) } })
