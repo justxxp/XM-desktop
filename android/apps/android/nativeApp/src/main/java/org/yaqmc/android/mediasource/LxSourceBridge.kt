@@ -1,5 +1,6 @@
 package org.yaqmc.android.mediasource
 
+import android.content.Context
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,7 +70,7 @@ internal object LxSourceBridge {
     }
 
     /** 预取一首歌的播放地址；失败仅记录，不打断播放流程 */
-    suspend fun prefetch(core: NativeCoreApi, track: Track): Boolean {
+    suspend fun prefetch(core: NativeCoreApi, track: Track, context: Context): Boolean {
         if (track.providerId.isNotBlank() && track.providerId != PROVIDER_ID) return false
         val id = track.id
         val source = id.substringBefore('_')
@@ -88,7 +89,7 @@ internal object LxSourceBridge {
         var url: String? = null
         var mimeType: String? = null
         for (quality in candidates.take(3)) {
-            val raw = LxSourceEngine.musicUrl(source, musicInfo, quality)
+            val raw = LxSourceEngine.musicUrlWithFallback(context, source, musicInfo, quality)
             if (raw.isNullOrBlank()) continue
             // 明文 http 会被系统网络策略拦下，优先升级成 https 再验
             val candidates = if (raw.startsWith("http://")) listOf("https://" + raw.removePrefix("http://"), raw) else listOf(raw)

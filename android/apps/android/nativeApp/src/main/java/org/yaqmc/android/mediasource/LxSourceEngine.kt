@@ -475,6 +475,34 @@ internal object LxSourceEngine {
         }
     }
 
+    /**
+     * 取流 + 自动兜底：首选脚本失败时依次尝试其它已安装脚本。
+     * 某些源的上游会时好时坏（QQ 503、酷我部分歌曲只支持手机端），
+     * 换脚本往往就能拿到可用地址。
+     */
+    suspend fun musicUrlWithFallback(
+        context: Context,
+        source: String,
+        musicInfo: JSONObject,
+        quality: String,
+        maxScripts: Int = 4,
+    ): String? {
+        musicUrl(source, musicInfo, quality)?.let { return it }
+        val candidates = scripts(context).filter { it.file != selectedFile(context) }.take(maxScripts - 1)
+        for (candidate in candidates) {
+            trace("兜底换脚本：" + candidate.name)
+            val ok = runCatching { load(context, candidate) }.getOrDefault(false)
+            if (!ok) continue
+            val url = musicUrl(source, musicInfo, quality)
+            if (!url.isNullOrBlank()) {
+                trace("兜底成功：" + candidate.name)
+                // 兜底脚本保持加载状态，后续歌曲优先用它
+                return url
+            }
+        }
+        return null
+    }
+
     /** 脚本支持的源（来自 init 信息） */
     fun sources(): List<Pair<String, String>> {
         val info = lastInit?.optJSONObject("info")?.optJSONObject("sources") ?: return emptyList()
