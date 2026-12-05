@@ -2,6 +2,8 @@ package org.yaqmc.android.mediasource
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
@@ -20,11 +22,22 @@ internal object LxSourceBridge {
     private const val TAG = "LX-Bridge"
     private const val PROVIDER_ID = "lx"
 
+    /** 实际生效的播放来源（平台 / 脚本 / 音质），供播放页展示 */
+    data class Resolution(
+        val trackId: String = "",
+        val platform: String = "",
+        val script: String = "",
+        val quality: String = "",
+    )
+
+    private val _resolution = MutableStateFlow(Resolution())
+    val resolution: StateFlow<Resolution> = _resolution
+
     /** 跨源同曲结果缓存（对齐官方 otherSourceCache：内存 Map，超过 10 条整体清空，无过期时间） */
     private val otherSourceCache = ConcurrentHashMap<String, Track>()
 
-    /** 跨源搜索超时（官方 findMusic 也是 12s 超时） */
-    private const val OTHER_SOURCE_TIMEOUT_MS = 12_000L
+    /** 跨源搜索超时（官方 12s，这里按体感收到 5s） */
+    private const val OTHER_SOURCE_TIMEOUT_MS = 5_000L
 
     /** 洛雪音质名 */
     private fun lxQuality(quality: String): String? = when (quality.lowercase()) {
@@ -150,6 +163,12 @@ internal object LxSourceBridge {
         val usable = list.firstOrNull { LxSourceEngine.validateUrl(it).first }
             ?: return Result.failure(IllegalStateException("该源返回的地址不可用"))
         inject(core, track.id, usable)
+        _resolution.value = Resolution(
+            trackId = track.id,
+            platform = targetPlatform,
+            script = LxSourceEngine.currentScriptName(context),
+            quality = quality,
+        )
         return Result.success(usable)
     }
 
@@ -212,6 +231,8 @@ internal object LxSourceBridge {
         // 取到地址后再验一次（脚本有时给已失效的代理链），失败就换音质再来
         var url: String? = null
         var mimeType: String? = null
+        var usedPlatform = source
+        var usedQuality = candidates.firstOrNull() ?: "320k"
         for (quality in candidates.take(3)) {
             val raw = LxSourceEngine.musicUrlWithFallback(context, source, musicInfo, quality)
             if (raw.isNullOrBlank()) continue
@@ -222,6 +243,7 @@ internal object LxSourceBridge {
                 if (ok) {
                     url = candidate
                     mimeType = contentType
+                    usedQuality = quality
                     break
                 }
             }
@@ -243,6 +265,8 @@ internal object LxSourceBridge {
                     if (!ok) continue
                     url = otherUrl
                     mimeType = contentType
+                    usedPlatform = otherSource
+                    usedQuality = quality
                     break
                 }
             }
@@ -258,6 +282,12 @@ internal object LxSourceBridge {
                 host = true,
             )
             Log.i(TAG, "已注入播放地址: $id")
+            _resolution.value = Resolution(
+                trackId = id,
+                platform = usedPlatform,
+                script = LxSourceEngine.currentScriptName(context),
+                quality = usedQuality,
+            )
         }.onFailure { Log.w(TAG, "注入失败: ${it.message}") }
         return true
     }

@@ -553,6 +553,20 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
     private val _sourceStatus = MutableStateFlow(SourceStatus())
     val sourceStatus: StateFlow<SourceStatus> = _sourceStatus
 
+    init {
+        // 实际生效的来源（跨源同曲/换脚本后也会更新）
+        viewModelScope.launch {
+            org.yaqmc.android.mediasource.LxSourceBridge.resolution.collect { resolution ->
+                if (resolution.trackId.isBlank()) return@collect
+                _sourceStatus.value = _sourceStatus.value.copy(
+                    platform = resolution.platform,
+                    script = resolution.script,
+                    quality = resolution.quality,
+                )
+            }
+        }
+    }
+
     /** 已安装的脚本源列表 */
     fun installedScripts(): List<org.yaqmc.android.mediasource.LxSourceEngine.ScriptEntry> =
         org.yaqmc.android.mediasource.LxSourceEngine.scripts(getApplication())
