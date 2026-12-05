@@ -3952,6 +3952,7 @@ fn normalize_new_song(raw: NewSongDto) -> Option<Song> {
             numeric_id: (raw.id > 0).then_some(raw.id),
             album_id: (!album_mid.is_empty()).then_some(album_mid),
             media_id: Some(media_id),
+            source_fields: None,
         }),
     })
 }
@@ -4061,6 +4062,7 @@ fn normalize_qm_song(raw: qqmusic_api::Song, fallback_track_number: u32) -> Opti
             numeric_id: (raw.id > 0).then_some(raw.id as u64),
             album_id: (!album_mid.is_empty()).then_some(album_mid),
             media_id: Some(media_id),
+            source_fields: None,
         }),
     })
 }
@@ -4446,6 +4448,7 @@ fn normalize_old_song(raw: OldSongDto, fallback_track_number: u32) -> Option<Son
             numeric_id: (raw.song_id > 0).then_some(raw.song_id),
             album_id: (!album_mid.is_empty()).then_some(album_mid),
             media_id: Some(media_id),
+            source_fields: None,
         }),
     })
 }

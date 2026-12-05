@@ -78,6 +78,7 @@ impl ProviderScopedOutput for Song {
                 numeric_id: None,
                 album_id: None,
                 media_id: None,
+                    source_fields: None,
             });
         }
         Ok(self)

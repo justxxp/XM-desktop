@@ -1627,6 +1627,7 @@ fn validate_recommendation_batch_scope(
                     numeric_id: None,
                     album_id: None,
                     media_id: None,
+                    source_fields: None,
                 });
             }
             None => {
@@ -1792,6 +1793,7 @@ mod tests {
                 numeric_id: None,
                 album_id: None,
                 media_id: None,
+                    source_fields: None,
             }),
         }
     }

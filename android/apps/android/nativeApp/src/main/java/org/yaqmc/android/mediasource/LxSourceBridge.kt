@@ -35,6 +35,8 @@ internal object LxSourceBridge {
         val provider = json.optJSONObject("provider")
         // mediaId 已是平台正确形态（kw: MUSIC_xxx、kg: hash、tx: songmid、wy: song_id、mg: copyrightId）
         val mediaId = provider?.optString("mediaId").orEmpty().ifBlank { pureId }
+        // provider.sourceFields：酷狗 hash / 专辑 id 等（官方洛雪传这些，脚本要用来拼请求）
+        val sourceFields = provider?.optJSONObject("sourceFields")
         val formats = json.optJSONArray("audioFormats")
         val qualitys = (0 until (formats?.length() ?: 0)).mapNotNull { i ->
             lxQuality(formats!!.optJSONObject(i)?.optString("quality").orEmpty())
@@ -43,7 +45,6 @@ internal object LxSourceBridge {
             // 各平台字段都给平台正确值，脚本按 source 取自己需要的那个
             put("id", mediaId)
             put("songmid", mediaId)
-            put("hash", mediaId)
             put("rid", mediaId)
             put("song_id", mediaId)
             put("copyrightId", mediaId)
@@ -51,6 +52,11 @@ internal object LxSourceBridge {
             put("songId", mediaId)
             put("audio_id", mediaId)
             put("sourceId", pureId)
+            // 酷狗：hash（mainHash）与 albumId 是脚本拼请求的必需项
+            put("hash", sourceFields?.optString("hash").orEmpty().ifBlank { mediaId })
+            put("mainHash", sourceFields?.optString("hash").orEmpty().ifBlank { mediaId })
+            put("albumId", sourceFields?.optString("albumId").orEmpty().ifBlank { track.albumId })
+            put("album_id", sourceFields?.optString("albumId").orEmpty().ifBlank { track.albumId })
             put("name", track.title)
             put("singer", track.artists)
             put("album", track.album)

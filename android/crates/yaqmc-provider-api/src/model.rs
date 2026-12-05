@@ -50,6 +50,9 @@ pub struct ProviderTrackReference {
     pub album_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_id: Option<String>,
+    /// 平台专属字段（酷狗 hash、专辑 id 等），供自定义源脚本按洛雪约定拼请求
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_fields: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
