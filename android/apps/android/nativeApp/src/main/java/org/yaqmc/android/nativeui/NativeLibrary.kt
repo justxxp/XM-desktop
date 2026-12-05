@@ -24,15 +24,12 @@ import org.yaqmc.android.R
 @UnstableApi
 @Composable
 internal fun Library(model: NativeViewModel) {
-    val account by model.account.collectAsStateWithLifecycle()
     val plugins by model.plugins.state.collectAsStateWithLifecycle()
     val contributions by model.plugins.contributions.collectAsStateWithLifecycle()
     val route by model.route.collectAsStateWithLifecycle()
-    val supportsAccount = plugins.providers.firstOrNull { it.text("providerId") == route.providerId }?.optJSONObject("capabilities")?.optBoolean("account", true) != false
     LazyColumn(Modifier.fillMaxSize().testTag("library-list"), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (supportsAccount && !account.authenticated) item { AccountLibraryNotice(account, model) }
-        if (supportsAccount) item {
+        item {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LibraryCollection(stringResource(R.string.native_favorites), Modifier.weight(1f).fillMaxHeight(), featured = true,
                     open = { model.openLibrary("favorites") }) { Icon(Icons.Default.Favorite, null, Modifier.size(30.dp)) }
@@ -42,7 +39,7 @@ internal fun Library(model: NativeViewModel) {
         }
         item {
             Column(Modifier.padding(top = 8.dp)) {
-                if (supportsAccount) LibraryAction(stringResource(R.string.native_recent), R.drawable.ic_library_history) { model.openLibrary("recent") }
+                LibraryAction(stringResource(R.string.native_recent), R.drawable.ic_library_history) { model.openLibrary("recent") }
                 LibraryAction(stringResource(R.string.native_statistics), R.drawable.ic_library_statistics) { model.navigate(NativeRoute("statistics")) }
             }
         }

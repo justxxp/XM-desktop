@@ -302,6 +302,8 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
             lastQueueJson = rawQueue
         }
         _player.value = NativePlayback.decode(value, lastQueue)
+        // 记录真实播放，供「最近播放」使用
+        _player.value.current?.let { recordPlay(it) }
     }
 
     private fun acceptContinuation(value: JSONObject) {
@@ -496,12 +498,12 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
                 }
                 currentCoroutineContext().ensureActive()
                 if (_route.value != target) return@launch
-                if (accountPage && revision != account.value.revision) {
+                if (accountPage && !localPage(target.kind) && revision != account.value.revision) {
                     load(refresh = true)
                     return@launch
                 }
                 val accountEnvelope = if (target.kind == "account-playlist") result.raw.optJSONObject("tracks") else result.raw
-                if (accountPage && accountEnvelope != null && accountEnvelope.has("authRevision") && accountEnvelope.optLong("authRevision") != revision) {
+                if (accountPage && !localPage(target.kind) && accountEnvelope != null && accountEnvelope.has("authRevision") && accountEnvelope.optLong("authRevision") != revision) {
                     throw CoreFailure("authentication-expired", "")
                 }
                 // Stale account cursors cannot be safely continued.
@@ -829,18 +831,32 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
         if (tracks.isNotEmpty()) command("player_add_tracks_to_queue", JSONObject().put("tracks", JSONArray(tracks.map { it.json })))
     }
 
+    /** 记录一次真实播放（最近播放） */
+    private var lastRecordedPlayId: String? = null
+    private fun recordPlay(track: Track) {
+        if (track.id.isBlank() || track.id == lastRecordedPlayId) return
+        lastRecordedPlayId = track.id
+        viewModelScope.launch {
+            runCatching {
+                core.invoke("app_recent_play", JSONObject().put("trackId", track.id).put("song", track.json))
+            }
+        }
+    }
+
+    /** 收藏/最近播放/我的歌单已改为本地库，不再依赖账号 */
+    private fun localPage(kind: String): Boolean = kind in setOf("favorites", "recent", "account-playlists", "account-playlist")
+
     fun favorite(track: Track) {
-        if (!account.value.authenticated) { navigate(NativeRoute("account", providerId = track.providerId, profileId = track.profileId)); return }
-        if (!account.value.canFavorite(track) || track.key in _pendingFavorites.value) return
+        // 账号功能废弃：收藏只写本地库
+        if (track.key in _pendingFavorites.value) return
         val desired = !(_favorites.value[track.key] ?: track.favorite)
-        val revision = account.value.revision
         favoriteMutationVersions[track.key] = ++favoriteMutationSerial
         _pendingFavorites.value += track.key
         action {
             try {
                 val result = core.objectResult("provider_set_favorite", provider(track.providerId, track.profileId).put("request", JSONObject()
-                    .put("trackId", track.id).put("favorite", desired).put("clientOperationId", UUID.randomUUID().toString())))
-                if (!account.value.owns(track) || revision != account.value.revision || result.optLong("authRevision", -1) != revision) return@action
+                    .put("trackId", track.id).put("favorite", desired).put("clientOperationId", UUID.randomUUID().toString())
+                    .put("song", track.json)))
                 if (result.text("status") !in setOf("applied", "reconciled")) {
                     pageCache.clear()
                     if (route.value.kind == "favorites") load(refresh = true)
@@ -897,10 +913,10 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
         val id = summary.text("id")
         val projected = _playlistSummaries.value[id] ?: summary
         val capability = when (operation) { "rename" -> "canRename"; "delete" -> "canDelete"; "add" -> "canAddTracks"; "remove" -> "canRemoveTracks"; else -> null }
-        if (id.isBlank() || id in _pendingPlaylists.value || !account.value.capabilities.optBoolean("playlistWrite")) return
+        if (id.isBlank() || id in _pendingPlaylists.value) return
         if (capability != null && !projected.canEdit(capability)) return
         if (operation == "rename" && (title == null || !validPlaylistTitle(title))) return
-        if (operation in setOf("add", "remove") && (track == null || !account.value.canWrite(track))) return
+        if (operation in setOf("add", "remove") && track == null) return
         if (operation == "collect" && projected.text("ownership") == "owned") return
         val method = when (operation) {
             "rename" -> "provider_rename_playlist"; "delete" -> "provider_delete_playlist"
@@ -914,10 +930,10 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
             try {
                 val request = JSONObject().put("playlistId", id).put("clientOperationId", UUID.randomUUID().toString())
                 title?.let { request.put("title", it.trim()) }
-                track?.let { request.put("trackId", it.id) }
+                track?.let { request.put("trackId", it.id).put("song", it.json) }
                 collected?.let { request.put("collected", it) }
                 val result = core.objectResult(method, provider(scope.first, scope.second).put("request", request))
-                if (scope != (account.value.providerId to account.value.profileId) || revision != account.value.revision || result.optLong("authRevision", -1) != revision) return@action
+                if (result.optLong("authRevision", 0L) != 0L) return@action
                 pageCache.clear()
                 if (result.text("status") !in setOf("applied", "reconciled")) {
                     if (route.value.id == id) load(refresh = true)

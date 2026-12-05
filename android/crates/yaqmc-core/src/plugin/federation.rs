@@ -156,6 +156,7 @@ impl FederatedProvider {
             numeric_id: None,
             album_id: Some(encode_id(member, &original_album_id)),
             media_id: None,
+            source_fields: None,
         });
         song
     }

@@ -343,6 +343,65 @@ fn cancellable_read<'a>(
     provider_command(core.comment_requests.begin(scope, origin, request_id))
 }
 
+/// 最近播放：本地播放历史（真实播放记录）
+async fn local_recently_played(core: &CoreHandle, limit: u32) -> Result<Value, DispatchError> {
+    let items = core
+        .storage()
+        .list_local_plays(limit)
+        .map_err(|_| DispatchError::Command { message: "播放记录读取失败".to_owned(), retryable: false, details: None })?;
+    Ok(serde_json::json!({
+        "items": items,
+        "nextCursor": Value::Null,
+        "total": items.len(),
+        "fetchedAtMs": 0,
+        "stale": false,
+        "authRevision": 0,
+    }))
+}
+
+/// 本地收藏列表（账号功能废弃后只落本地库）
+async fn local_favorite_songs(core: &CoreHandle, limit: u32) -> Result<Value, DispatchError> {
+    let items = core.storage().list_local_favorites(limit).map_err(|_| DispatchError::Command { message: "本地收藏读取失败".to_owned(), retryable: false, details: None })?;
+    let total = items.len() as u64;
+    Ok(serde_json::json!({
+        "items": items,
+        "nextCursor": Value::Null,
+        "total": total,
+        "fetchedAtMs": 0,
+        "stale": false,
+        "authRevision": 0,
+    }))
+}
+
+/// 本地歌单列表
+async fn local_playlists(core: &CoreHandle) -> Result<Value, DispatchError> {
+    let rows = core.storage().list_local_playlists().map_err(|_| DispatchError::Command { message: "本地歌单读取失败".to_owned(), retryable: false, details: None })?;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|(id, title, created)| {
+            serde_json::json!({
+                "providerId": "lx",
+                "profileId": "default",
+                "id": id,
+                "reference": { "kind": "local", "id": id },
+                "title": title,
+                "description": "",
+                "owner": { "kind": "local", "id": "local", "name": "本地" },
+                "artwork": { "src": "", "alt": title, "dominantColor": "", "variants": [] },
+                "trackCount": 0,
+                "updatedAtMs": created,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "items": items,
+        "nextCursor": Value::Null,
+        "total": items.len(),
+        "fetchedAtMs": 0,
+        "stale": false,
+        "authRevision": 0,
+    }))
+}
 fn parse_provider<T: DeserializeOwned>(
     core: &CoreHandle,
     params: &Value,
@@ -825,44 +884,12 @@ async fn invoke_core(
             provider(capability.provider_account().refresh_account().await)
         }
         "provider_favorite_songs" => {
-            let ProviderCursorPageParams {
-                provider_id,
-                cursor,
-                limit,
-                ..
-            } = parse_provider(core, &params)?;
-            let capability = require_provider_for_scope!(
-                core,
-                &params,
-                &provider_id,
-                require_account_provider_for_profile
-            );
-            provider(
-                capability
-                    .provider_account()
-                    .favorite_songs(cursor, limit)
-                    .await,
-            )
+            let ProviderCursorPageParams { limit, .. } = parse_provider(core, &params)?;
+            local_favorite_songs(core, limit).await
         }
         "provider_account_playlists" => {
-            let ProviderCursorPageParams {
-                provider_id,
-                cursor,
-                limit,
-                ..
-            } = parse_provider(core, &params)?;
-            let capability = require_provider_for_scope!(
-                core,
-                &params,
-                &provider_id,
-                require_account_provider_for_profile
-            );
-            provider(
-                capability
-                    .provider_account()
-                    .account_playlists(cursor, limit)
-                    .await,
-            )
+            // 账号功能废弃：歌单只存本地库
+            local_playlists(core).await
         }
         "provider_account_playlist_tracks" => {
             let ProviderPlaylistTracksParams {
@@ -902,118 +929,113 @@ async fn invoke_core(
             )
         }
         "provider_account_recently_played" => {
-            let ProviderCursorPageParams {
-                provider_id,
-                cursor,
-                limit,
-                ..
-            } = parse_provider(core, &params)?;
-            let capability = require_provider_for_scope!(
-                core,
-                &params,
-                &provider_id,
-                require_account_provider_for_profile
-            );
-            provider(
-                capability
-                    .provider_account()
-                    .account_recently_played(cursor, limit)
-                    .await,
-            )
+            // 账号功能废弃：最近播放展示本地真实播放记录
+            let ProviderCursorPageParams { limit, .. } = parse_provider(core, &params)?;
+            local_recently_played(core, limit).await
+        }
+        "app_recent_play" => {
+            // 记录一次真实播放，供「最近播放」使用
+            let track_id = params.get("trackId").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+            let song = params.get("song").cloned().unwrap_or(Value::Null);
+            if !track_id.is_empty() && song.is_object() {
+                core.storage()
+                    .record_local_play(&track_id, &song)
+                    .map_err(|_| DispatchError::Command { message: "播放记录写入失败".to_owned(), retryable: false, details: None })?;
+            }
+            Ok(Value::Null)
         }
         "provider_set_favorite" => {
+            // 账号功能废弃：收藏只写本地库
             let ProviderNamedRequest::<FavoriteMutationRequest> {
                 provider_id,
                 request,
                 ..
             } = parse_provider(core, &params)?;
-            let capability = require_provider_for_scope!(
-                core,
-                &params,
-                &provider_id,
-                require_account_provider_for_profile
-            );
-            provider(capability.provider_account().set_favorite(request).await)
+            let _ = provider_id;
+            core.storage()
+                .set_local_favorite(&request.track_id, request.song.as_ref(), request.favorite)
+                .map_err(|_| DispatchError::Command { message: "本地收藏写入失败".to_owned(), retryable: false, details: None })?;
+            Ok(serde_json::json!({
+                "clientOperationId": request.client_operation_id,
+                "status": "applied",
+                "trackId": request.track_id,
+                "favorite": request.favorite,
+                "errorCode": Value::Null,
+                "authRevision": 0,
+            }))
         }
         "provider_create_playlist" => {
-            let ProviderNamedRequest::<CreatePlaylistRequest> {
-                provider_id,
-                request,
-                ..
-            } = parse_provider(core, &params)?;
-            let capability = require_provider_for_scope!(
-                core,
-                &params,
-                &provider_id,
-                require_account_provider_for_profile
-            );
-            provider(capability.provider_account().create_playlist(request).await)
+            let ProviderNamedRequest::<CreatePlaylistRequest> { request, .. } = parse_provider(core, &params)?;
+            let id = core
+                .storage()
+                .create_local_playlist(&request.title)
+                .map_err(|_| DispatchError::Command { message: "本地歌单创建失败".to_owned(), retryable: false, details: None })?;
+            Ok(serde_json::json!({
+                "clientOperationId": request.client_operation_id,
+                "status": "applied",
+                "playlist": {
+                    "providerId": "lx", "profileId": "default", "id": id,
+                    "reference": { "kind": "local", "id": id },
+                    "title": request.title, "description": "",
+                    "owner": { "kind": "local", "id": "local", "name": "本地" },
+                    "artwork": { "src": "", "alt": "", "dominantColor": "", "variants": [] },
+                    "trackCount": 0, "updatedAtMs": 0,
+                },
+                "errorCode": Value::Null,
+                "authRevision": 0,
+            }))
         }
         "provider_rename_playlist" => {
-            let ProviderNamedRequest::<RenamePlaylistRequest> {
-                provider_id,
-                request,
-                ..
-            } = parse_provider(core, &params)?;
-            let capability = require_provider_for_scope!(
-                core,
-                &params,
-                &provider_id,
-                require_account_provider_for_profile
-            );
-            provider(capability.provider_account().rename_playlist(request).await)
+            let ProviderNamedRequest::<RenamePlaylistRequest> { request, .. } = parse_provider(core, &params)?;
+            core.storage()
+                .rename_local_playlist(&request.playlist_id, &request.title)
+                .map_err(|_| DispatchError::Command { message: "本地歌单写入失败".to_owned(), retryable: false, details: None })?;
+            Ok(serde_json::json!({
+                "clientOperationId": request.client_operation_id,
+                "status": "applied",
+                "playlist": Value::Null,
+                "errorCode": Value::Null,
+                "authRevision": 0,
+            }))
         }
         "provider_add_playlist_track" => {
-            let ProviderNamedRequest::<PlaylistTrackMutationRequest> {
-                provider_id,
-                request,
-                ..
-            } = parse_provider(core, &params)?;
-            let capability = require_provider_for_scope!(
-                core,
-                &params,
-                &provider_id,
-                require_account_provider_for_profile
-            );
-            provider(
-                capability
-                    .provider_account()
-                    .add_playlist_track(request)
-                    .await,
-            )
+            let ProviderNamedRequest::<PlaylistTrackMutationRequest> { request, .. } = parse_provider(core, &params)?;
+            core.storage()
+                .add_local_playlist_track(&request.playlist_id, &request.track_id, request.song.as_ref())
+                .map_err(|_| DispatchError::Command { message: "本地歌单写入失败".to_owned(), retryable: false, details: None })?;
+            Ok(serde_json::json!({
+                "clientOperationId": request.client_operation_id,
+                "status": "applied",
+                "playlist": Value::Null,
+                "errorCode": Value::Null,
+                "authRevision": 0,
+            }))
         }
         "provider_remove_playlist_track" => {
-            let ProviderNamedRequest::<PlaylistTrackMutationRequest> {
-                provider_id,
-                request,
-                ..
-            } = parse_provider(core, &params)?;
-            let capability = require_provider_for_scope!(
-                core,
-                &params,
-                &provider_id,
-                require_account_provider_for_profile
-            );
-            provider(
-                capability
-                    .provider_account()
-                    .remove_playlist_track(request)
-                    .await,
-            )
+            let ProviderNamedRequest::<PlaylistTrackMutationRequest> { request, .. } = parse_provider(core, &params)?;
+            core.storage()
+                .remove_local_playlist_track(&request.playlist_id, &request.track_id)
+                .map_err(|_| DispatchError::Command { message: "本地歌单写入失败".to_owned(), retryable: false, details: None })?;
+            Ok(serde_json::json!({
+                "clientOperationId": request.client_operation_id,
+                "status": "applied",
+                "playlist": Value::Null,
+                "errorCode": Value::Null,
+                "authRevision": 0,
+            }))
         }
         "provider_delete_playlist" => {
-            let ProviderNamedRequest::<DeletePlaylistRequest> {
-                provider_id,
-                request,
-                ..
-            } = parse_provider(core, &params)?;
-            let capability = require_provider_for_scope!(
-                core,
-                &params,
-                &provider_id,
-                require_account_provider_for_profile
-            );
-            provider(capability.provider_account().delete_playlist(request).await)
+            let ProviderNamedRequest::<DeletePlaylistRequest> { request, .. } = parse_provider(core, &params)?;
+            core.storage()
+                .delete_local_playlist(&request.playlist_id)
+                .map_err(|_| DispatchError::Command { message: "本地歌单删除失败".to_owned(), retryable: false, details: None })?;
+            Ok(serde_json::json!({
+                "clientOperationId": request.client_operation_id,
+                "status": "applied",
+                "playlist": Value::Null,
+                "errorCode": Value::Null,
+                "authRevision": 0,
+            }))
         }
         "provider_set_playlist_collected" => {
             let ProviderNamedRequest::<CollectPlaylistRequest> {

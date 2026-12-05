@@ -162,17 +162,6 @@ private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, share: 
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.native_back))
                     }
                 }, actions = {
-                    if (destination.kind in nativeRootDestinations && destination.kind != "search" && pluginState.providers.firstOrNull { it.text("providerId") == destination.providerId }?.optJSONObject("capabilities")?.optBoolean("account", true) != false) {
-                    val nickname = account.nickname.ifBlank { stringResource(R.string.native_guest) }
-                    val accountLabel = stringResource(R.string.native_open_account, nickname)
-                    IconButton(onClick = { model.navigate(NativeRoute("account", providerId = destination.providerId, profileId = destination.profileId)) }, modifier = Modifier.testTag("open-account").semantics { contentDescription = accountLabel }) {
-                        if (account.avatar.isNotBlank()) AsyncImage(account.avatar, null, Modifier.size(32.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Crop)
-                        else Icon(Icons.Default.AccountCircle, null)
-                    }
-                    }
-                    if (destination.kind in nativeRootDestinations || destination.kind == "account") IconButton(onClick = { model.navigate(NativeRoute("settings")) }, modifier = Modifier.testTag("open-settings")) {
-                        Icon(Icons.Default.Settings, stringResource(R.string.native_settings))
-                    }
                     IconButton(onClick = { model.navigate(NativeRoute("search", providerId = destination.providerId, profileId = destination.profileId)) }, modifier = Modifier.testTag("open-search")) {
                         Icon(Icons.Default.Search, stringResource(R.string.native_search_music))
                     }
@@ -202,10 +191,8 @@ private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, share: 
                         "home" -> LxSonglistSquare(model)
                         "discover" -> LxCharts(model)
                         "library" -> LxLibrary(model)
-                        "account" -> Account(model, login)
                         "settings" -> Settings(model)
                         "downloads" -> NativeDownloads(model)
-                        "plugins" -> NativePluginManager(model)
                         "comments" -> NativeComments(model, destination)
                         "plugin-store" -> NativePluginStore(model)
                         "plugin-page" -> NativePluginPage(model, destination)

@@ -405,6 +405,9 @@ pub struct FavoriteMutationRequest {
     pub track_id: String,
     pub favorite: bool,
     pub client_operation_id: String,
+    /// 本地收藏时随请求带上的歌曲信息（账号功能废弃后只落本地库）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song: Option<serde_json::Value>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -439,6 +442,9 @@ pub struct PlaylistTrackMutationRequest {
     pub playlist_id: String,
     pub track_id: String,
     pub client_operation_id: String,
+    /// 本地歌单落库时随请求带上的歌曲信息
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song: Option<serde_json::Value>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

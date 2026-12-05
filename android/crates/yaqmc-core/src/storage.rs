@@ -6,6 +6,7 @@ use reqwest::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
@@ -376,6 +377,205 @@ impl StorageService {
             )
             .map_err(|_| StorageError::Database)?;
         Ok(())
+    }
+
+    /// 本地收藏：写入或移除（账号功能废弃后，收藏只落本地库）
+    pub fn set_local_favorite(&self, track_id: &str, song: Option<&Value>, favorite: bool) -> Result<(), StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if favorite {
+            let json = song.map(|value| value.to_string()).unwrap_or_else(|| "{}".to_owned());
+            connection
+                .execute(
+                    "INSERT INTO local_favorites(track_id, song_json, created_at_ms) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(track_id) DO UPDATE SET song_json = excluded.song_json",
+                    params![track_id, json, sqlite_i64(unix_timestamp_ms())],
+                )
+                .map_err(|_| StorageError::Database)?;
+        } else {
+            connection
+                .execute("DELETE FROM local_favorites WHERE track_id = ?1", params![track_id])
+                .map_err(|_| StorageError::Database)?;
+        }
+        Ok(())
+    }
+
+    /// 本地收藏列表（最新在前）
+    pub fn list_local_favorites(&self, limit: u32) -> Result<Vec<Value>, StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut statement = connection
+            .prepare("SELECT song_json FROM local_favorites ORDER BY created_at_ms DESC LIMIT ?1")
+            .map_err(|_| StorageError::Database)?;
+        let rows = statement
+            .query_map(params![i64::from(limit.clamp(1, 500))], |row| row.get::<_, String>(0))
+            .map_err(|_| StorageError::Database)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let raw: String = row.map_err(|_| StorageError::Database)?;
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                out.push(value);
+            }
+        }
+        Ok(out)
+    }
+
+    /// 本地歌单：新建，返回 playlist_id
+    pub fn create_local_playlist(&self, title: &str) -> Result<String, StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let id = format!("local_{}", uuid_like());
+        connection
+            .execute(
+                "INSERT INTO local_playlists(playlist_id, title, created_at_ms) VALUES (?1, ?2, ?3)",
+                params![id, title, sqlite_i64(unix_timestamp_ms())],
+            )
+            .map_err(|_| StorageError::Database)?;
+        Ok(id)
+    }
+
+    /// 本地歌单列表：(id, title, created_at_ms)
+    pub fn list_local_playlists(&self) -> Result<Vec<(String, String, i64)>, StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut statement = connection
+            .prepare("SELECT playlist_id, title, created_at_ms FROM local_playlists ORDER BY created_at_ms DESC")
+            .map_err(|_| StorageError::Database)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?)))
+            .map_err(|_| StorageError::Database)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|_| StorageError::Database)?);
+        }
+        Ok(out)
+    }
+
+    pub fn rename_local_playlist(&self, playlist_id: &str, title: &str) -> Result<bool, StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = connection
+            .execute("UPDATE local_playlists SET title = ?2 WHERE playlist_id = ?1", params![playlist_id, title])
+            .map_err(|_| StorageError::Database)?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_local_playlist(&self, playlist_id: &str) -> Result<bool, StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        connection
+            .execute("DELETE FROM local_playlist_tracks WHERE playlist_id = ?1", params![playlist_id])
+            .map_err(|_| StorageError::Database)?;
+        let changed = connection
+            .execute("DELETE FROM local_playlists WHERE playlist_id = ?1", params![playlist_id])
+            .map_err(|_| StorageError::Database)?;
+        Ok(changed > 0)
+    }
+
+    /// 加入本地歌单
+    pub fn add_local_playlist_track(&self, playlist_id: &str, track_id: &str, song: Option<&Value>) -> Result<bool, StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let json = song.map(|value| value.to_string()).unwrap_or_else(|| "{}".to_owned());
+        let position: i64 = connection
+            .query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM local_playlist_tracks WHERE playlist_id = ?1", params![playlist_id], |row| row.get(0))
+            .unwrap_or(1);
+        connection
+            .execute(
+                "INSERT INTO local_playlist_tracks(playlist_id, track_id, song_json, position, created_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(playlist_id, track_id) DO UPDATE SET song_json = excluded.song_json",
+                params![playlist_id, track_id, json, position, sqlite_i64(unix_timestamp_ms())],
+            )
+            .map_err(|_| StorageError::Database)?;
+        Ok(true)
+    }
+
+    pub fn remove_local_playlist_track(&self, playlist_id: &str, track_id: &str) -> Result<bool, StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = connection
+            .execute(
+                "DELETE FROM local_playlist_tracks WHERE playlist_id = ?1 AND track_id = ?2",
+                params![playlist_id, track_id],
+            )
+            .map_err(|_| StorageError::Database)?;
+        Ok(changed > 0)
+    }
+
+    /// 本地歌单曲目
+    pub fn list_local_playlist_tracks(&self, playlist_id: &str, limit: u32) -> Result<Vec<Value>, StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut statement = connection
+            .prepare("SELECT song_json FROM local_playlist_tracks WHERE playlist_id = ?1 ORDER BY position ASC LIMIT ?2")
+            .map_err(|_| StorageError::Database)?;
+        let rows = statement
+            .query_map(params![playlist_id, i64::from(limit.clamp(1, 500))], |row| row.get::<_, String>(0))
+            .map_err(|_| StorageError::Database)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let raw: String = row.map_err(|_| StorageError::Database)?;
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                out.push(value);
+            }
+        }
+        Ok(out)
+    }
+    /// 记录一次真实播放（最近播放用）
+    pub fn record_local_play(&self, track_id: &str, song: &Value) -> Result<(), StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        connection
+            .execute(
+                "INSERT INTO local_recent_plays(track_id, song_json, played_at_ms) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(track_id) DO UPDATE SET song_json = excluded.song_json, played_at_ms = excluded.played_at_ms",
+                params![track_id, song.to_string(), sqlite_i64(unix_timestamp_ms())],
+            )
+            .map_err(|_| StorageError::Database)?;
+        Ok(())
+    }
+
+    /// 最近播放列表（最新在前）
+    pub fn list_local_plays(&self, limit: u32) -> Result<Vec<Value>, StorageError> {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut statement = connection
+            .prepare("SELECT song_json FROM local_recent_plays ORDER BY played_at_ms DESC LIMIT ?1")
+            .map_err(|_| StorageError::Database)?;
+        let rows = statement
+            .query_map(params![i64::from(limit.clamp(1, 500))], |row| row.get::<_, String>(0))
+            .map_err(|_| StorageError::Database)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let raw: String = row.map_err(|_| StorageError::Database)?;
+            if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+                out.push(value);
+            }
+        }
+        Ok(out)
     }
 
     pub fn record_search(&self, provider: &str, query: &str) -> Result<(), StorageError> {
@@ -1455,6 +1655,29 @@ fn migrate(connection: &Connection) -> Result<(), StorageError> {
                    track_id TEXT NOT NULL,
                    played_at_ms INTEGER NOT NULL
                  );
+                 CREATE TABLE IF NOT EXISTS local_recent_plays (
+                   track_id TEXT PRIMARY KEY,
+                   song_json TEXT NOT NULL,
+                   played_at_ms INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS local_favorites (
+                   track_id TEXT PRIMARY KEY,
+                   song_json TEXT NOT NULL,
+                   created_at_ms INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS local_playlists (
+                   playlist_id TEXT PRIMARY KEY,
+                   title TEXT NOT NULL,
+                   created_at_ms INTEGER NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS local_playlist_tracks (
+                   playlist_id TEXT NOT NULL,
+                   track_id TEXT NOT NULL,
+                   song_json TEXT NOT NULL,
+                   position INTEGER NOT NULL,
+                   created_at_ms INTEGER NOT NULL,
+                   PRIMARY KEY (playlist_id, track_id)
+                 );
                  CREATE TABLE IF NOT EXISTS queue_state (
                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
                    value_json TEXT NOT NULL,
@@ -1754,6 +1977,12 @@ fn cleanup_partial_files(cache_root: &Path) {
             }
         }
     }
+}
+
+fn uuid_like() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("{:x}{:x}", nanos, std::process::id())
 }
 
 fn unix_timestamp_ms() -> u64 {
