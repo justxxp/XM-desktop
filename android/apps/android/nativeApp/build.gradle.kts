@@ -190,6 +190,8 @@ dependencies {
   implementation("androidx.media3:media3-common:1.10.1")
   implementation("androidx.media3:media3-session:1.10.1")
   implementation("io.coil-kt.coil3:coil-compose:3.3.0")
+  // 洛雪自定义源运行时（QuickJS，纯 Maven 依赖，无需 NDK）
+  implementation("wang.harlon.quickjs:wrapper-android:3.2.3")
   implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
   implementation("rustls:rustls-platform-verifier:0.1.1")
