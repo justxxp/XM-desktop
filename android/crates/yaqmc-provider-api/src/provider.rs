@@ -307,4 +307,18 @@ pub trait MusicProvider: PlaybackSourceResolver + ProviderAccount + Send + Sync 
     fn cache_stats(&self) -> ProviderResult<CacheStats>;
     fn clear_cache(&self) -> ProviderResult<CacheStats>;
     async fn remember_songs(&self, songs: &[Song]);
+
+    /// LXAM 扩展查询：歌单广场/排行榜等平台特有数据。
+    /// 默认实现返回不支持，内置 provider 不实现。
+    async fn extension_query(
+        &self,
+        _action: &str,
+        _params: serde_json::Value,
+    ) -> ProviderResult<serde_json::Value> {
+        Err(crate::ProviderCommandError {
+            code: "unsupported-operation".to_owned(),
+            message: "extension query is not supported".to_owned(),
+            retryable: false,
+        })
+    }
 }

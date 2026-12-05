@@ -14,7 +14,7 @@ internal data class NativeText(val value: String = "", @param:StringRes val reso
 }
 
 internal fun titleFor(kind: String): NativeText = NativeText(when (kind) {
-    "home" -> R.string.native_home; "discover" -> R.string.native_discover
+    "home" -> R.string.native_songlist_square; "discover" -> R.string.native_charts
     "search" -> R.string.native_search; "library" -> R.string.native_library
     "favorites" -> R.string.native_favorites; "account-playlists" -> R.string.native_my_playlists
     "recent" -> R.string.native_recent; "statistics" -> R.string.native_statistics

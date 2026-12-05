@@ -7,4 +7,6 @@
     <string name="oauth_load_failed_detail">Check your internet connection, then try again.</string>
     <string name="oauth_retry">Retry</string>
     <string name="oauth_app_unavailable">Install or enable the supported sign-in app, then try again.</string>
+    <string name="native_songlist_square">Playlists</string>
+    <string name="native_lx_coming_soon">Coming soon</string>
 </resources>

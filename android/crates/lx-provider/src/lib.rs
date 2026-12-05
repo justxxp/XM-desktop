@@ -100,6 +100,67 @@ impl LxProvider {
         }
     }
 
+    async fn songlist_tags(&self, source: &str) -> anyhow::Result<lx_core::models::TagsResult> {
+        match source {
+            "tx" => lx_tx::songlist_tags().await,
+            "kw" => lx_kw::songlist_tags().await,
+            "kg" => lx_kg::songlist_tags().await,
+            "wy" => lx_wy::songlist_tags().await,
+            "mg" => lx_mg::songlist_tags().await,
+            other => anyhow::bail!("未知音源 {other}"),
+        }
+    }
+
+    async fn songlist_list(
+        &self,
+        source: &str,
+        sort: &str,
+        tag: &str,
+        page: u32,
+    ) -> anyhow::Result<lx_core::models::SongListPage> {
+        match source {
+            "tx" => lx_tx::songlist_list(sort, tag, page).await,
+            "kw" => lx_kw::songlist_list(sort, tag, page).await,
+            "kg" => lx_kg::songlist_list(sort, tag, page).await,
+            "wy" => lx_wy::songlist_list(sort, tag, page).await,
+            "mg" => lx_mg::songlist_list(sort, tag, page).await,
+            other => anyhow::bail!("未知音源 {other}"),
+        }
+    }
+
+    async fn leaderboards(&self, source: &str) -> anyhow::Result<Vec<lx_core::models::BoardItem>> {
+        match source {
+            "tx" => lx_tx::leaderboards().await,
+            "kw" => lx_kw::leaderboards().await,
+            "kg" => lx_kg::leaderboards().await,
+            "wy" => lx_wy::leaderboards().await,
+            "mg" => lx_mg::leaderboards().await,
+            other => anyhow::bail!("未知音源 {other}"),
+        }
+    }
+
+    async fn songlist_detail(&self, source: &str, id: &str, page: u32) -> anyhow::Result<lx_core::models::SongListDetail> {
+        match source {
+            "tx" => lx_tx::songlist_detail(id, page).await,
+            "kw" => lx_kw::songlist_detail(id, page).await,
+            "kg" => lx_kg::songlist_detail(id, page).await,
+            "wy" => lx_wy::songlist_detail(id, page).await,
+            "mg" => lx_mg::songlist_detail(id, page).await,
+            other => anyhow::bail!("未知音源 {other}"),
+        }
+    }
+
+    async fn leaderboard_list(&self, source: &str, id: &str, page: u32) -> anyhow::Result<lx_core::models::BoardListResult> {
+        match source {
+            "tx" => lx_tx::leaderboard_list(id, page).await,
+            "kw" => lx_kw::leaderboard_list(id, page).await,
+            "kg" => lx_kg::leaderboard_list(id, page).await,
+            "wy" => lx_wy::leaderboard_list(id, page).await,
+            "mg" => lx_mg::leaderboard_list(id, page).await,
+            other => anyhow::bail!("未知音源 {other}"),
+        }
+    }
+
     async fn lyric_one(&self, info: &MusicInfo) -> anyhow::Result<lx_core::models::LyricInfo> {
         match info.source.as_str() {
             "tx" => lx_tx::lyric(info).await,
@@ -110,6 +171,21 @@ impl LxProvider {
             other => anyhow::bail!("未知音源 {other}"),
         }
     }
+}
+
+fn source_label(source: &str) -> &'static str {
+    match source {
+        "tx" => "QQ音乐",
+        "kw" => "酷我",
+        "kg" => "酷狗",
+        "wy" => "网易云",
+        "mg" => "咪咕",
+        _ => "洛雪",
+    }
+}
+
+fn artwork_of(src: String, alt: &str) -> Artwork {
+    Artwork { src, alt: alt.to_owned(), dominant_color: String::new(), variants: Vec::new() }
 }
 
 fn split_artists(singer: &str) -> Vec<ArtistSummary> {
@@ -523,31 +599,223 @@ impl MusicProvider for LxProvider {
         Err(unsupported("艺术家列表"))
     }
 
-    async fn playlist(&self, _id: String) -> ProviderResult<yaqmc_provider_api::Playlist> {
-        Err(unsupported("歌单详情"))
+    async fn playlist(&self, id: String) -> ProviderResult<yaqmc_provider_api::Playlist> {
+        // <source>_sl_<id> 歌单；<source>_bd_<id> 榜单
+        let (source_owned, rest_owned) = id.split_once('_').ok_or_else(|| unsupported("该歌单"))?;
+        let source = source_owned.to_owned();
+        let source_str = source.clone();
+        let rest = rest_owned.to_owned();
+        let net = |what: &str| ProviderCommandError {
+            code: "network".to_owned(),
+            message: format!("{what}读取失败"),
+            retryable: true,
+        };
+        if let Some(bang) = rest_owned.strip_prefix("bd_") {
+            let result = self.leaderboard_list(&source_str, bang, 1).await.map_err(|_| net("榜单"))?;
+            let tracks: Vec<Song> = result
+                .list
+                .into_iter()
+                .map(|info| {
+                    self.remember(&info);
+                    to_song(&info)
+                })
+                .collect();
+            return Ok(yaqmc_provider_api::Playlist {
+                id,
+                title: "排行榜".to_owned(),
+                description: String::new(),
+                owner: yaqmc_provider_api::PlaylistOwner { id: source_str.clone(), display_name: source_label(&source_str).to_owned() },
+                artwork: artwork_of(String::new(), "排行榜"),
+                updated_label: String::new(),
+                tracks,
+            });
+        }
+        if let Some(sl) = rest_owned.strip_prefix("sl_") {
+            let detail = self.songlist_detail(&source_str, sl, 1).await.map_err(|_| net("歌单"))?;
+            let tracks: Vec<Song> = detail
+                .list
+                .into_iter()
+                .map(|info| {
+                    self.remember(&info);
+                    to_song(&info)
+                })
+                .collect();
+            return Ok(yaqmc_provider_api::Playlist {
+                id,
+                title: detail.info.name.clone(),
+                description: detail.info.desc.clone().unwrap_or_default(),
+                owner: yaqmc_provider_api::PlaylistOwner {
+                    id: source.to_owned(),
+                    display_name: if detail.info.author.is_empty() { source_label(&source_str).to_owned() } else { detail.info.author.clone() },
+                },
+                artwork: artwork_of(detail.info.img.clone(), &detail.info.name),
+                updated_label: detail.info.play_count.clone(),
+                tracks,
+            });
+        }
+        Err(unsupported("该歌单"))
+    }
+
+    async fn extension_query(&self, action: &str, params: serde_json::Value) -> ProviderResult<serde_json::Value> {
+        let source = params.get("source").and_then(|v| v.as_str()).unwrap_or("wy");
+        match action {
+            // 歌单广场：分类标签（排序 + 热门标签 + 标签分组）
+            "songlist_tags" => {
+                let tags = self.songlist_tags(source).await.map_err(|_| ProviderCommandError {
+                    code: "network".to_owned(),
+                    message: "歌单分类读取失败".to_owned(),
+                    retryable: true,
+                })?;
+                let sorts: Vec<serde_json::Value> = match source { "tx" => lx_tx::songlist_sorts(), "kw" => lx_kw::songlist_sorts(), "kg" => lx_kg::songlist_sorts(), "wy" => lx_wy::songlist_sorts(), "mg" => lx_mg::songlist_sorts(), _ => Vec::new() }.iter().map(|s| serde_json::json!({"id": s.id, "name": s.name})).collect();
+                let mut value = serde_json::to_value(tags).map_err(|e| ProviderCommandError {
+                    code: "internal".to_owned(),
+                    message: e.to_string(),
+                    retryable: false,
+                })?;
+                if let Some(obj) = value.as_object_mut() { obj.insert("sorts".to_owned(), serde_json::Value::Array(sorts)); }
+                Ok(value)
+            }
+            // 歌单广场：列表
+            "songlist_list" => {
+                let sort = params.get("sort").and_then(|v| v.as_str()).unwrap_or("hot");
+                let tag = params.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+                let page = params.get("page").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+                let page_data = self.songlist_list(source, sort, tag, page).await.map_err(|_| ProviderCommandError {
+                    code: "network".to_owned(),
+                    message: "歌单列表读取失败".to_owned(),
+                    retryable: true,
+                })?;
+                let items: Vec<serde_json::Value> = page_data
+                    .list
+                    .iter()
+                    .map(|item| {
+                        serde_json::json!({
+                            "id": format!("{}_sl_{}", source, item.id),
+                            "name": item.name,
+                            "img": item.img,
+                            "author": item.author,
+                            "playCount": item.play_count,
+                        })
+                    })
+                    .collect();
+                Ok(serde_json::json!({
+                    "source": source,
+                    "page": page_data.page,
+                    "total": page_data.total,
+                    "hasMore": page_data.page < 20,
+                    "items": items,
+                }))
+            }
+            // 排行榜：榜单列表（含封面色块兜底）
+            "leaderboards" => {
+                let boards = self.leaderboards(source).await.map_err(|_| ProviderCommandError {
+                    code: "network".to_owned(),
+                    message: "排行榜读取失败".to_owned(),
+                    retryable: true,
+                })?;
+                let items: Vec<serde_json::Value> = boards
+                    .iter()
+                    .map(|b| {
+                        serde_json::json!({
+                            "id": format!("{}_bd_{}", source, b.id),
+                            "name": b.name,
+                            "pic": b.pic,
+                            "platform": source_label(source),
+                        })
+                    })
+                    .collect();
+                Ok(serde_json::json!({ "source": source, "items": items }))
+            }
+            other => Err(unsupported(other)),
+        }
     }
 
     async fn home(&self, _refresh: bool) -> ProviderResult<HomeFeed> {
-        // 不做推荐/榜单：返回空 feed，UI 走空态而不是红字报错
-        Ok(HomeFeed {
-            featured: yaqmc_provider_api::FeaturedRelease {
-                eyebrow: "LXAM".to_owned(),
-                album: Album {
-                    id: String::new(),
-                    title: "LXAM".to_owned(),
-                    artist: ArtistSummary { id: String::new(), name: "洛雪音源".to_owned() },
-                    artwork: Artwork { src: String::new(), alt: String::new(), dominant_color: String::new(), variants: Vec::new() },
+        // 对齐桌面版首页：网易云三张榜单 + 热门歌单
+        let boards = lx_wy::leaderboards().await.unwrap_or_default();
+        let pick = |key: &str| boards.iter().find(|b| b.name.contains(key)).cloned();
+        let mut chosen: Vec<lx_core::models::BoardItem> =
+            ["飙升", "新歌", "原创"].iter().filter_map(|k| pick(k)).collect();
+        if chosen.len() < 3 {
+            chosen = boards.iter().take(3).cloned().collect();
+        }
+
+        let card = |b: &lx_core::models::BoardItem| yaqmc_provider_api::Playlist {
+            id: format!("wy_bd_{}", b.id),
+            title: b.name.clone(),
+            description: String::new(),
+            owner: yaqmc_provider_api::PlaylistOwner {
+                id: "wy".to_owned(),
+                display_name: "网易云音乐".to_owned(),
+            },
+            artwork: artwork_of(b.pic.clone().unwrap_or_default(), &b.name),
+            updated_label: String::new(),
+            tracks: Vec::new(),
+        };
+        let made_for_you: Vec<yaqmc_provider_api::Playlist> = chosen.iter().map(card).collect();
+
+        // 头图：第一张榜单 + 其前三首（和桌面版卡片一致）
+        let featured_album = match chosen.first() {
+            Some(first) => {
+                let tracks = lx_wy::leaderboard_list(&first.id, 1)
+                    .await
+                    .map(|r| r.list.into_iter().take(3).map(|info| { self.remember(&info); to_song(&info) }).collect())
+                    .unwrap_or_default();
+                Album {
+                    id: format!("wy_bd_{}", first.id),
+                    title: first.name.clone(),
+                    artist: ArtistSummary { id: "wy".to_owned(), name: "网易云音乐".to_owned() },
+                    artwork: artwork_of(first.pic.clone().unwrap_or_default(), &first.name),
                     release_year: 0,
                     genre: String::new(),
                     description: String::new(),
-                    tracks: Vec::new(),
-                },
+                    tracks,
+                }
+            }
+            None => Album {
+                id: String::new(),
+                title: "LXAM".to_owned(),
+                artist: ArtistSummary { id: String::new(), name: "洛雪音源".to_owned() },
+                artwork: Artwork { src: String::new(), alt: String::new(), dominant_color: String::new(), variants: Vec::new() },
+                release_year: 0,
+                genre: String::new(),
+                description: String::new(),
+                tracks: Vec::new(),
+            },
+        };
+
+        // 热门歌单
+        let recommended: Vec<yaqmc_provider_api::Playlist> = lx_wy::songlist_list("hot", "", 1)
+            .await
+            .map(|page| {
+                page.list
+                    .into_iter()
+                    .map(|item| yaqmc_provider_api::Playlist {
+                        id: format!("wy_sl_{}", item.id),
+                        title: item.name.clone(),
+                        description: item.desc.clone().unwrap_or_default(),
+                        owner: yaqmc_provider_api::PlaylistOwner {
+                            id: "wy".to_owned(),
+                            display_name: if item.author.is_empty() { "网易云音乐".to_owned() } else { item.author.clone() },
+                        },
+                        artwork: artwork_of(item.img.clone(), &item.name),
+                        updated_label: item.play_count.clone(),
+                        tracks: Vec::new(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(HomeFeed {
+            featured: yaqmc_provider_api::FeaturedRelease {
+                eyebrow: "排行榜 · 网易云".to_owned(),
+                album: featured_album,
             },
             recently_played: Vec::new(),
-            made_for_you: Vec::new(),
+            made_for_you,
             new_releases: Vec::new(),
             guess_songlist: None,
-            recommended_songlists: Vec::new(),
+            recommended_songlists: recommended,
             daily_songlist: None,
             new_song_songlist: None,
             radar_based_on_song: None,

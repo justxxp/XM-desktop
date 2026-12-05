@@ -48,6 +48,7 @@ pub const CORE_DISPATCH_METHODS: &[&str] = &[
     "provider_home",
     "provider_home_cached",
     "provider_discover",
+    "provider_extension",
     "provider_area",
     "provider_library",
     "provider_search",
@@ -522,6 +523,20 @@ async fn invoke_core(
                 require_catalog_provider_for_profile
             );
             provider(catalog.catalog_home_cached(wait_for_account).await)
+        }
+        "provider_extension" => {
+            let ProviderIdParams { provider_id, .. } = parse_provider(core, &params)?;
+            let action = params.get("action").and_then(Value::as_str).unwrap_or("").to_owned();
+            let ext_params = params.get("params").cloned().unwrap_or(Value::Null);
+            let target = core
+                .providers()
+                .provider(&provider_id)
+                .ok_or_else(|| DispatchError::Command {
+                    message: "music provider is unavailable".to_owned(),
+                    retryable: false,
+                    details: None,
+                })?;
+            provider(target.extension_query(&action, ext_params).await)
         }
         "provider_discover" => {
             let ProviderRefreshParams {

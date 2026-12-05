@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -198,7 +199,9 @@ private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, share: 
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     pageStates.SaveableStateProvider(pageKey) {
                     when (destination.kind) {
-                        "library" -> Library(model)
+                        "home" -> LxSonglistSquare(model)
+                        "discover" -> LxCharts(model)
+                        "library" -> LxLibrary(model)
                         "account" -> Account(model, login)
                         "settings" -> Settings(model)
                         "plugins" -> NativePluginManager(model)
@@ -247,9 +250,16 @@ private fun PageTitle(model: NativeViewModel, route: NativeRoute) {
 }
 
 @Composable
-private fun NavIcon(kind: String, label: String) = Icon(when (kind) {
-    "home" -> Icons.Default.Home; "search" -> Icons.Default.Search; "library" -> Icons.Default.Favorite; else -> Icons.Default.Star
-}, label)
+private fun NavIcon(kind: String, label: String) {
+    if (kind == "discover") {
+        Icon(painterResource(R.drawable.ic_mountain_line), label)
+        return
+    }
+    Icon(when (kind) {
+        "home" -> Icons.Default.Home; "search" -> Icons.Default.Search; "library" -> Icons.Default.Favorite
+        else -> Icons.Default.Star
+    }, label)
+}
 
 @Composable
 internal fun Artwork(source: Any?, modifier: Modifier = Modifier, homeArtworkViewport: HomeArtworkViewport? = null) {
