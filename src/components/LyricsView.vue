@@ -3,14 +3,14 @@
 // follow with a small stagger, far lines are softly blurred, words light up as sung.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { activeIndex } from '../lib/lyric'
+import { dlColorOf } from '../lib/lyricColors'
 import { current, now, player, seek } from '../stores/player'
 import { settings } from '../stores/settings'
 
-const props = withDefaults(defineProps<{ light?: boolean; compact?: boolean; noSeek?: boolean }>(), {
-  light: false,
-  compact: false,
-  noSeek: false,
-})
+const props = withDefaults(
+  defineProps<{ light?: boolean; compact?: boolean; noSeek?: boolean; scope?: 'main' | 'desktop' }>(),
+  { light: false, compact: false, noSeek: false, scope: 'main' },
+)
 
 const box = ref<HTMLElement>()
 const lineEls = ref<HTMLElement[]>([])
@@ -127,10 +127,34 @@ onBeforeUnmount(() => {
 function setRef(el: unknown, i: number) {
   if (el) lineEls.value[i] = el as HTMLElement
 }
+
+// 歌词外观：同一组件、两套独立设置——主界面歌词（scope=main，全屏卡拉OK可以调大）
+// 与桌面歌词（scope=desktop）各读各的键，互不干扰。
+// 必须写在组件根元素上——组件自身声明的 --size/--hl 会遮蔽外层继承来的同名变量。
+const rootStyle = computed(() => {
+  const desk = props.scope === 'desktop'
+  const colorKey = desk ? settings.dlColor : settings.lyricColor
+  const size = desk ? settings.dlFontSize : settings.lyricFontSize
+  const gap = desk ? settings.dlLineGap : settings.lyricLineGap
+  const align = desk ? settings.dlAlign : settings.lyricAlign
+  const s: Record<string, string> = {
+    '--size': `${Math.round(size)}px`,
+    '--gap': `${Math.round(gap)}px`,
+    textAlign: align,
+    '--origin': align === 'left' ? 'left' : align === 'right' ? 'right' : 'center',
+  }
+  if (desk) {
+    s['--hl'] = dlColorOf(colorKey).main
+    s['--dim'] = 'rgba(255, 255, 255, 0.42)' // 悬浮窗透明底，用半透明白
+  } else if (colorKey !== 'theme') {
+    s['--hl'] = dlColorOf(colorKey).main
+  }
+  return s
+})
 </script>
 
 <template>
-  <div ref="box" class="lyrics" :class="{ light, compact, manual }" @wheel.prevent="onWheel">
+  <div ref="box" class="lyrics" :class="{ light, compact, manual }" :style="rootStyle" @wheel.prevent="onWheel">
     <div v-if="!current" class="state">没有在播放</div>
     <div v-else-if="player.lyric.loading" class="state"><span class="spin" /></div>
     <div v-else-if="!lines.length" class="state">{{ player.lyric.error || '暂无歌词' }}</div>
@@ -204,7 +228,7 @@ function setRef(el: unknown, i: number) {
   font-weight: 600;
 }
 .line {
-  padding: calc(var(--size) * 0.42) 12px;
+  padding: calc(var(--size) * 0.42 + var(--gap, 0px)) 12px;
   margin: 0 -12px;
   border-radius: 12px;
   font-family: var(--font-display);
@@ -213,7 +237,8 @@ function setRef(el: unknown, i: number) {
   line-height: 1.22;
   letter-spacing: -0.012em;
   color: var(--dim);
-  transform-origin: left center;
+  text-align: inherit;
+  transform-origin: var(--origin, left) center;
   transition: transform 0.75s var(--ease-spring), filter 0.5s ease, color 0.35s ease;
   will-change: transform;
   cursor: pointer;

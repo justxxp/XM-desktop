@@ -40,6 +40,8 @@ export interface Settings {
   dlDesktopLayer: boolean
   /** 翻译相对当前行的位置 */
   dlTransPos: 'below' | 'above'
+  /** 桌面歌词行距（px） */
+  dlLineGap: number
   /** AMLL 参数（对齐 YAQMC 暴露集） */
   dlSpring: boolean
   dlHidePassed: boolean
@@ -47,6 +49,11 @@ export interface Settings {
   dlAlignPos: number
   /** 设置结构版本：字段改名/结构调整走显式迁移，旧数据永久兼容 */
   schemaVersion: number
+  /** 歌词外观（主界面歌词与桌面歌词共用同一套 LyricsView） */
+  lyricColor: string
+  lyricFontSize: number
+  lyricLineGap: number
+  lyricAlign: 'left' | 'center' | 'right'
 }
 
 export const settings = reactive<Settings>({
@@ -75,11 +82,16 @@ export const settings = reactive<Settings>({
   dlDualColor: true,
   dlDesktopLayer: false,
   dlTransPos: 'below',
+  dlLineGap: 4,
   dlSpring: true,
   dlHidePassed: false,
   dlWordFade: 0.5,
   dlAlignPos: 0.5,
   schemaVersion: SETTINGS_SCHEMA_VERSION,
+  lyricColor: 'theme',
+  lyricFontSize: 22,
+  lyricLineGap: 0,
+  lyricAlign: 'left',
 })
 
 /**
@@ -90,7 +102,7 @@ const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {
   1: s => {
     if (s.fontSize != null && s.dlFontSize == null) s.dlFontSize = s.fontSize
     // AMLL 接管后下线的字段
-    for (const k of ['dlDesktopLayer', 'dlMaxLines', 'dlDualColor', 'dlBold', 'dlTransPos', 'dlLineGap', 'dlAlign']) {
+    for (const k of ['dlDesktopLayer', 'dlMaxLines', 'dlDualColor', 'dlBold', 'dlTransPos', 'dlAlign']) {
       delete s[k]
     }
   },

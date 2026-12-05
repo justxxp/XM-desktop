@@ -8,7 +8,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { api } from '../lib/api'
-import { dlColorOf } from '../lib/lyricColors'
+
 import { player } from '../stores/player'
 import { settings } from '../stores/settings'
 import LyricsView from '../components/LyricsView.vue'
@@ -87,14 +87,8 @@ async function close() {
   await api.lyricsClose()
 }
 
-const mainColor = computed(() => dlColorOf(settings.dlColor).main)
-
-// LyricsView 的三个样式入口全是 CSS 变量：--hl 当前行色 / --dim 未播放色 / --size 字号
-const lyricVars = computed(() => ({
-  '--hl': mainColor.value,
-  '--dim': 'rgba(255, 255, 255, 0.42)',
-  '--size': `${Math.round(settings.dlFontSize)}px`,
-}))
+// 外观（颜色/字号/行距/对齐）由 LyricsView 自身从 settings 读取——主界面歌词与
+// 桌面歌词共用同一套设置，这里不再叠外层变量（组件自身声明会遮蔽外层）。
 const rootStyle = computed(() => ({
   opacity: Math.min(1, Math.max(0.2, settings.dlOpacity)),
 }))
@@ -102,8 +96,8 @@ const rootStyle = computed(() => ({
 
 <template>
   <div class="float" :class="{ locked }" :style="rootStyle" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
-    <div class="lyrics-wrap" :style="lyricVars as never">
-      <LyricsView compact no-seek />
+    <div class="lyrics-wrap">
+      <LyricsView compact no-seek scope="desktop" />
     </div>
     <div v-if="hover && !locked" class="tools" @mousedown.stop>
       <button class="tool" :title="locked ? '解锁' : '锁定（鼠标穿透，防误点）'" @click="toggleLock">

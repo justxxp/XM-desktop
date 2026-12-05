@@ -357,6 +357,31 @@ onMounted(() => {
       </div>
     </div>
 
+    <h2 class="group-title">歌词外观（主界面歌词）</h2>
+    <div class="card">
+      <div class="row">
+        <span class="label">颜色<span class="muted"> · 全屏歌词/侧栏歌词共用</span></span>
+        <select v-model="settings.lyricColor" class="select">
+          <option value="theme">跟随主题</option>
+          <option v-for="c in DL_COLORS" :key="c.key" :value="c.key">{{ c.name }}</option>
+        </select>
+      </div>
+      <div class="row">
+        <span class="label">字号<span class="muted"> · {{ settings.lyricFontSize }}px</span></span>
+        <input v-model.number="settings.lyricFontSize" type="range" min="16" max="56" step="2" class="slider" />
+      </div>
+      <div class="row">
+        <span class="label">行距<span class="muted"> · {{ settings.lyricLineGap }}px</span></span>
+        <input v-model.number="settings.lyricLineGap" type="range" min="0" max="40" step="2" class="slider" />
+      </div>
+      <div class="row">
+        <span class="label">对齐</span>
+        <select v-model="settings.lyricAlign" class="select">
+          <option value="left">靠左</option><option value="center">居中</option><option value="right">靠右</option>
+        </select>
+      </div>
+    </div>
+
     <h2 class="group-title">桌面歌词</h2>
     <div class="card">
       <div class="row">
@@ -375,6 +400,10 @@ onMounted(() => {
           <button class="pill-btn small ghost" @click="unlockLyrics">解锁</button>
         </div>
         <div class="row">
+          <span class="label">行距<span class="muted"> · {{ settings.dlLineGap }}px</span></span>
+          <input v-model.number="settings.dlLineGap" type="range" min="0" max="30" step="2" class="slider" />
+        </div>
+        <div class="row">
           <span class="label">字号<span class="muted"> · {{ settings.dlFontSize }}px</span></span>
           <input
             v-model.number="settings.dlFontSize"
@@ -387,8 +416,7 @@ onMounted(() => {
           />
         </div>
         <div class="row">
-          <span class="label">宽度<span class="muted"> · {{ settings.dlWidth }}px</span></span>
-          <input
+          <span class="label">宽度<span class="muted"> · {{ settings.dlWidth }}px</span></span>          <input
             v-model.number="settings.dlWidth"
             type="range"
             min="400"
