@@ -20,6 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -51,6 +52,15 @@ private val AccountUi.restoreNeedsRetry: Boolean
     get() = state == "secure-store-unavailable" || (state == "network-error" && attempt.isBlank())
 
 @UnstableApi
+/** 当前播放歌曲的来源信息（平台 / 脚本 / 音质 / 异常） */
+internal data class SourceStatus(
+    val platform: String = "",
+    val script: String = "",
+    val quality: String = "",
+    val error: String? = null,
+    val busy: Boolean = false,
+)
+
 internal class NativeViewModel(application: Application, val core: NativeCoreApi,
     private val checkUpdate: () -> AndroidUpdateResult = {
         AndroidUpdateChecker(BuildConfig.VERSION_NAME.substringBefore("-native-")).check()
@@ -537,6 +547,65 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
         if (method == "continuation_start") {
             if (result is JSONObject) acceptContinuation(result)
             snapshots.trySend(core.objectResult("player_snapshot").toString())
+        }
+    }
+
+    private val _sourceStatus = MutableStateFlow(SourceStatus())
+    val sourceStatus: StateFlow<SourceStatus> = _sourceStatus
+
+    /** 已安装的脚本源列表 */
+    fun installedScripts(): List<org.yaqmc.android.mediasource.LxSourceEngine.ScriptEntry> =
+        org.yaqmc.android.mediasource.LxSourceEngine.scripts(getApplication())
+
+    /** 当前生效的脚本名 */
+    fun currentScriptName(): String =
+        org.yaqmc.android.mediasource.LxSourceEngine.currentScriptName(getApplication())
+
+    /** 手动切换音源平台：不走兜底，失败直接给出原因 */
+    fun switchPlatform(platform: String) {
+        val track = player.value.current ?: return
+        _sourceStatus.value = _sourceStatus.value.copy(platform = platform, busy = true, error = null)
+        viewModelScope.launch {
+            val result = org.yaqmc.android.mediasource.LxSourceBridge.resolveManual(
+                core, track, getApplication(), platform = platform,
+                scriptFile = org.yaqmc.android.mediasource.LxSourceEngine.selectedFile(getApplication()),
+                quality = player.value.quality.ifBlank { "320k" },
+            )
+            result.onSuccess {
+                _sourceStatus.value = _sourceStatus.value.copy(
+                    platform = platform,
+                    script = currentScriptName(),
+                    busy = false,
+                    error = null,
+                )
+                command("player_play")
+            }.onFailure {
+                _sourceStatus.value = _sourceStatus.value.copy(busy = false, error = it.message ?: "切换失败")
+            }
+        }
+    }
+
+    /** 手动切换脚本源：只换脚本，不启用兜底，失败给出原因 */
+    fun switchScript(file: String) {
+        val track = player.value.current ?: return
+        _sourceStatus.value = _sourceStatus.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            val platform = track.id.substringBefore('_')
+            val result = org.yaqmc.android.mediasource.LxSourceBridge.resolveManual(
+                core, track, getApplication(), platform = platform, scriptFile = file,
+                quality = player.value.quality.ifBlank { "320k" },
+            )
+            result.onSuccess {
+                _sourceStatus.value = _sourceStatus.value.copy(
+                    platform = platform,
+                    script = currentScriptName(),
+                    busy = false,
+                    error = null,
+                )
+                command("player_play")
+            }.onFailure {
+                _sourceStatus.value = _sourceStatus.value.copy(busy = false, error = it.message ?: "切换失败")
+            }
         }
     }
 

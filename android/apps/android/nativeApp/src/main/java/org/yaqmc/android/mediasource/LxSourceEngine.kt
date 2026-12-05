@@ -156,6 +156,12 @@ internal object LxSourceEngine {
         return scripts(context).firstOrNull { it.file == file }?.let { "${it.name} ${it.version}" } ?: "未选择脚本"
     }
 
+    /** 当前生效脚本名 */
+    fun currentScriptName(context: Context): String {
+        val file = scriptPath ?: return ""
+        return scripts(context).firstOrNull { it.file == file.substringAfterLast('/') }?.let { "${it.name} ${it.version}" } ?: ""
+    }
+
     fun total(context: Context): Int = scripts(context).size
 
     private fun parseMeta(text: String, hint: String): Pair<String, String> {

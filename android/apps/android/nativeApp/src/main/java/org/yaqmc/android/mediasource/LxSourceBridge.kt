@@ -2,6 +2,8 @@ package org.yaqmc.android.mediasource
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 import org.yaqmc.android.nativeui.NativeCoreApi
@@ -17,6 +19,12 @@ import org.yaqmc.android.nativeui.Track
 internal object LxSourceBridge {
     private const val TAG = "LX-Bridge"
     private const val PROVIDER_ID = "lx"
+
+    /** 跨源同曲结果缓存（对齐官方 otherSourceCache：内存 Map，超过 10 条整体清空，无过期时间） */
+    private val otherSourceCache = ConcurrentHashMap<String, Track>()
+
+    /** 跨源搜索超时（官方 findMusic 也是 12s 超时） */
+    private const val OTHER_SOURCE_TIMEOUT_MS = 12_000L
 
     /** 洛雪音质名 */
     private fun lxQuality(quality: String): String? = when (quality.lowercase()) {
@@ -77,15 +85,19 @@ internal object LxSourceBridge {
     private suspend fun findOtherSource(core: NativeCoreApi, track: Track): Track? {
         val query = (track.title + " " + track.artists).trim()
         if (query.isBlank()) return null
+        val origin = track.id.substringBefore('_')
+        val cacheKey = track.id + "|" + origin
+        otherSourceCache[cacheKey]?.let { return it }
         val value = runCatching {
-            core.objectResult(
-                "provider_search",
-                JSONObject().put("providerId", PROVIDER_ID).put("profileId", "default")
-                    .put("query", query).put("kind", "song").put("page", 1).put("limit", 30),
-            )
+            withTimeoutOrNull(OTHER_SOURCE_TIMEOUT_MS) {
+                core.objectResult(
+                    "provider_search",
+                    JSONObject().put("providerId", PROVIDER_ID).put("profileId", "default")
+                        .put("query", query).put("kind", "song").put("page", 1).put("limit", 30),
+                )
+            }
         }.getOrNull() ?: return null
         val items = value.optJSONArray("items") ?: return null
-        val origin = track.id.substringBefore('_')
         val norm = { s: String -> s.replace(Regex("\\s+"), "").lowercase() }
         val targetName = norm(track.title)
         for (i in 0 until items.length()) {
@@ -97,9 +109,89 @@ internal object LxSourceBridge {
             val other = Track(song)
             if (track.duration > 0 && other.duration > 0 && kotlin.math.abs(track.duration - other.duration) > 8000) continue
             Log.i(TAG, "跨源同曲：" + id + " ← " + track.id)
+            if (otherSourceCache.size > 10) otherSourceCache.clear()
+            otherSourceCache[cacheKey] = other
             return other
         }
         return null
+    }
+    /** 手动指定平台或脚本取流：不启用任何兜底，失败直接返回原因 */
+    suspend fun resolveManual(
+        core: NativeCoreApi,
+        track: Track,
+        context: Context,
+        platform: String? = null,
+        scriptFile: String? = null,
+        quality: String = "320k",
+    ): Result<String> {
+        val originPlatform = track.id.substringBefore('_')
+        val targetPlatform = platform ?: originPlatform
+        if (scriptFile != null) {
+            val entry = LxSourceEngine.scripts(context).firstOrNull { it.file == scriptFile }
+                ?: return Result.failure(IllegalStateException("脚本不存在"))
+            val loaded = LxSourceEngine.load(context, entry)
+            if (!loaded) return Result.failure(IllegalStateException("脚本加载失败：" + (LxSourceEngine.lastError ?: "未知错误")))
+        }
+        // 目标平台与当前平台不同：先找同一首歌在该平台的条目
+        var target = track
+        if (targetPlatform != originPlatform) {
+            val found = findOnPlatform(core, track, targetPlatform)
+                ?: return Result.failure(IllegalStateException(targetPlatform + " 没有找到同名歌曲"))
+            target = found
+        }
+        val pure = target.id.substringAfter('_', "")
+        if (pure.isEmpty()) return Result.failure(IllegalStateException("歌曲 id 无效"))
+        val info = buildMusicInfo(target, targetPlatform, pure)
+        val url = LxSourceEngine.musicUrl(targetPlatform, info, quality)
+        if (url.isNullOrBlank()) {
+            return Result.failure(IllegalStateException(LxSourceEngine.lastResult ?: "该源没有返回播放地址"))
+        }
+        val list = if (url.startsWith("http://")) listOf("https://" + url.removePrefix("http://"), url) else listOf(url)
+        val usable = list.firstOrNull { LxSourceEngine.validateUrl(it).first }
+            ?: return Result.failure(IllegalStateException("该源返回的地址不可用"))
+        inject(core, track.id, usable)
+        return Result.success(usable)
+    }
+
+    /** 在指定平台找同一首歌 */
+    private suspend fun findOnPlatform(core: NativeCoreApi, track: Track, platform: String): Track? {
+        val query = (track.title + " " + track.artists).trim()
+        if (query.isBlank()) return null
+        val value = runCatching {
+            core.objectResult(
+                "provider_search",
+                JSONObject().put("providerId", PROVIDER_ID).put("profileId", "default")
+                    .put("query", query).put("kind", "song").put("page", 1).put("limit", 30),
+            )
+        }.getOrNull() ?: return null
+        val items = value.optJSONArray("items") ?: return null
+        val norm = { s: String -> s.replace(Regex("\\s+"), "").lowercase() }
+        val targetName = norm(track.title)
+        for (i in 0 until items.length()) {
+            val song = items.optJSONObject(i) ?: continue
+            val id = song.optString("id")
+            if (id.substringBefore('_') != platform) continue
+            if (norm(song.optString("title")) != targetName) continue
+            val other = Track(song)
+            if (track.duration > 0 && other.duration > 0 && kotlin.math.abs(track.duration - other.duration) > 8000) continue
+            return other
+        }
+        return null
+    }
+
+    /** 注入播放地址 */
+    private suspend fun inject(core: NativeCoreApi, trackId: String, url: String) {
+        runCatching {
+            core.invoke(
+                "provider_extension",
+                JSONObject().put("providerId", PROVIDER_ID).put("profileId", "default")
+                    .put("action", "put_url")
+                    .put("params", JSONObject().put("trackId", trackId).put("url", url).put("ttlSeconds", 600)
+                        .put("headers", JSONObject().put("User-Agent", LxSourceEngine.DEFAULT_UA))
+                        .put("mimeType", JSONObject.NULL)),
+                host = true,
+            )
+        }
     }
     /** 预取一首歌的播放地址；失败仅记录，不打断播放流程 */
     suspend fun prefetch(core: NativeCoreApi, track: Track, context: Context): Boolean {

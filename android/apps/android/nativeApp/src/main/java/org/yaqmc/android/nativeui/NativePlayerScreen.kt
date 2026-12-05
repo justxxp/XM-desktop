@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
@@ -188,6 +189,17 @@ private fun PlayerMetadata(track: Track, model: NativeViewModel, compact: Boolea
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        track.albumLink?.let { album ->
+            Text(
+                "《" + album.title + "》",
+                Modifier.clickable(enabled = available && album.id.isNotBlank()) {
+                    model.navigate(NativeRoute("album", album.id, providerId = track.providerId, profileId = track.profileId))
+                }.padding(vertical = 2.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -201,14 +213,98 @@ private fun PlayerSongInfo(track: Track, player: PlayerState, model: NativeViewM
             Box(Modifier.weight(1f)) { PlayerMetadata(track, model) }
             PlayerFavorite(track, model)
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            QualityPicker(player.selection.requested, player.selection, enabled = available && !qualityBusy, compact = true) { model.changeQuality(it, current = true) }
-            track.albumLink?.let { album ->
-                Text(album.title, Modifier.weight(1f).clickable(enabled = available && album.id.isNotBlank()) {
-                    model.navigate(NativeRoute("album", album.id, providerId = track.providerId, profileId = track.profileId))
-                }.padding(start = 8.dp, top = 8.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        PlayerSourceRow(track, player, model, enabled = available && !qualityBusy)
+    }
+}
+
+/** 来源信息行：音质 / 音源 / 脚本源，均可点击切换 */
+@UnstableApi
+@Composable
+private fun PlayerSourceRow(track: Track, player: PlayerState, model: NativeViewModel, enabled: Boolean) {
+    val status by model.sourceStatus.collectAsStateWithLifecycle()
+    var platformDialog by remember { mutableStateOf(false) }
+    var scriptDialog by remember { mutableStateOf(false) }
+    val platforms = listOf("kw" to "酷我音乐", "kg" to "酷狗音乐", "tx" to "QQ音乐", "wy" to "网易云音乐", "mg" to "咪咕音乐")
+    val currentPlatform = status.platform.ifBlank { track.id.substringBefore('_') }
+    val platformName = platforms.firstOrNull { it.first == currentPlatform }?.second ?: currentPlatform
+    val scriptName = status.script.ifBlank { model.currentScriptName() }
+
+    Column(Modifier.fillMaxWidth()) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SourceChip("音质", player.quality.ifBlank { "-" }, enabled = enabled) {
+                model.changeQuality(player.selection.requested.ifBlank { player.quality }, current = true)
             }
+            SourceChip("音源", platformName, enabled = enabled && !status.busy) { platformDialog = true }
+            SourceChip("脚本源", scriptName.ifBlank { "未选择" }, enabled = enabled && !status.busy) { scriptDialog = true }
+        }
+        if (status.busy) {
+            Text("正在切换来源…", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f))
+        }
+        status.error?.let { error ->
+            Text(error, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    if (platformDialog) {
+        NativeAlertDialog(
+            onDismissRequest = { platformDialog = false },
+            title = { Text("切换音源") },
+            text = {
+                Column {
+                    platforms.forEach { (code, name) ->
+                        Text(
+                            if (code == currentPlatform) "● " + name else "○ " + name,
+                            Modifier.fillMaxWidth().clickable {
+                                platformDialog = false
+                                model.switchPlatform(code)
+                            }.padding(vertical = 12.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { platformDialog = false }) { Text("关闭") } },
+        )
+    }
+    if (scriptDialog) {
+        val scripts = model.installedScripts()
+        NativeAlertDialog(
+            onDismissRequest = { scriptDialog = false },
+            title = { Text("切换脚本源") },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    scripts.forEach { script ->
+                        Text(
+                            script.name + " " + script.version,
+                            Modifier.fillMaxWidth().clickable {
+                                scriptDialog = false
+                                model.switchScript(script.file)
+                            }.padding(vertical = 12.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { scriptDialog = false }) { Text("关闭") } },
+        )
+    }
+}
+
+/** 小标签（参考洛雪播放页样式） */
+@Composable
+private fun SourceChip(label: String, value: String, enabled: Boolean = true, click: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = Color.Transparent,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+        modifier = Modifier.clickable(enabled = enabled, onClick = click),
+    ) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f))
+            Text(" " + value, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         }
     }
 }
