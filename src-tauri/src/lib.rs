@@ -109,29 +109,43 @@ async fn import_data(svc: tauri::State<'_, Arc<Service>>) -> Result<Value, Strin
 
 /// 打开桌面歌词悬浮窗（透明、置顶、不进任务栏）。已存在则显示。
 #[tauri::command]
-async fn lyrics_window_open(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Service>>) -> Result<(), String> {
+async fn lyrics_window_open(
+    app: tauri::AppHandle,
+    svc: tauri::State<'_, Arc<Service>>,
+    geom: Option<serde_json::Value>,
+) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("lyrics") {
         let _ = w.show();
         return Ok(());
     }
-    // 上次拖动后记忆的位置（lyricsWindow 键）+ 设置里的宽高（settings 键）
-    let mut pos: Option<(f64, f64)> = None;
-    if let Ok(v) = svc.call("storeGet", serde_json::json!({ "key": "lyricsWindow" })).await {
-        if let (Some(x), Some(y)) = (
-            v.get("x").and_then(|v| v.as_f64()),
-            v.get("y").and_then(|v| v.as_f64()),
-        ) {
-            pos = Some((x, y));
+    // 位置/尺寸优先用主窗口传来的记忆值（前端 store 读写已验证可靠；
+    // Rust 侧 store 写入会被静默丢弃，之前的位置记忆失效就是它）
+    let g = geom.unwrap_or(serde_json::Value::Null);
+    let num = |k: &str| g.get(k).and_then(|v| v.as_f64());
+    let mut pos: Option<(f64, f64)> = match (num("x"), num("y")) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    };
+    if pos.is_none() {
+        if let Ok(v) = svc.call("storeGet", serde_json::json!({ "key": "lyricsWindow" })).await {
+            if let (Some(x), Some(y)) = (
+                v.get("x").and_then(|v| v.as_f64()),
+                v.get("y").and_then(|v| v.as_f64()),
+            ) {
+                pos = Some((x, y));
+            }
         }
     }
-    let mut width = 720.0f64;
+    let mut width = num("width").unwrap_or(720.0);
     let mut font_size = 24.0f64;
     if let Ok(v) = svc.call("storeGet", serde_json::json!({ "key": "settings" })).await {
-        width = v.get("dlWidth").and_then(|x| x.as_f64()).unwrap_or(720.0);
+        if num("width").is_none() {
+            width = v.get("dlWidth").and_then(|x| x.as_f64()).unwrap_or(720.0);
+        }
         font_size = v.get("dlFontSize").and_then(|x| x.as_f64()).unwrap_or(24.0);
     }
-    // 默认高度按两行字号估；用户可自由拖拽缩放，行数随高度自适应
-    let height = 60.0 + font_size * 1.5 * 2.0 + 16.0;
+    // 默认高度按两行字号估；有记忆值就用记忆值（用户拖过的大小）
+    let height = num("height").unwrap_or(60.0 + font_size * 1.5 * 2.0 + 16.0);
     let mut builder = tauri::WebviewWindowBuilder::new(
         &app,
         "lyrics",

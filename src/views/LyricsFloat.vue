@@ -25,12 +25,31 @@ interface DlSong {
 const locked = ref(false)
 const hover = ref(false)
 
+// 记住位置/大小/锁定态（前端 store 读写已验证可靠；Rust 侧写入会被静默丢弃）
+interface Remember {
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  locked?: boolean
+}
+let remembered: Remember = {}
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+function remember(patch: Remember) {
+  remembered = { ...remembered, ...patch }
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    void api.lyricsRemember(remembered).catch(() => {})
+  }, 400)
+}
+
 let offs: UnlistenFn[] = []
 const win = getCurrentWindow()
 
-async function applyLock(v: boolean) {
+async function applyLock(v: boolean, persist = true) {
   locked.value = v
   if (v) hover.value = false // 穿透后 mouseleave 不会再触发，提示必须手动收起
+  if (persist) remember({ locked: v })
   await api.lyricsLock(v)
 }
 
@@ -60,8 +79,30 @@ onMounted(async () => {
   )
   // 主窗口的解锁按钮（锁定穿透后本窗口收不到鼠标，解锁只能从设置来）
   offs.push(await listen<boolean>('dl-lock', v => applyLock(v.payload)))
-  // 拖动结束后让 Rust 记录窗口位置
-  offs.push(await win.onMoved(() => api.lyricsSavePos().catch(() => {})))
+  // 拖动/缩放后记住位置与大小
+  offs.push(
+    await win.onMoved(({ payload }) => {
+      // 事件给的是物理像素，Rust builder.position 要逻辑像素
+      const dpr = window.devicePixelRatio || 1
+      remember({ x: Math.round(payload.x / dpr), y: Math.round(payload.y / dpr) })
+    }),
+  )
+  offs.push(
+    await win.onResized(({ payload }) => {
+      const dpr = window.devicePixelRatio || 1
+      remember({ width: payload.width / dpr, height: payload.height / dpr })
+    }),
+  )
+  // 恢复上次的锁定态
+  try {
+    const saved = await api.storeGet<Remember>('lyricsWindow')
+    if (saved) {
+      remembered = saved
+      if (saved.locked) await applyLock(true, false)
+    }
+  } catch {
+    /* 没有记忆就按默认 */
+  }
   // 配置全量拉取（唯一配置通道）
   const poll = setInterval(() => {
     api.storeGet<Record<string, unknown>>('settings')

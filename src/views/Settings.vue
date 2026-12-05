@@ -64,8 +64,11 @@ const busyLyrics = ref(false)
 async function toggleDesktopLyrics() {
   busyLyrics.value = true
   try {
-    if (settings.desktopLyrics) await api.lyricsOpen()
-    else await api.lyricsClose()
+    if (settings.desktopLyrics) {
+      // 把上次记住的位置/大小传给悬浮窗（否则每次都从中间开始）
+      const g = await api.storeGet<{ x?: number; y?: number; width?: number; height?: number }>('lyricsWindow')
+      await api.lyricsOpen(g ?? undefined)
+    } else await api.lyricsClose()
   } catch (e) {
     settings.desktopLyrics = false
     toast(e instanceof Error ? e.message : String(e), 'error', 4000)

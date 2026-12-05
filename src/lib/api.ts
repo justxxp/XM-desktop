@@ -141,11 +141,15 @@ export const api = {
   storeSet: (key: string, value: unknown) => call<boolean>('storeSet', { key, value }),
   exportData: () => uiCall<string>('export_data'),
   importData: () => uiCall<{ storeKeys: number; sources: number }>('import_data'),
-  lyricsOpen: () => uiCall<boolean>('lyrics_window_open'),
+  lyricsOpen: (geom?: { x?: number; y?: number; width?: number; height?: number }) =>
+    uiCall<boolean>('lyrics_window_open', { geom: geom ?? null }),
   lyricsClose: () => uiCall<boolean>('lyrics_window_close'),
   lyricsLock: (lock: boolean) => uiCall<boolean>('lyrics_window_lock', { lock }),
   lyricsSavePos: () => uiCall<boolean>('lyrics_window_save_pos'),
   lyricsResize: (width: number) => uiCall<boolean>('lyrics_window_resize', { width }),
+  /** 悬浮窗自己记住几何与锁定态（前端 store 读写已验证可靠） */
+  lyricsRemember: (v: { x?: number; y?: number; width?: number; height?: number; locked?: boolean }) =>
+    call<boolean>('storeSet', { key: 'lyricsWindow', value: v }),
   lyricsShow: (visible: boolean) => uiCall<boolean>('lyrics_window_show', { visible }),
 }
 
