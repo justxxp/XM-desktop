@@ -66,6 +66,7 @@ internal object LxSourceBridge {
             Log.w(TAG, "无法解析歌曲来源: $id")
             return
         }
+        Log.i(TAG, "预取 $id source=$source")
         val musicInfo = buildMusicInfo(track, source, pure)
         val list = musicInfo.optJSONArray("qualitys")
         val available = (0 until (list?.length() ?: 0)).mapNotNull { list!!.optString(it) }

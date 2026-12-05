@@ -166,6 +166,7 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
     fun openQueue() = navigate(NativeRoute("queue", providerId = player.value.current?.providerId ?: route.value.providerId, profileId = player.value.current?.profileId ?: route.value.profileId))
 
     init {
+        viewModelScope.launch { org.yaqmc.android.mediasource.LxSourceEngine.autoLoad(getApplication()) }
         viewModelScope.launch {
             route.map { it.providerId to it.profileId }.distinctUntilChanged().drop(1).collectLatest { (providerId, profileId) ->
                 _account.value = AccountUi(providerId = providerId, profileId = profileId)
@@ -541,7 +542,7 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
 
     fun playQueueEntry(id: String) {
         val entry = player.value.entries.find { it.id == id } ?: return
-        viewModelScope.launch { runCatching { org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, entry.track) } }
+        viewModelScope.launch { runCatching { org.yaqmc.android.mediasource.LxSourceEngine.awaitReady(getApplication()); org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, entry.track) } }
         if (player.value.authoritative) command("player_play_queue_entry", JSONObject().put("entryId", id))
         else command("player_play_from_queue", JSONObject().put("index", entry.index))
     }
@@ -624,7 +625,7 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
 
     private suspend fun startTracks(tracks: List<Track>, start: Track? = tracks.firstOrNull(), shuffle: Boolean? = null, continuation: String? = null) {
         // lx 音源：先用自定义源算好播放地址，注入 Rust provider 缓存
-        start?.let { runCatching { org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, it) } }
+        start?.let { runCatching { org.yaqmc.android.mediasource.LxSourceEngine.awaitReady(getApplication()); org.yaqmc.android.mediasource.LxSourceBridge.prefetch(core, it) } }
         // 顺带预取下一首，封面/自动切歌时直接可用
         val startIndex = start?.let { s -> tracks.indexOfFirst { it.id == s.id } } ?: 0
         tracks.getOrNull(startIndex + 1)?.let { next ->

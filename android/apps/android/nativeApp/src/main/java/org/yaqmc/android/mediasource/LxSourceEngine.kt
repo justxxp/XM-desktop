@@ -160,6 +160,22 @@ internal object LxSourceEngine {
         return name to version
     }
 
+    /** 确保脚本就绪（未加载则加载），供取流前调用 */
+    suspend fun awaitReady(context: Context): Boolean {
+        if (initialized) return true
+        return autoLoad(context)
+    }
+
+    /** 启动时自动加载上次选中的脚本（否则新进程里取流会因「脚本未加载」直接跳过） */
+    suspend fun autoLoad(context: Context): Boolean {
+        val file = selectedFile(context) ?: return false
+        val entry = scripts(context).firstOrNull { it.file == file } ?: return false
+        if (initialized && scriptPath == File(dir(context), entry.file).absolutePath) return true
+        scriptPath = File(dir(context), entry.file).absolutePath
+        trace("自动加载脚本 " + entry.name)
+        return ensureLoaded(context, entry)
+    }
+
     /** 载入脚本 */
     suspend fun load(context: Context, entry: ScriptEntry): Boolean {
         val file = File(dir(context), entry.file)
