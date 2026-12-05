@@ -186,6 +186,21 @@ async fn board_songs(source: &str, bang: &str, take: usize) -> anyhow::Result<Ve
     Ok(list.into_iter().take(take).collect())
 }
 
+/// 封面 URL 按平台补尺寸（酷我要加 /300、网易要 ?param、QQ 要 T00xRxNxN…）
+fn cover_for(source: &str, url: &str, px: u32) -> String {
+    if url.is_empty() {
+        return String::new();
+    }
+    match source {
+        "tx" => lx_tx::resize_pic(url, px),
+        "kw" => lx_kw::resize_pic(url, px),
+        "kg" => lx_kg::resize_pic(url, px),
+        "wy" => lx_wy::resize_pic(url, px),
+        "mg" => lx_mg::resize_pic(url, px),
+        _ => url.to_owned(),
+    }
+}
+
 fn source_label(source: &str) -> &'static str {
     match source {
         "tx" => "QQ音乐",
@@ -256,7 +271,7 @@ fn to_song(info: &MusicInfo) -> Song {
         artists: split_artists(&info.singer),
         album: AlbumSummary { id: info.meta.album_id.clone().unwrap_or_default(), title: info.meta.album_name.clone() },
         artwork: Artwork {
-            src: info.meta.pic_url.clone().unwrap_or_default(),
+            src: cover_for(&info.source, &info.meta.pic_url.clone().unwrap_or_default(), 500),
             alt: info.name.clone(),
             dominant_color: String::new(),
             variants: Vec::new(),
@@ -664,7 +679,7 @@ impl MusicProvider for LxProvider {
                     id: source.to_owned(),
                     display_name: if detail.info.author.is_empty() { source_label(&source_str).to_owned() } else { detail.info.author.clone() },
                 },
-                artwork: artwork_of(detail.info.img.clone(), &detail.info.name),
+                artwork: artwork_of(cover_for(&source_str, &detail.info.img.clone(), 400), &detail.info.name),
                 updated_label: detail.info.play_count.clone(),
                 tracks,
             });
@@ -708,7 +723,7 @@ impl MusicProvider for LxProvider {
                         serde_json::json!({
                             "id": format!("{}_sl_{}", source, item.id),
                             "name": item.name,
-                            "img": item.img,
+                            "img": cover_for(source, &item.img, 400),
                             "author": item.author,
                             "playCount": item.play_count,
                         })
@@ -758,7 +773,7 @@ impl MusicProvider for LxProvider {
                     items.push(serde_json::json!({
                         "id": format!("{}_bd_{}", source, board.id.strip_prefix(&format!("{}__", source)).unwrap_or(&board.id)),
                         "name": board.name,
-                        "pic": board.pic,
+                        "pic": board.pic.clone().map(|u| cover_for(source, &u, 400)).unwrap_or_default(),
                         "platform": source_label(source),
                         "top": songs,
                     }));
@@ -787,7 +802,7 @@ impl MusicProvider for LxProvider {
                 id: "wy".to_owned(),
                 display_name: "网易云音乐".to_owned(),
             },
-            artwork: artwork_of(b.pic.clone().unwrap_or_default(), &b.name),
+            artwork: artwork_of(cover_for("wy", &b.pic.clone().unwrap_or_default(), 400), &b.name),
             updated_label: String::new(),
             tracks: Vec::new(),
         };
@@ -804,7 +819,7 @@ impl MusicProvider for LxProvider {
                     id: format!("wy_bd_{}", first.id),
                     title: first.name.clone(),
                     artist: ArtistSummary { id: "wy".to_owned(), name: "网易云音乐".to_owned() },
-                    artwork: artwork_of(first.pic.clone().unwrap_or_default(), &first.name),
+                    artwork: artwork_of(cover_for("wy", &first.pic.clone().unwrap_or_default(), 400), &first.name),
                     release_year: 0,
                     genre: String::new(),
                     description: String::new(),

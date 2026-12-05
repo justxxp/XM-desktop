@@ -331,7 +331,18 @@ private fun ChartBoardCard(title: String, platform: String, cover: String, top: 
         Spacer(Modifier.height(10.dp))
         Row {
             Box(Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).background(scheme.surface.copy(alpha = 0.5f))) {
-                if (cover.isNotBlank()) AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (cover.isNotBlank()) {
+                    AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.linearGradient(listOf(Color(0xFF5B6BD6), Color(0xFF9B5BD6))),
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(title.take(1), color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
