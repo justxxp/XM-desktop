@@ -6,7 +6,7 @@ on:
   push:
     paths:
       - 'android/**'
-  tags: ['v*']
+      - '.github/workflows/android-apk.yml'
 
 permissions:
   contents: write
