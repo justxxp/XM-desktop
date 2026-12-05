@@ -464,15 +464,15 @@ internal object LxSourceEngine {
         try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 8_000
+                connectTimeout = 3_000
+                readTimeout = 3_000
                 instanceFollowRedirects = true
-                setRequestProperty("Range", "bytes=0-2047")
+                setRequestProperty("Range", "bytes=0-511")
                 setRequestProperty("User-Agent", DEFAULT_UA)
             }
             val code = conn.responseCode
             val type = (conn.contentType ?: "").lowercase()
-            conn.inputStream.use { it.readNBytes(2048) }
+            conn.inputStream.use { it.readNBytes(512) }
             if (code !in 200..299) {
                 Log.w(TAG, "地址校验失败 HTTP " + code + " " + url.take(120))
                 return@withContext (false to null)

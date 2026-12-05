@@ -236,15 +236,7 @@ private fun PlayerSourceRow(track: Track, player: PlayerState, model: NativeView
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Box {
-                SourceChip("音质", quality, enabled = enabled) { qualityMenu = true }
-                UpwardMenu(qualityMenu, { qualityMenu = false }) {
-                    QualityChoices(player.selection.requested.ifBlank { player.quality }, player.selection) {
-                        qualityMenu = false
-                        model.changeQuality(it, current = true)
-                    }
-                }
-            }
+            SourceChip("音质", quality, enabled = false) {}
             Box {
                 SourceChip("音源", platformName, enabled = enabled && !status.busy) { platformMenu = true }
                 UpwardMenu(platformMenu, { platformMenu = false }) {
@@ -295,7 +287,12 @@ private fun UpwardMenu(expanded: Boolean, dismiss: () -> Unit, content: @Composa
     if (!expanded) return
     androidx.compose.ui.window.Popup(
         alignment = Alignment.BottomStart,
-        properties = androidx.compose.ui.window.PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true),
+        properties = androidx.compose.ui.window.PopupProperties(
+            focusable = true,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+        ),
+        onDismissRequest = { dismiss() },
     ) {
         Surface(
             shape = RoundedCornerShape(10.dp),
@@ -303,7 +300,9 @@ private fun UpwardMenu(expanded: Boolean, dismiss: () -> Unit, content: @Composa
             tonalElevation = 3.dp,
             shadowElevation = 6.dp,
         ) {
-            Column(Modifier.padding(vertical = 4.dp)) { content() }
+            Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                content()
+            }
         }
     }
 }

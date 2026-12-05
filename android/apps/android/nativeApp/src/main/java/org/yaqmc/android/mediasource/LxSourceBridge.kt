@@ -223,88 +223,117 @@ internal object LxSourceBridge {
         else -> null
     }
 
-    /** 预取；preferredQuality 为用户在播放页选的音质（优先尝试） */
+    /**
+     * 预取播放地址。顺序对齐官方洛雪：
+     *   1) 原平台（只试最高音质；脚本整体失败就换源，不做无效的换音质重试）
+     *   2) 同脚本跨源同曲（用其它平台的同一首歌）
+     *   3) 换脚本（最多 3 个）
+     */
     suspend fun prefetch(core: NativeCoreApi, track: Track, context: Context, preferredQuality: String? = null): Boolean {
         if (track.providerId.isNotBlank() && track.providerId != PROVIDER_ID) return false
         val id = track.id
         val source = id.substringBefore('_')
         val pure = id.substringAfter('_', "")
         if (source.length != 2 || pure.isEmpty()) {
-            Log.w(TAG, "无法解析歌曲来源: $id")
+            Log.w(TAG, "无法解析歌曲来源: " + id)
             return false
         }
-        Log.i(TAG, "预取 $id source=$source")
+        Log.i(TAG, "预取 " + id + " source=" + source)
         val musicInfo = buildMusicInfo(track, source, pure)
         val list = musicInfo.optJSONArray("qualitys")
         val available = (0 until (list?.length() ?: 0)).mapNotNull { list!!.optString(it) }
         val availableOrder = qualityOrder.filter { available.contains(it) }.ifEmpty { listOf("320k", "128k") }
-        // 用户选定的音质优先，其次按可用音质从高到低
         val preferred = preferredQuality?.let { scriptQuality(it) }
         val candidates = if (preferred != null && availableOrder.contains(preferred)) {
             listOf(preferred) + availableOrder.filter { it != preferred }
         } else availableOrder
 
-        // 取到地址后再验一次（脚本有时给已失效的代理链），失败就换音质再来
         var url: String? = null
         var mimeType: String? = null
         var usedPlatform = source
         var usedQuality = candidates.firstOrNull() ?: "320k"
-        for (quality in candidates.take(3)) {
-            val raw = LxSourceEngine.musicUrlWithFallback(context, source, musicInfo, quality)
-            if (raw.isNullOrBlank()) continue
-            // 明文 http 会被系统网络策略拦下，优先升级成 https 再验
-            val candidates = if (raw.startsWith("http://")) listOf("https://" + raw.removePrefix("http://"), raw) else listOf(raw)
-            for (candidate in candidates) {
+
+        suspend fun accept(raw: String?, quality: String): Boolean {
+            if (raw.isNullOrBlank()) return false
+            val list = if (raw.startsWith("http://")) listOf("https://" + raw.removePrefix("http://"), raw) else listOf(raw)
+            for (candidate in list) {
                 val (ok, contentType) = LxSourceEngine.validateUrl(candidate)
                 if (ok) {
                     url = candidate
                     mimeType = contentType
                     usedQuality = quality
-                    break
+                    return true
                 }
             }
-            if (url != null) break
-            Log.w(TAG, "脚本返回的地址不可用，换音质重试: $raw")
-            kotlinx.coroutines.delay(300)
+            return false
         }
-        if (url.isNullOrBlank()) {
-            // 换源同曲：同一个脚本，用其它平台的同一首歌再试
+
+        // 1) 原平台
+        for (quality in candidates) {
+            val raw = LxSourceEngine.musicUrl(source, musicInfo, quality)
+            if (raw.isNullOrBlank()) break // 脚本整体失败 → 换源，而不是换音质
+            if (accept(raw, quality)) break
+        }
+
+        // 2) 跨源同曲（同一个脚本）
+        if (url == null) {
             val other = findOtherSource(core, track)
             if (other != null) {
                 val otherSource = other.id.substringBefore('_')
                 val otherPure = other.id.substringAfter('_', "")
                 val otherInfo = buildMusicInfo(other, otherSource, otherPure)
-                for (quality in candidates.take(2)) {
-                    val otherUrl = LxSourceEngine.musicUrlWithFallback(context, otherSource, otherInfo, quality)
-                    if (otherUrl.isNullOrBlank()) continue
-                    val (ok, contentType) = LxSourceEngine.validateUrl(otherUrl)
-                    if (!ok) continue
-                    url = otherUrl
-                    mimeType = contentType
-                    usedPlatform = otherSource
-                    usedQuality = quality
-                    break
+                for (quality in candidates) {
+                    val otherUrl = LxSourceEngine.musicUrl(otherSource, otherInfo, quality)
+                    if (otherUrl.isNullOrBlank()) break
+                    if (accept(otherUrl, quality)) {
+                        usedPlatform = otherSource
+                        break
+                    }
                 }
             }
         }
+
+        // 3) 换脚本（最多 3 个）
+        if (url == null) {
+            val otherScripts = LxSourceEngine.scripts(context)
+                .filter { it.file != LxSourceEngine.selectedFile(context) }
+                .take(3)
+            for (script in otherScripts) {
+                Log.i(TAG, "兜底换脚本：" + script.name)
+                val loaded = runCatching { LxSourceEngine.load(context, script) }.getOrDefault(false)
+                if (!loaded) continue
+                val raw = LxSourceEngine.musicUrl(source, musicInfo, usedQuality)
+                if (accept(raw, usedQuality)) break
+            }
+        }
+
+        if (url == null) {
+            Log.w(TAG, "脚本未返回可用 URL: " + id)
+            return false
+        }
+        inject(core, id, url!!, mimeType)
+        _resolution.value = Resolution(
+            trackId = id,
+            platform = usedPlatform,
+            script = LxSourceEngine.currentScriptName(context),
+            quality = usedQuality,
+        )
+        return true
+    }
+
+    /** 注入播放地址 */
+    private suspend fun inject(core: NativeCoreApi, trackId: String, url: String, mimeType: String?) {
         runCatching {
             core.invoke(
                 "provider_extension",
                 JSONObject().put("providerId", PROVIDER_ID).put("profileId", "default")
                     .put("action", "put_url")
-                    .put("params", JSONObject().put("trackId", id).put("url", url).put("ttlSeconds", 600)
+                    .put("params", JSONObject().put("trackId", trackId).put("url", url).put("ttlSeconds", 600)
                         .put("headers", JSONObject().put("User-Agent", LxSourceEngine.DEFAULT_UA))
                         .put("mimeType", mimeType ?: JSONObject.NULL)),
                 host = true,
             )
-            Log.i(TAG, "已注入播放地址: $id")
-            _resolution.value = Resolution(
-                trackId = id,
-                platform = usedPlatform,
-                script = LxSourceEngine.currentScriptName(context),
-                quality = usedQuality,
-            )
-        }.onFailure { Log.w(TAG, "注入失败: ${it.message}") }
-        return true
+            Log.i(TAG, "已注入播放地址: " + trackId)
+        }.onFailure { Log.w(TAG, "注入失败: " + (it.message ?: "")) }
     }
 }
