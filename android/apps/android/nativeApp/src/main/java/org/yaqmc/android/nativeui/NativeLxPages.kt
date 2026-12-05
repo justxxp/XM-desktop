@@ -119,23 +119,36 @@ private fun SourceChips(selected: String, onSelect: (String) -> Unit) {
 @Composable
 internal fun LxSonglistSquare(model: NativeViewModel) {
     var source by rememberSaveable { mutableStateOf("wy") }
-    var sort by rememberSaveable { mutableStateOf("hot") }
+    // 空串表示「还没从接口拿到该源的排序项」，此时不发列表请求
+    var sort by rememberSaveable { mutableStateOf("") }
     var tag by rememberSaveable { mutableStateOf("") }
     var refreshTick by remember { mutableIntStateOf(0) }
+    val sorts = remember(source) { mutableStateListOf<Pair<String, String>>() }
+    val tags = remember(source) { mutableStateListOf<Pair<String, String>>() }
+    var tagsReady by remember(source) { mutableStateOf(false) }
+    // 选中项统一表示：sort:<id> / tag:（全部）/ tag:<id>
+    val selectedKey = if (tag.isEmpty()) "sort:\$sort" else "tag:\$tag"
     val cacheKey = remember(source, sort, tag) { "$source|$sort|$tag" }
     val entry = remember(cacheKey) { LxCache.square[cacheKey] }
     val items = remember(cacheKey) { mutableStateListOf<JSONObject>().apply { entry?.items?.let { addAll(it) } } }
-    val sorts = remember(source) { mutableStateListOf<Pair<String, String>>() }
-    val tags = remember(source) { mutableStateListOf<Pair<String, String>>() }
     var refreshing by remember(cacheKey) { mutableStateOf(false) }
     var error by remember(cacheKey) { mutableStateOf<String?>(null) }
     val gridState = rememberLazyGridState()
 
+    fun adoptTags(value: JSONObject) {
+        applyTags(value, sorts, tags)
+        // 默认排序取该源的第一项（酷我/酷狗/咪咕/QQ 的 id 各不相同）
+        if (sort.isBlank() || sorts.none { it.first == sort }) sort = sorts.firstOrNull()?.first ?: "hot"
+        if (tag.isNotEmpty() && tags.none { it.first == tag }) tag = ""
+        tagsReady = true
+    }
+
     LaunchedEffect(source, refreshTick) {
+        tagsReady = false
         val cached = LxCache.squareTags[source]
-        LxCache.squareTags[source]?.let { applyTags(it.payload, sorts, tags) }
+        if (cached != null) adoptTags(cached.payload)
         val force = refreshTick > 0
-        if (!force && LxCache.fresh(cached) && cached != null) return@LaunchedEffect
+        if (!force && LxCache.fresh(cached)) return@LaunchedEffect
         runCatching {
             model.core.objectResult(
                 "provider_extension",
@@ -145,11 +158,12 @@ internal fun LxSonglistSquare(model: NativeViewModel) {
             )
         }.onSuccess { value ->
             LxCache.squareTags[source] = LxEntry(System.currentTimeMillis(), value, mutableListOf())
-            applyTags(value, sorts, tags)
+            adoptTags(value)
         }
     }
 
-    LaunchedEffect(cacheKey, refreshTick) {
+    LaunchedEffect(cacheKey, refreshTick, tagsReady) {
+        if (!tagsReady || sort.isBlank()) return@LaunchedEffect
         val cached = LxCache.square[cacheKey]
         val force = refreshTick > 0
         if (!force && LxCache.fresh(cached) && cached != null) {
@@ -181,17 +195,40 @@ internal fun LxSonglistSquare(model: NativeViewModel) {
 
     Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(4.dp))
-        SourceChips(source) { picked -> if (picked != source) source = picked }
+        SourceChips(source) { picked ->
+            if (picked != source) {
+                source = picked
+                // 换源后清空，等新源排序项回来再请求
+                sort = ""
+                tag = ""
+                error = null
+            }
+        }
         Spacer(Modifier.height(6.dp))
+        // 单行单选：排序项 + 全部 + 标签，同一时刻只有一个高亮
         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(sorts.size) { index ->
                 val (id, name) = sorts[index]
-                FilterChip(selected = sort == id, onClick = { sort = id }, label = { Text(name) })
+                FilterChip(
+                    selected = selectedKey == "sort:\$id",
+                    onClick = { sort = id; tag = "" },
+                    label = { Text(name) },
+                )
             }
-            item { FilterChip(selected = tag.isEmpty(), onClick = { tag = "" }, label = { Text("全部") }) }
+            item {
+                FilterChip(
+                    selected = selectedKey == "tag:",
+                    onClick = { tag = ""; sort = sorts.firstOrNull()?.first ?: sort },
+                    label = { Text("全部") },
+                )
+            }
             items(tags.size) { index ->
                 val (id, name) = tags[index]
-                FilterChip(selected = tag == id, onClick = { tag = if (tag == id) "" else id }, label = { Text(name) })
+                FilterChip(
+                    selected = selectedKey == "tag:\$id",
+                    onClick = { tag = id },
+                    label = { Text(name) },
+                )
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -221,8 +258,11 @@ internal fun LxSonglistSquare(model: NativeViewModel) {
                 }
             }
             if (items.isEmpty() && !refreshing) {
-                Text(error ?: "暂无内容", Modifier.align(Alignment.Center),
-                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (!tagsReady) "加载中…" else (error ?: "暂无内容"),
+                    Modifier.align(Alignment.Center),
+                    color = if (error != null && tagsReady) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (error != null && items.isNotEmpty()) {
                 Text(error!!, Modifier.align(Alignment.BottomCenter).padding(12.dp),
