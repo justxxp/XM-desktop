@@ -158,7 +158,7 @@ class NativeCatalogTest {
 
     @Test fun accountProjectionPreservesEntitlementsAndGatesForeignAndExpiredWrites() {
         val account = AccountUi.parse(JSONObject("""{"state":"authenticated","revision":3,"profile":{"nickname":"N","maskedIdentity":"1***9"},"capabilities":{"playlistWrite":true,"favoriteRead":true},"entitlement":{"tier":"super-vip","membership":"expired","expiresAtMs":null,"secondaryEntitlements":["trial"]}}"""))
-        val local = Track(JSONObject("""{"id":"qqmusic:track:1","provider":{"providerId":"qqmusic","trackId":"1"}}"""))
+        val local = Track(JSONObject("""{"id":"lx:track:1","provider":{"providerId":"lx","trackId":"1"}}"""))
         assertEquals("1***9", account.identity)
         assertEquals("expired", account.entitlement!!.getString("membership"))
         assertTrue(account.canWrite(local)) // Membership expiry does not revoke provider-declared playlist rights.

@@ -1,1 +1,590 @@
-//! lx 音源 provider（第一阶段：搜索/取流/歌词）。
+//! lx 音源 provider：把洛雪五家源（tx/kw/kg/wy/mg）接进 YAQMC 的 provider 契约。
+//!
+//! 阶段一（当前）：搜索 + 歌曲信息 + 歌词。
+//! 阶段二：`resolve` 走自定义源（Kotlin QuickJS 桥）取播放地址。
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use lx_core::models::{MusicInfo, MusicMeta};
+use yaqmc_provider_api::model::{
+    AlbumSummary, ArtistSummary, Artwork, LyricDocument, LyricLine,
+    LyricMetadata, LyricSyncMode, LyricWord, ProviderTrackReference, Song, SongAvailability,
+};
+use yaqmc_provider_api::{
+    AccountCapabilities, AccountSnapshot, AccountState, Album, AreaFeed, Artist, ArtistCatalogPage, AudioCodec, AudioFormatInfo,
+    AudioQuality, AudioQualityPreference, CacheStats, CatalogProviderCapabilities,
+    CatalogSearchKind, DiscoverFeed, HomeCacheRead, HomeFeed, LibrarySnapshot, MusicProvider, Page,
+    PlaybackSourceError, PlaybackSourceResolver, ProviderAccount, ProviderCommandError,
+    ProviderResult, ProviderStatus, RecommendationBatch, RecommendationRequest,
+    ResolvedPlaybackSource, SearchResult, ShareTarget,
+};
+
+fn unsupported(what: &str) -> ProviderCommandError {
+    ProviderCommandError {
+        code: "unsupported-operation".to_owned(),
+        message: format!("lx 音源暂不支持{what}"),
+        retryable: false,
+    }
+}
+
+fn no_login() -> ProviderCommandError {
+    ProviderCommandError {
+        code: "unsupported-operation".to_owned(),
+        message: "lx 音源无需登录".to_owned(),
+        retryable: false,
+    }
+}
+
+pub struct LxProvider {
+    http: reqwest::Client,
+    preferred: Mutex<AudioQualityPreference>,
+    generation: AtomicU64,
+    songs: Mutex<HashMap<String, MusicInfo>>,
+}
+
+impl LxProvider {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            http: reqwest::Client::builder()
+                .user_agent("LXAM/0.1 (Android)")
+                .build()
+                .unwrap_or_default(),
+            preferred: Mutex::new(AudioQualityPreference::Automatic),
+            generation: AtomicU64::new(0),
+            songs: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn remember(&self, info: &MusicInfo) {
+        let mut map = self.songs.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() > 4000 {
+            map.clear();
+        }
+        map.insert(info.id.clone(), info.clone());
+    }
+
+    fn recall(&self, id: &str) -> Option<MusicInfo> {
+        self.songs.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
+    }
+
+    fn caps(&self) -> CatalogProviderCapabilities {
+        CatalogProviderCapabilities {
+            search: true,
+            album: false,
+            artist: false,
+            playlist: false,
+            lyrics: true,
+            word_timed_lyrics: true,
+            streaming: true,
+            quality_selection: true,
+        }
+    }
+
+    async fn search_one(
+        &self,
+        source: &str,
+        keyword: &str,
+        page: u32,
+        limit: u32,
+    ) -> anyhow::Result<lx_core::models::SearchResult> {
+        match source {
+            "tx" => lx_tx::search(keyword, page, limit).await,
+            "kw" => lx_kw::search(keyword, page, limit).await,
+            "kg" => lx_kg::search(keyword, page, limit).await,
+            "wy" => lx_wy::search(keyword, page, limit).await,
+            "mg" => lx_mg::search(keyword, page, limit).await,
+            other => anyhow::bail!("未知音源 {other}"),
+        }
+    }
+
+    async fn lyric_one(&self, info: &MusicInfo) -> anyhow::Result<lx_core::models::LyricInfo> {
+        match info.source.as_str() {
+            "tx" => lx_tx::lyric(info).await,
+            "kw" => lx_kw::lyric(info).await,
+            "kg" => lx_kg::lyric(info).await,
+            "wy" => lx_wy::lyric(info).await,
+            "mg" => lx_mg::lyric(info).await,
+            other => anyhow::bail!("未知音源 {other}"),
+        }
+    }
+}
+
+fn split_artists(singer: &str) -> Vec<ArtistSummary> {
+    let parts: Vec<&str> = singer
+        .split(|c: char| matches!(c, '/' | '、' | '&' | ';' | ','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let list = if parts.is_empty() { vec![singer.trim()] } else { parts };
+    list.into_iter()
+        .map(|name| ArtistSummary { id: name.to_owned(), name: name.to_owned() })
+        .collect()
+}
+
+fn rank(q: AudioQuality) -> u8 {
+    match q {
+        AudioQuality::Standard => 0,
+        AudioQuality::High => 1,
+        AudioQuality::Lossless => 2,
+        AudioQuality::HiRes => 3,
+        AudioQuality::Master => 4,
+    }
+}
+
+fn quality_of(meta: &MusicMeta) -> (AudioQuality, Vec<AudioFormatInfo>) {
+    let mut best = AudioQuality::Standard;
+    let mut formats = Vec::new();
+    for q in &meta.qualitys {
+        let (quality, codec, lossless) = match q.ty.as_str() {
+            "flac24bit" => (AudioQuality::HiRes, AudioCodec::Flac, true),
+            "flac" => (AudioQuality::Lossless, AudioCodec::Flac, true),
+            "320k" => (AudioQuality::High, AudioCodec::Mp3, false),
+            "192k" => (AudioQuality::High, AudioCodec::Aac, false),
+            _ => (AudioQuality::Standard, AudioCodec::Mp3, false),
+        };
+        if rank(quality) > rank(best) {
+            best = quality;
+        }
+        formats.push(AudioFormatInfo { quality, codec, bitrate_kbps: None, sample_rate_hz: None, bit_depth: None, lossless });
+    }
+    (best, formats)
+}
+
+fn to_song(info: &MusicInfo) -> Song {
+    let (quality, audio_formats) = quality_of(&info.meta);
+    let duration_ms = info
+        .interval
+        .as_deref()
+        .and_then(|s| s.split_once(':'))
+        .map(|(m, s)| m.trim().parse::<u64>().unwrap_or(0) * 60_000 + s.trim().parse::<u64>().unwrap_or(0) * 1000)
+        .unwrap_or(0);
+    Song {
+        id: info.id.clone(),
+        title: info.name.clone(),
+        artists: split_artists(&info.singer),
+        album: AlbumSummary { id: info.meta.album_id.clone().unwrap_or_default(), title: info.meta.album_name.clone() },
+        artwork: Artwork {
+            src: info.meta.pic_url.clone().unwrap_or_default(),
+            alt: info.name.clone(),
+            dominant_color: String::new(),
+            variants: Vec::new(),
+        },
+        duration_ms,
+        track_number: 0,
+        is_favorite: false,
+        quality,
+        availability: SongAvailability::Available,
+        audio_formats,
+        playback_capability: None,
+        provider: Some(ProviderTrackReference {
+            provider_id: "lx".to_owned(),
+            origin_provider_id: None,
+            profile_id: yaqmc_provider_api::DEFAULT_PROFILE_ID.to_owned(),
+            track_id: info.id.clone(),
+            numeric_id: None,
+            album_id: info.meta.album_id.clone(),
+            media_id: Some(info.meta.song_id.clone()),
+        }),
+    }
+}
+
+fn ts_of(line: &str) -> Option<u64> {
+    let rest = line.strip_prefix('[')?;
+    let (stamp, _) = rest.split_once(']')?;
+    let (m, s) = stamp.split_once(':')?;
+    let minutes: u64 = m.trim().parse().ok()?;
+    let (sec, frac) = match s.split_once('.') {
+        Some((sec, frac)) => (sec, frac),
+        None => (s, ""),
+    };
+    let seconds: u64 = sec.trim().parse().ok()?;
+    let millis = match frac.len() {
+        0 => 0,
+        1 => frac.parse::<u64>().ok()? * 100,
+        2 => frac.parse::<u64>().ok()? * 10,
+        _ => frac.get(0..3)?.parse::<u64>().ok()?,
+    };
+    Some(minutes * 60_000 + seconds * 1_000 + millis)
+}
+
+fn parse_plain(text: &str) -> Vec<(u64, String)> {
+    text.lines()
+        .filter_map(|l| {
+            let ms = ts_of(l)?;
+            let body = l.split_once(']').map(|(_, b)| b.trim().to_owned())?;
+            if body.is_empty() { None } else { Some((ms, body)) }
+        })
+        .collect()
+}
+
+/// LX 逐字格式：`[mm:ss.xxx]<offsetMs,durMs>字<offsetMs,durMs>字…`
+fn parse_word_timed(text: &str) -> Vec<LyricLine> {
+    let mut out = Vec::new();
+    for l in text.lines() {
+        let Some(base) = ts_of(l) else { continue };
+        let body = l.split_once(']').map(|(_, b)| b).unwrap_or("");
+        let mut words = Vec::new();
+        let mut text_all = String::new();
+        let mut rest = body;
+        while let Some(open) = rest.find('<') {
+            let Some(close) = rest[open..].find('>') else { break };
+            let tag = &rest[open + 1..open + close];
+            let chunk = &rest[open + close + 1..];
+            let end = chunk.find('<').unwrap_or(chunk.len());
+            let word = &chunk[..end];
+            let mut it = tag.split(',');
+            let offset: u64 = it.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+            let dur: u64 = it.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+            if !word.is_empty() {
+                words.push(LyricWord { start_ms: base + offset, end_ms: base + offset + dur, text: word.to_owned() });
+                text_all.push_str(word);
+            }
+            rest = &chunk[end..];
+        }
+        if words.is_empty() { continue }
+        out.push(LyricLine {
+            id: base.to_string(),
+            start_ms: Some(base),
+            end_ms: None,
+            text: text_all,
+            translation: None,
+            romanization: None,
+            vocalist_id: None,
+            words,
+        });
+    }
+    out
+}
+
+fn build_lyric_document(song_id: &str, lyric: &lx_core::models::LyricInfo) -> LyricDocument {
+    let mut lines = lyric
+        .lxlyric
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(parse_word_timed)
+        .unwrap_or_default();
+    let sync_mode = if lines.is_empty() { LyricSyncMode::Line } else { LyricSyncMode::Word };
+    if lines.is_empty() {
+        let trans: HashMap<u64, String> = lyric
+            .tlyric
+            .as_deref()
+            .map(|t| parse_plain(t).into_iter().collect())
+            .unwrap_or_default();
+        lines = parse_plain(lyric.lyric.as_str())
+            .into_iter()
+            .map(|(ms, text)| LyricLine {
+                id: ms.to_string(),
+                start_ms: Some(ms),
+                end_ms: None,
+                text,
+                translation: trans.get(&ms).cloned(),
+                romanization: None,
+                vocalist_id: None,
+                words: Vec::new(),
+            })
+            .collect();
+    } else if let Some(t) = lyric.tlyric.as_deref() {
+        let plain = parse_plain(t);
+        for line in &mut lines {
+            let base = line.start_ms.unwrap_or(0) as i64;
+            if let Some((_, text)) = plain.iter().min_by_key(|(ms, _)| (*ms as i64 - base).abs()) {
+                line.translation = Some(text.clone());
+            }
+        }
+    }
+    LyricDocument {
+        comments: Vec::new(),
+        song_id: song_id.to_owned(),
+        sync_mode,
+        metadata: LyricMetadata { source_label: "lx".to_owned(), language: None, translated_language: None, offset_ms: 0 },
+        vocalists: Vec::new(),
+        lines,
+    }
+}
+
+#[async_trait]
+impl PlaybackSourceResolver for LxProvider {
+    async fn resolve(&self, _song: &Song) -> Result<ResolvedPlaybackSource, PlaybackSourceError> {
+        Err(PlaybackSourceError::ProviderUnsupported)
+    }
+}
+
+#[async_trait]
+impl ProviderAccount for LxProvider {
+    fn account_generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    async fn account_snapshot(&self) -> AccountSnapshot {
+        AccountSnapshot {
+            account: AccountState::Guest { profile: (), entitlement: () },
+            provider_id: "lx".to_owned(),
+            profile_id: yaqmc_provider_api::DEFAULT_PROFILE_ID.to_owned(),
+            revision: 0,
+            capabilities: AccountCapabilities {
+                qr_login: false,
+                favorite_read: false,
+                favorite_write: false,
+                playlist_read: false,
+                playlist_write: false,
+                recent_history_read: false,
+            },
+        }
+    }
+
+    async fn favorite_songs(&self, _cursor: Option<String>, _limit: u32) -> ProviderResult<Page<Song>> {
+        Err(unsupported("账号收藏"))
+    }
+    async fn account_playlists(&self, _cursor: Option<String>, _limit: u32) -> ProviderResult<Page<yaqmc_provider_api::AccountPlaylistSummary>> {
+        Err(unsupported("账号歌单"))
+    }
+    async fn account_playlist_tracks(&self, _playlist: yaqmc_provider_api::AccountPlaylistSummary, _cursor: Option<String>, _limit: u32) -> ProviderResult<yaqmc_provider_api::AccountPlaylistDetail> {
+        Err(unsupported("账号歌单详情"))
+    }
+    async fn account_recently_played(&self, _cursor: Option<String>, _limit: u32) -> ProviderResult<Page<yaqmc_provider_api::RemotePlayHistoryItem>> {
+        Err(unsupported("最近播放"))
+    }
+    async fn set_favorite(&self, _request: yaqmc_provider_api::FavoriteMutationRequest) -> ProviderResult<yaqmc_provider_api::FavoriteMutationResult> {
+        Err(unsupported("收藏"))
+    }
+    async fn create_playlist(&self, _request: yaqmc_provider_api::CreatePlaylistRequest) -> ProviderResult<yaqmc_provider_api::PlaylistMutationResult> {
+        Err(unsupported("建歌单"))
+    }
+    async fn rename_playlist(&self, _request: yaqmc_provider_api::RenamePlaylistRequest) -> ProviderResult<yaqmc_provider_api::PlaylistMutationResult> {
+        Err(unsupported("改歌单名"))
+    }
+    async fn add_playlist_track(&self, _request: yaqmc_provider_api::PlaylistTrackMutationRequest) -> ProviderResult<yaqmc_provider_api::PlaylistMutationResult> {
+        Err(unsupported("加歌"))
+    }
+    async fn remove_playlist_track(&self, _request: yaqmc_provider_api::PlaylistTrackMutationRequest) -> ProviderResult<yaqmc_provider_api::PlaylistMutationResult> {
+        Err(unsupported("移歌"))
+    }
+    async fn delete_playlist(&self, _request: yaqmc_provider_api::DeletePlaylistRequest) -> ProviderResult<yaqmc_provider_api::PlaylistMutationResult> {
+        Err(unsupported("删歌单"))
+    }
+    async fn set_playlist_collected(&self, _request: yaqmc_provider_api::CollectPlaylistRequest) -> ProviderResult<yaqmc_provider_api::PlaylistMutationResult> {
+        Err(unsupported("收藏歌单"))
+    }
+    async fn start_qr_login(&self) -> ProviderResult<AccountSnapshot> {
+        Err(no_login())
+    }
+    async fn prepare_oauth_login(&self, _provider: yaqmc_provider_api::OAuthLoginProvider) -> ProviderResult<yaqmc_provider_api::OAuthPrepareResult> {
+        Err(no_login())
+    }
+    async fn complete_oauth_login(&self, _attempt_id: &str, _callback_url: reqwest::Url) -> ProviderResult<AccountSnapshot> {
+        Err(no_login())
+    }
+    async fn cancel_oauth_login(&self, _attempt_id: &str) -> ProviderResult<AccountSnapshot> {
+        Err(no_login())
+    }
+    async fn heartbeat_qr_login(&self, _attempt_id: String, _owner_lease_id: String) -> ProviderResult<AccountSnapshot> {
+        Err(no_login())
+    }
+    async fn is_oauth_login(&self, _attempt_id: &str) -> bool {
+        false
+    }
+    async fn cancel_qr_login(&self, _attempt_id: String) -> ProviderResult<AccountSnapshot> {
+        Err(no_login())
+    }
+    async fn refresh_qr_login(&self, _attempt_id: Option<String>) -> ProviderResult<AccountSnapshot> {
+        Err(no_login())
+    }
+    async fn restore_session(&self) {}
+    async fn sign_out(&self) -> ProviderResult<AccountSnapshot> {
+        Ok(self.account_snapshot().await)
+    }
+}
+
+// ---------- MusicProvider ----------
+
+#[async_trait]
+impl MusicProvider for LxProvider {
+    fn id(&self) -> &str {
+        "lx"
+    }
+
+    fn display_name(&self) -> &str {
+        "洛雪音源"
+    }
+
+    fn account(&self) -> &dyn ProviderAccount {
+        self
+    }
+
+    fn media_http_client(&self) -> reqwest::Client {
+        self.http.clone()
+    }
+
+    fn capabilities(&self) -> CatalogProviderCapabilities {
+        self.caps()
+    }
+
+    async fn status(&self) -> ProviderStatus {
+        ProviderStatus {
+            provider_id: "lx".to_owned(),
+            profile_id: yaqmc_provider_api::DEFAULT_PROFILE_ID.to_owned(),
+            display_name: "洛雪音源".to_owned(),
+            connection: "online".to_owned(),
+            message: String::new(),
+            preferred_quality: *self.preferred.lock().unwrap_or_else(|e| e.into_inner()),
+            capabilities: self.caps(),
+        }
+    }
+
+    async fn set_preferred_quality(&self, quality: AudioQualityPreference) -> ProviderResult<ProviderStatus> {
+        *self.preferred.lock().unwrap_or_else(|e| e.into_inner()) = quality;
+        Ok(self.status().await)
+    }
+
+    async fn set_current_quality(&self, _track_id: String, quality: AudioQualityPreference) -> ProviderResult<()> {
+        *self.preferred.lock().unwrap_or_else(|e| e.into_inner()) = quality;
+        Ok(())
+    }
+
+    async fn search(&self, query: String, kind: CatalogSearchKind, page: u32, limit: u32) -> ProviderResult<SearchResult> {
+        if kind != CatalogSearchKind::Song {
+            return Err(unsupported("艺术家/专辑/歌单搜索"));
+        }
+        let limit = limit.clamp(1, 100);
+        let (tx, kw, kg, wy, mg) = tokio::join!(
+            self.search_one("tx", &query, page, limit),
+            self.search_one("kw", &query, page, limit),
+            self.search_one("kg", &query, page, limit),
+            self.search_one("wy", &query, page, limit),
+            self.search_one("mg", &query, page, limit),
+        );
+        let mut items: Vec<Song> = Vec::new();
+        let mut has_more = false;
+        let mut failures = 0usize;
+        for res in [tx, kw, kg, wy, mg] {
+            match res {
+                Ok(found) => {
+                    has_more |= found.all_page > page;
+                    for info in found.list {
+                        self.remember(&info);
+                        items.push(to_song(&info));
+                    }
+                }
+                Err(_) => failures += 1,
+            }
+        }
+        if items.is_empty() && failures == 5 {
+            return Err(ProviderCommandError {
+                code: "network".to_owned(),
+                message: "五个音源都没返回结果，检查网络".to_owned(),
+                retryable: true,
+            });
+        }
+        Ok(SearchResult::Song { query, page, has_more, items })
+    }
+
+    async fn song(&self, id: String) -> ProviderResult<Song> {
+        self.recall(&id).map(|info| to_song(&info)).ok_or_else(|| ProviderCommandError {
+            code: "not-found".to_owned(),
+            message: format!("没有缓存的歌曲 {id}，请重新搜索"),
+            retryable: false,
+        })
+    }
+
+    async fn lyrics(&self, song_id: String) -> ProviderResult<Option<LyricDocument>> {
+        let Some(info) = self.recall(&song_id) else { return Ok(None) };
+        match self.lyric_one(&info).await {
+            Ok(lyric) => Ok(Some(build_lyric_document(&song_id, &lyric))),
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn library(&self) -> LibrarySnapshot {
+        LibrarySnapshot { favorite_songs: Vec::new(), saved_albums: Vec::new(), saved_playlists: Vec::new() }
+    }
+
+    fn cache_stats(&self) -> ProviderResult<CacheStats> {
+        Err(unsupported("缓存统计"))
+    }
+
+    fn clear_cache(&self) -> ProviderResult<CacheStats> {
+        Err(unsupported("清理缓存"))
+    }
+
+    async fn remember_songs(&self, _songs: &[Song]) {}
+
+    async fn album(&self, _id: String) -> ProviderResult<Album> {
+        Err(unsupported("专辑详情"))
+    }
+
+    async fn artist(&self, _id: String) -> ProviderResult<Artist> {
+        Err(unsupported("艺术家详情"))
+    }
+
+    async fn artist_catalog(&self, _id: String, _kind: yaqmc_provider_api::ArtistCatalogKind, _page: u32, _limit: u32) -> ProviderResult<ArtistCatalogPage> {
+        Err(unsupported("艺术家列表"))
+    }
+
+    async fn playlist(&self, _id: String) -> ProviderResult<yaqmc_provider_api::Playlist> {
+        Err(unsupported("歌单详情"))
+    }
+
+    async fn home(&self, _refresh: bool) -> ProviderResult<HomeFeed> {
+        // 不做推荐/榜单：返回空 feed，UI 走空态而不是红字报错
+        Ok(HomeFeed {
+            featured: yaqmc_provider_api::FeaturedRelease {
+                eyebrow: "LXAM".to_owned(),
+                album: Album {
+                    id: String::new(),
+                    title: "LXAM".to_owned(),
+                    artist: ArtistSummary { id: String::new(), name: "洛雪音源".to_owned() },
+                    artwork: Artwork { src: String::new(), alt: String::new(), dominant_color: String::new(), variants: Vec::new() },
+                    release_year: 0,
+                    genre: String::new(),
+                    description: String::new(),
+                    tracks: Vec::new(),
+                },
+            },
+            recently_played: Vec::new(),
+            made_for_you: Vec::new(),
+            new_releases: Vec::new(),
+            guess_songlist: None,
+            recommended_songlists: Vec::new(),
+            daily_songlist: None,
+            new_song_songlist: None,
+            radar_based_on_song: None,
+            radar_songs: Vec::new(),
+        })
+    }
+
+    async fn home_cached(&self, _wait_for_account: bool) -> ProviderResult<HomeCacheRead> {
+        Ok(HomeCacheRead::default())
+    }
+
+    async fn discover(&self, _refresh: bool) -> ProviderResult<DiscoverFeed> {
+        Ok(DiscoverFeed {
+            charts: Vec::new(),
+            new_songs: None,
+            new_albums: Vec::new(),
+            popular_songlists: Vec::new(),
+            categories: Vec::new(),
+            podcasts: Vec::new(),
+            new_mvs: Vec::new(),
+            featured: Vec::new(),
+        })
+    }
+
+    async fn area(&self, _enc_area: String) -> ProviderResult<AreaFeed> {
+        Err(unsupported("地区榜"))
+    }
+
+    async fn recommendation_next(&self, _request: RecommendationRequest) -> ProviderResult<RecommendationBatch> {
+        Err(unsupported("推荐"))
+    }
+
+    async fn share_song(&self, _id: String) -> ProviderResult<ShareTarget> {
+        Err(unsupported("分享"))
+    }
+
+    async fn artwork_data_uri(&self, _url: String) -> ProviderResult<String> {
+        Err(unsupported("封面解码"))
+    }
+}

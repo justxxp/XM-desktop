@@ -2107,6 +2107,7 @@ dependencies = [
  "lx-tx",
  "lx-userapi",
  "lx-wy",
+ "reqwest 0.13.4",
  "serde_json",
  "tokio",
  "yaqmc-provider-api",
@@ -5492,6 +5493,7 @@ name = "yaqmc-android"
 version = "0.1.1"
 dependencies = [
  "jni 0.22.4",
+ "lx-provider",
  "ndk-context",
  "rustls",
  "rustls-platform-verifier",

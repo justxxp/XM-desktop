@@ -393,6 +393,7 @@ fn initialize(
     let core = bootstrap(
         config,
         CoreBootstrapInputs {
+            provider: lx_provider::LxProvider::new(),
             credentials,
             audio,
             runtime: runtime.handle().clone(),

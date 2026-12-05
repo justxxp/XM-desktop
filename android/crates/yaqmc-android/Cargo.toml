@@ -19,3 +19,4 @@ tracing = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 yaqmc-core = { path = "../yaqmc-core", default-features = false }
 yaqmc-protocol = { path = "../yaqmc-protocol" }
+lx-provider = { path = "../lx-provider" }

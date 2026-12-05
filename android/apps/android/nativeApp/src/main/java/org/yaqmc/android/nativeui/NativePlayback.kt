@@ -129,7 +129,7 @@ internal fun TrackMenu(track: Track, model: NativeViewModel, share: (Track) -> U
     val favorite = favorites[track.key] ?: track.favorite
     val plugins by model.plugins.state.collectAsStateWithLifecycle()
     val contributions by model.plugins.contributions.collectAsStateWithLifecycle()
-    val available = track.providerId == "qqmusic" || plugins.providers.any { it.text("providerId") == track.providerId && it.optBoolean("available") }
+    val available = track.providerId == "lx" || plugins.providers.any { it.text("providerId") == track.providerId && it.optBoolean("available") }
     val supportsAccount = plugins.providers.firstOrNull { it.text("providerId") == track.providerId }?.optJSONObject("capabilities")?.optBoolean("account", true) != false
     val isCurrent = queueEntry != null && queueEntry.id == player.currentEntry?.id
     Box {

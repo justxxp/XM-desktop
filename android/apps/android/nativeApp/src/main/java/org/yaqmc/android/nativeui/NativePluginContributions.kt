@@ -36,7 +36,7 @@ internal fun pluginSceneId(scene: JSONObject) = "plugin:${scene.text("pluginId")
 @Composable
 internal fun nativeProviderAvailable(model: NativeViewModel, providerId: String): Boolean {
     val state by model.plugins.state.collectAsStateWithLifecycle()
-    return providerId == "qqmusic" || state.providers.any { it.text("providerId") == providerId && it.optBoolean("available") }
+    return providerId == "lx" || state.providers.any { it.text("providerId") == providerId && it.optBoolean("available") }
 }
 
 @UnstableApi

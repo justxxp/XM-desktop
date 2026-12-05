@@ -12,7 +12,7 @@ internal fun JSONArray?.objects(): List<JSONObject> =
 
 internal data class Track(val json: JSONObject) {
     val id: String = json.text("id")
-    val providerId: String = json.optJSONObject("provider")?.text("providerId", "qqmusic") ?: "qqmusic"
+    val providerId: String = json.optJSONObject("provider")?.text("providerId", "lx") ?: "lx"
     val profileId: String = json.optJSONObject("provider")?.text("profileId", "default") ?: "default"
     val title: String = json.text("title")
     val artists: String = json.optJSONArray("artists").objects().joinToString(" / ") { it.text("name") }
@@ -27,7 +27,7 @@ internal data class Track(val json: JSONObject) {
     val writable: Boolean = json.optJSONObject("provider")?.text("trackId")?.isNotBlank() == true
 }
 
-internal data class EntityLink(val kind: String, val id: String, val title: String, val providerId: String = "qqmusic", val profileId: String = "default")
+internal data class EntityLink(val kind: String, val id: String, val title: String, val providerId: String = "lx", val profileId: String = "default")
 
 internal data class CatalogItem(
     val kind: String,
@@ -39,7 +39,7 @@ internal data class CatalogItem(
     val profileId: String = "default",
 ) {
     val id: String = json.text("id", json.text("encArea"))
-    val playbackKey: String = if (providerId.isBlank() || (providerId == "qqmusic" && profileId == "default")) "$kind:$id" else "$providerId:$profileId:$kind:$id"
+    val playbackKey: String = if (providerId.isBlank() || (providerId == "lx" && profileId == "default")) "$kind:$id" else "$providerId:$profileId:$kind:$id"
     val title: String = json.text("title", json.text("name"))
     val artworkImage = NativeArtwork.parse(json.optJSONObject("artwork"), json.text("cover"))
     val subtitle: String = json.optJSONObject("artist")?.text("name")

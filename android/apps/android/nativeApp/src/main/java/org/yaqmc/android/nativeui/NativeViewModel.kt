@@ -41,9 +41,9 @@ import org.yaqmc.android.DiagnosticUploadHttpError
 import org.yaqmc.android.androidSupportDetails
 import org.yaqmc.android.androidSupportText
 
-internal data class NativeRoute(val kind: String = "home", val id: String = "", val query: String = "", val searchKind: String = "song", val playlist: String = "", val tab: String = "top", val providerId: String = "qqmusic", val profileId: String = "default", val pluginId: String = "")
+internal data class NativeRoute(val kind: String = "home", val id: String = "", val query: String = "", val searchKind: String = "song", val playlist: String = "", val tab: String = "top", val providerId: String = "lx", val profileId: String = "default", val pluginId: String = "")
 private val NativeRoute.usesQqHome: Boolean
-    get() = providerId == "qqmusic" && (kind == "home" || (kind == "search" && query.isBlank()))
+    get() = false // LXAM：不使用 QQ 专属首页
 private data class NativeRootState(val route: NativeRoute, val backStack: List<NativeRoute>)
 internal data class PageState(val page: CatalogPage = CatalogPage(titleFor("home")), val loading: Boolean = false, val error: NativeText? = null, val loadingMore: Boolean = false, val moreError: NativeText? = null, val loaded: Boolean = false, val awaitingAccount: Boolean = false)
 
@@ -153,7 +153,7 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
     private var lastAccountRefreshAt = -60_000L
     private var lastQueueJson = ""
     private var lastQueue = emptyList<Track>()
-    private var accountScope = "qqmusic" to "default"
+    private var accountScope = "lx" to "default"
 
     private fun provider(id: String = route.value.providerId, profileId: String = if (id == route.value.providerId) route.value.profileId else "default") =
         JSONObject().put("providerId", id).put("profileId", profileId)
@@ -1347,6 +1347,6 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
 
     companion object {
         private val MobileLoginLeaseRegistryStates = setOf("starting-login", "waiting-for-scan", "waiting-for-confirmation")
-        fun provider(id: String = "qqmusic") = JSONObject().put("providerId", id)
+        fun provider(id: String = "lx") = JSONObject().put("providerId", id)
     }
 }

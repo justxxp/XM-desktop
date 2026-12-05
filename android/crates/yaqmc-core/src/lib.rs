@@ -199,7 +199,7 @@ impl CoreHandle {
     }
 
     pub fn qq_music(&self) -> Arc<dyn yaqmc_provider_api::MusicProvider> {
-        Arc::clone(&self.services.qq_music)
+        Arc::clone(&self.services.provider)
     }
 
     pub fn audio(&self) -> Arc<dyn crate::audio::AudioEngine> {

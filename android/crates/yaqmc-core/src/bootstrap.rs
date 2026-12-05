@@ -15,9 +15,10 @@ use crate::storage::StorageService;
 use crate::system_media::{SystemMediaIntegration, SystemMediaStartConfig};
 use crate::{CoreBootstrapError, CoreConfig, HostCommandPublisher};
 use yaqmc_provider_api::{MusicProvider, ProviderRegistry};
-use yaqmc_provider_qqmusic::create_intree_provider;
 
 pub struct CoreBootstrapInputs {
+    /// 音频源 provider（Android 端注入 lx 音源）
+    pub provider: Arc<dyn MusicProvider>,
     pub credentials: Arc<dyn CredentialStore>,
     pub audio: Arc<dyn AudioEngine>,
     pub runtime: tokio::runtime::Handle,
@@ -33,7 +34,7 @@ pub(crate) struct CoreServices {
     pub logging: Arc<LoggingHandle>,
     pub credentials: Arc<dyn CredentialStore>,
     pub providers: Arc<ProviderRegistry>,
-    pub qq_music: Arc<dyn MusicProvider>,
+    pub provider: Arc<dyn MusicProvider>,
     pub audio: Arc<dyn AudioEngine>,
     pub player: Arc<PlayerService>,
     pub continuation: Arc<crate::continuation::ContinuationService>,
@@ -80,14 +81,10 @@ impl CoreServices {
             }),
         );
         let credentials = inputs.credentials;
-        let qq_music = create_intree_provider(
-            Arc::clone(&storage),
-            Arc::clone(&credentials),
-            config.paths.cache_dir.join("fixture-media"),
-        )
-        .map_err(CoreBootstrapError::from_error)?;
+        // 唯一 provider：lx 音源（五家内置搜索/歌词 + 自定义源取流）
+        let provider = Arc::clone(&inputs.provider);
         let providers = Arc::new(
-            ProviderRegistry::new("qqmusic", [Arc::clone(&qq_music)])
+            ProviderRegistry::new("lx", [Arc::clone(&provider)])
                 .map_err(CoreBootstrapError::from_error)?,
         );
         #[cfg(feature = "plugins")]
@@ -115,7 +112,7 @@ impl CoreServices {
         let preparer: Arc<dyn MediaPreparer> = Arc::new(crate::media::PassthroughMediaPreparer);
         #[cfg(not(feature = "test-provider"))]
         let preparer: Arc<dyn MediaPreparer> = Arc::new(CachedMediaPreparer::new(
-            qq_music.media_http_client(),
+            provider.media_http_client(),
             Arc::clone(&storage),
         ));
         let player = Arc::new(PlayerService::with_runtime(
@@ -132,11 +129,11 @@ impl CoreServices {
         );
         continuation.start_monitor(&inputs.runtime);
         if let Ok(Some(snapshot)) = storage.load_queue::<PlayerSnapshot>() {
-            let qq_music = Arc::clone(&qq_music);
+            let provider = Arc::clone(&provider);
             let player = Arc::clone(&player);
             let runtime = inputs.runtime.clone();
             std::thread::spawn(move || {
-                runtime.block_on(qq_music.remember_songs(&snapshot.queue));
+                runtime.block_on(provider.remember_songs(&snapshot.queue));
                 runtime.block_on(player.restore(snapshot));
             })
             .join()
@@ -155,7 +152,7 @@ impl CoreServices {
             logging,
             credentials,
             providers,
-            qq_music,
+            provider,
             audio,
             player,
             continuation,

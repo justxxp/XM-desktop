@@ -9,7 +9,7 @@ internal data class AccountUi(
     val identity: String = "", val entitlement: JSONObject? = null, val revision: Long = 0,
     val capabilities: JSONObject = JSONObject(), val expiresAt: Long? = null,
     val upstreamCode: Int? = null,
-    val providerId: String = "qqmusic", val profileId: String = "default",
+    val providerId: String = "lx", val profileId: String = "default",
 ) {
     val authenticated: Boolean get() = state == "authenticated"
     val loginPending: Boolean get() = state in setOf("starting-login", "waiting-for-scan", "waiting-for-confirmation")
@@ -29,7 +29,7 @@ internal data class AccountUi(
                 value.text("qrImageDataUri"), value.text("attemptId"), capabilities.optBoolean("favoriteWrite"),
                 profile?.text("maskedIdentity").orEmpty(), value.optJSONObject("entitlement"), value.optLong("revision"), capabilities,
                 if (value.isNull("expiresAtMs")) null else value.optLong("expiresAtMs"),
-                if (value.isNull("upstreamCode")) null else value.optInt("upstreamCode"), value.text("providerId", "qqmusic"), value.text("profileId", "default"))
+                if (value.isNull("upstreamCode")) null else value.optInt("upstreamCode"), value.text("providerId", "lx"), value.text("profileId", "default"))
         }
     }
 }

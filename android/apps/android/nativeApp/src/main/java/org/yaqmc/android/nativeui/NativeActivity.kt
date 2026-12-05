@@ -121,7 +121,7 @@ class NativeActivity : ComponentActivity() {
     private fun share(track: Track, kind: SongShareKind) {
         if (shareJob?.isActive == true) return
         shareJob = model.action {
-            val providers = model.plugins.state.value.providers.filter { it.optBoolean("available") }.map { it.text("providerId") }.toSet() + "qqmusic"
+            val providers = model.plugins.state.value.providers.filter { it.optBoolean("available") }.map { it.text("providerId") }.toSet() + "lx"
             val payload = NativeSongShare.resolve(track, kind, model.core, providers)
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"

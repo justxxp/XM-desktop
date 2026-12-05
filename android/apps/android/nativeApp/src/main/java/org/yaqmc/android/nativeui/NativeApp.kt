@@ -172,6 +172,9 @@ private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, share: 
                     if (destination.kind in nativeRootDestinations || destination.kind == "account") IconButton(onClick = { model.navigate(NativeRoute("settings")) }, modifier = Modifier.testTag("open-settings")) {
                         Icon(Icons.Default.Settings, stringResource(R.string.native_settings))
                     }
+                    IconButton(onClick = { model.navigate(NativeRoute("search", providerId = destination.providerId, profileId = destination.profileId)) }, modifier = Modifier.testTag("open-search")) {
+                        Icon(Icons.Default.Search, stringResource(R.string.native_search_music))
+                    }
                 })
                 }
             },
