@@ -63,6 +63,10 @@ internal object LxSourceEngine {
     @Volatile var lastInit: JSONObject? = null
         private set
 
+    /** 最近一次加载错误（设置页可见） */
+    @Volatile var lastError: String? = null
+        private set
+
     /** 最近一次取流结果说明（设置页可见） */
     @Volatile var lastResult: String? = null
         private set
@@ -178,7 +182,8 @@ internal object LxSourceEngine {
         scriptPath = target.absolutePath
         initialized = false
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_FILE, file).apply()
-        return if (ensureLoaded(context, entry)) null else "脚本加载失败（语法或初始化错误）"
+        return if (ensureLoaded(context, entry)) null
+        else "脚本加载失败" + (lastError?.let { "：$it" } ?: "")
     }
 
     /** 从链接导入 */
@@ -242,6 +247,12 @@ internal object LxSourceEngine {
             onEngine {
                 runCatching { ctx?.destroy() }
                 val c = QuickJSContext.create()
+                c.setConsole(object : QuickJSContext.Console {
+                    override fun log(message: String) { Log.d(TAG, "[js] " + message) }
+                    override fun info(message: String) { Log.i(TAG, "[js] " + message) }
+                    override fun warn(message: String) { Log.w(TAG, "[js] " + message) }
+                    override fun error(message: String) { Log.e(TAG, "[js] " + message) }
+                })
                 val g = c.globalObject
                 g.setProperty("__lx_native_call__", JSCallFunction { args ->
                     if (args.size >= 3 && args[0]?.toString() == KEY) {
@@ -295,7 +306,11 @@ internal object LxSourceEngine {
                     c.evaluate(raw, "lx-source.js")
                 } catch (e: Exception) {
                     // 混淆源自校验会抛错，但 init 已就绪时按洛雪规则算成功
-                    if (lastInit == null) throw e
+                    if (lastInit == null) {
+                        lastError = e.message ?: e.toString()
+                        Log.e(TAG, "脚本执行失败", e)
+                        throw e
+                    }
                     Log.w(TAG, "脚本执行抛错但已初始化，视为成功: ${e.message}")
                 }
                 initialized = true
@@ -303,6 +318,7 @@ internal object LxSourceEngine {
             }
         } catch (e: Throwable) {
             Log.e(TAG, "加载脚本失败", e)
+            if (lastError == null) lastError = e.message ?: e.toString()
             false
         }
     }
@@ -399,7 +415,7 @@ internal object LxSourceEngine {
 
     fun status(): String = when {
         scriptPath == null -> "未导入脚本"
-        !initialized -> "脚本已导入，未加载"
+        !initialized -> "未加载" + (lastError?.let { "：$it" } ?: "")
         else -> "已加载 · ${sources().size} 个源" + (lastResult?.let { " · $it" } ?: "")
     }
 
