@@ -49,6 +49,10 @@ object LxSourceEngine {
     @Volatile private var scriptPath: String? = null
     @Volatile private var initialized: Boolean = false
 
+    /** 最近一次取流的结果说明（用于设置页排查） */
+    @Volatile var lastResult: String? = null
+        private set
+
     /** 源脚本 send(inited) 的数据（含 sources 列表） */
     @Volatile var initedJson: String? = null
         private set
@@ -241,6 +245,19 @@ object LxSourceEngine {
                 ctx.evaluate(PRELOAD, "lx-preload.js")
                 val script = file.readText()
                 initedJson = null
+                // 填充 currentScriptInfo（部分源会校验脚本名/版本）
+                runCatching {
+                    val name = Regex("@name\\s+(.+)").find(script)?.groupValues?.get(1)?.trim().orEmpty()
+                    val version = Regex("@version\\s+(\\S+)").find(script)?.groupValues?.get(1)?.trim().orEmpty()
+                    val author = Regex("@author\\s+(.+)").find(script)?.groupValues?.get(1)?.trim().orEmpty()
+                    global?.getJSFunction("__lx_setup__")?.call(
+                        org.json.JSONObject()
+                            .put("name", name)
+                            .put("version", version)
+                            .put("author", author)
+                            .put("rawScript", script).toString(),
+                    )
+                }
                 try {
                     ctx.evaluate(script, "lx-source.js")
                 } catch (e: Exception) {
@@ -303,6 +320,7 @@ object LxSourceEngine {
             onEngine { dispatch(payload.toString()) }
         } catch (e: Throwable) {
             Log.e(TAG, "取流失败: ${e.message}", e)
+            lastResult = "取流异常：" + (e.message ?: "")
             null
         }
     }
@@ -316,7 +334,13 @@ object LxSourceEngine {
         while (System.currentTimeMillis() < deadline) {
             pumpOnce()
             if (holder.getJSFunction("isDone")?.call() == true) {
-                return holder.getJSFunction("value")?.call()?.toString()
+                val err = holder.getJSFunction("failure")?.call()?.toString()
+                val out = holder.getJSFunction("get")?.call()?.toString()
+                if (out == null || out == "null" || out == "undefined") {
+                    Log.w(TAG, "脚本返回空 URL，error=" + err)
+                    return null
+                }
+                return out
             }
         }
         Log.w(TAG, "取流超时")
@@ -451,7 +475,7 @@ object LxSourceEngine {
     fun status(): String = when {
         scriptPath == null -> "未导入脚本"
         !initialized -> "脚本已导入，未加载"
-        else -> "已加载 · ${sources().size} 个源"
+        else -> "已加载 · ${sources().size} 个源" + (lastResult?.let { " · ${it}" } ?: "")
     }
 
     private fun ctxTag(): String = ctxName()
@@ -508,13 +532,25 @@ object LxSourceEngine {
   };
   var timers = {};
   globalThis.clearTimeout = function (id) { delete timers[id]; nativeCall('clear_timer', { id: id }); };
+  globalThis.__lx_setup__ = function (metaJson) {
+    try {
+      var meta = JSON.parse(metaJson);
+      globalThis.lx.currentScriptInfo = {
+        name: meta.name || '', version: meta.version || '', author: meta.author || '',
+        description: meta.description || '', rawScript: meta.rawScript || ''
+      };
+    } catch (e) {}
+  };
   globalThis.__lx_on_response__ = function (kind, payload) {
     payload = JSON.parse(payload);
     if (kind === 'http') {
       var cb = requestQueue[payload.key];
       if (cb) {
         delete requestQueue[payload.key];
-        try { cb({ statusCode: payload.statusCode, body: payload.body, headers: payload.headers || {}, error: payload.error }); } catch (e) {}
+        // 洛雪语义：回调是 (err, resp)，err 为 null 表示成功
+        var err = payload.error ? { message: payload.error, statusCode: payload.statusCode || 0 } : null;
+        var resp = { statusCode: payload.statusCode || 0, body: payload.body || '', headers: payload.headers || {} };
+        try { cb(err, resp); } catch (e) {}
       }
     } else if (kind === 'timer') {
       var t = timers[payload.id];
@@ -524,14 +560,16 @@ object LxSourceEngine {
   globalThis.__lx_has_handler__ = function (name) { return !!handlers[name]; };
   globalThis.__lx_dispatch__ = function (dataJson) {
     var data = JSON.parse(dataJson);
-    var holder = { done: false, value: null, error: null };
+    var holder = { done: false, result: null, error: null };
     holder.isDone = function () { return holder.done; };
-    holder.value = function () { return holder.value; };
+    holder.get = function () { return holder.result; };
+    holder.failure = function () { return holder.error; };
     var handler = handlers[data.action];
     if (!handler) { holder.done = true; holder.error = 'no handler'; return holder; }
     try {
       var p = handler({ source: data.source, action: data.action, info: data.info });
-      Promise.resolve(p).then(function (v) { holder.value = v; holder.done = true; }, function (e) { holder.error = String(e); holder.done = true; });
+      Promise.resolve(p).then(function (v) { holder.result = v; holder.done = true; },
+        function (e) { holder.error = String(e); holder.done = true; });
     } catch (e) { holder.error = String(e); holder.done = true; }
     return holder;
   };
