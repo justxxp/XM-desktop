@@ -266,6 +266,23 @@ fn quality_of(meta: &MusicMeta) -> (AudioQuality, Vec<AudioFormatInfo>) {
     (best, formats)
 }
 
+/// 各平台给脚本用的歌曲 id（洛雪约定）：
+/// kw 用 rid（带 MUSIC_ 前缀）、kg 用 hash、tx 用 songmid、wy 用 song_id、mg 用 copyrightId
+fn platform_media_id(info: &MusicInfo) -> String {
+    let id = info.meta.song_id.clone();
+    match info.source.as_str() {
+        "kw" => {
+            if id.starts_with("MUSIC_") {
+                id
+            } else {
+                format!("MUSIC_{id}")
+            }
+        }
+        "kg" => info.meta.hash.clone().filter(|h| !h.is_empty()).unwrap_or(id),
+        _ => id,
+    }
+}
+
 fn to_song(info: &MusicInfo) -> Song {
     let (quality, audio_formats) = quality_of(&info.meta);
     let duration_ms = info
@@ -299,7 +316,7 @@ fn to_song(info: &MusicInfo) -> Song {
             track_id: info.id.clone(),
             numeric_id: None,
             album_id: info.meta.album_id.clone(),
-            media_id: Some(info.meta.song_id.clone()),
+            media_id: Some(platform_media_id(info)),
         }),
     }
 }

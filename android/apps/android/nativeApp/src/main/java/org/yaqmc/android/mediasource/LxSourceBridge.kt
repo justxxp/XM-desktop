@@ -33,19 +33,24 @@ internal object LxSourceBridge {
     private fun buildMusicInfo(track: Track, source: String, pureId: String): JSONObject {
         val json = track.json
         val provider = json.optJSONObject("provider")
+        // mediaId 已是平台正确形态（kw: MUSIC_xxx、kg: hash、tx: songmid、wy: song_id、mg: copyrightId）
         val mediaId = provider?.optString("mediaId").orEmpty().ifBlank { pureId }
         val formats = json.optJSONArray("audioFormats")
         val qualitys = (0 until (formats?.length() ?: 0)).mapNotNull { i ->
             lxQuality(formats!!.optJSONObject(i)?.optString("quality").orEmpty())
         }.distinct()
         return JSONObject().apply {
-            put("id", pureId)
-            put("songmid", pureId)
-            put("hash", pureId)
-            put("rid", pureId)
+            // 各平台字段都给平台正确值，脚本按 source 取自己需要的那个
+            put("id", mediaId)
+            put("songmid", mediaId)
+            put("hash", mediaId)
+            put("rid", mediaId)
             put("song_id", mediaId)
             put("copyrightId", mediaId)
             put("media_mid", mediaId)
+            put("songId", mediaId)
+            put("audio_id", mediaId)
+            put("sourceId", pureId)
             put("name", track.title)
             put("singer", track.artists)
             put("album", track.album)
