@@ -117,7 +117,7 @@ internal fun QualityPicker(current: String, selection: SourceSelection? = null, 
 
 @UnstableApi
 @Composable
-internal fun TrackMenu(track: Track, model: NativeViewModel, queueEntry: QueueItem? = null, playbackOptions: Boolean = false, presetLayout: (() -> Unit)? = null) {
+internal fun TrackMenu(track: Track, model: NativeViewModel, queueEntry: QueueItem? = null, playbackOptions: Boolean = false, presetLayout: (() -> Unit)? = null, hideDownload: Boolean = false) {
     var menu by remember(track.key, queueEntry?.id) { mutableStateOf(false) }
     var qualityDialog by remember(track.key) { mutableStateOf(false) }
     val account by model.account.collectAsStateWithLifecycle()
@@ -143,7 +143,6 @@ internal fun TrackMenu(track: Track, model: NativeViewModel, queueEntry: QueueIt
             }
             if (playbackOptions) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.native_queue)) }, onClick = { menu = false; model.openQueue() })
-                DropdownMenuItem(text = { Text(stringResource(R.string.native_download_action)) }, enabled = available, onClick = { menu = false; model.download(track) }, modifier = Modifier.testTag("track-download"))
                 DropdownMenuItem(text = { Text(stringResource(R.string.native_select_quality)) }, enabled = available && !qualityBusy, onClick = { menu = false; qualityDialog = true })
             }
             if (queueEntry != null && !isCurrent) {
@@ -156,6 +155,7 @@ internal fun TrackMenu(track: Track, model: NativeViewModel, queueEntry: QueueIt
                 }
             }
             if (queueEntry == null && (!playbackOptions || presetLayout != null)) DropdownMenuItem(text = { Text(stringResource(R.string.native_add_queue)) }, enabled = available, onClick = { menu = false; model.command("player_add_to_queue", JSONObject().put("track", track.json)) })
+            if (!hideDownload) DropdownMenuItem(text = { Text(stringResource(R.string.native_download_action)) }, enabled = available, onClick = { menu = false; model.download(track) }, modifier = Modifier.testTag("track-download"))
             if (supportsAccount) DropdownMenuItem(text = { Text(stringResource(if (track.key in pending) R.string.native_working else if (favorite) R.string.native_unfavorite else R.string.native_favorite)) },
                 enabled = track.key !in pending && (!account.authenticated || account.canFavorite(track)), onClick = { menu = false; model.favorite(track) })
             if (supportsAccount) DropdownMenuItem(text = { Text(stringResource(R.string.native_add_playlist)) }, enabled = !account.authenticated || account.canWrite(track), onClick = { menu = false; model.openPicker(track) })
@@ -355,7 +355,7 @@ internal fun PresetNowPlaying(model: NativeViewModel) {
                     if (track.key in pending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     else Icon(if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, stringResource(if (favorite) R.string.native_unfavorite else R.string.native_favorite))
                 }
-                TrackMenu(track, model)
+                TrackMenu(track, model, hideDownload = true)
                 TextButton(onClick = { model.navigate(NativeRoute("lyric-settings")) }) { Text(stringResource(R.string.native_lyric_settings)) }
             }
             if (qualityBusy || player.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
