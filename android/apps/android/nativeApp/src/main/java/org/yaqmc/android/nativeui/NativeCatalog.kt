@@ -39,7 +39,7 @@ import org.yaqmc.android.R
 @OptIn(ExperimentalMaterial3Api::class)
 @UnstableApi
 @Composable
-internal fun Catalog(model: NativeViewModel, route: NativeRoute, share: (Track) -> Unit, reportDrawn: () -> Unit,
+internal fun Catalog(model: NativeViewModel, route: NativeRoute, reportDrawn: () -> Unit,
     homeArtworkViewport: HomeArtworkViewport? = null,
 ) {
     val state by model.page.collectAsStateWithLifecycle()
@@ -130,7 +130,7 @@ internal fun Catalog(model: NativeViewModel, route: NativeRoute, share: (Track) 
                     }
                 }
                 itemsIndexed(section.tracks, key = { index, track -> "$sectionIndex-$index-${track.key}" }) { _, track ->
-                    TrackRow(track, model, share, homeArtworkViewport, enabled = catalogActionsEnabled, play = { model.playTrack(section.tracks, track, section.continuation) })
+                    TrackRow(track, model, homeArtworkViewport, enabled = catalogActionsEnabled, play = { model.playTrack(section.tracks, track, section.continuation) })
                 }
             }
             if (!state.loading && state.error == null && sections.all { it.cards.isEmpty() && it.tracks.isEmpty() } && (!accountPage || account.authenticated)) item { Text(stringResource(if (route.kind == "search" && route.query.isBlank()) R.string.native_enter_query else R.string.native_empty)) }

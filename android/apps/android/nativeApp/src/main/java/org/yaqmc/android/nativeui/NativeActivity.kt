@@ -69,7 +69,7 @@ class NativeActivity : ComponentActivity() {
             }
         }
         setContent {
-            NativeApp(model, login = ::login, share = ::share, reportDrawn = {
+            NativeApp(model, login = ::login, reportDrawn = {
                 app?.startupDiagnostics?.firstPageDrawn()
                 reportFullyDrawn()
             }, startupDiagnostics = app?.startupDiagnostics)
@@ -118,16 +118,4 @@ class NativeActivity : ComponentActivity() {
         )
     }
 
-    private fun share(track: Track, kind: SongShareKind) {
-        if (shareJob?.isActive == true) return
-        shareJob = model.action {
-            val providers = model.plugins.state.value.providers.filter { it.optBoolean("available") }.map { it.text("providerId") }.toSet() + "lx"
-            val payload = NativeSongShare.resolve(track, kind, model.core, providers)
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TITLE, payload.title)
-                putExtra(Intent.EXTRA_TEXT, payload.text)
-            }, model.localizedString(R.string.native_share_song)))
-        }
-    }
 }

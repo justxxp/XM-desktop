@@ -43,7 +43,7 @@ import org.yaqmc.android.R
 @UnstableApi
 @Composable
 internal fun NowPlaying(
-    model: NativeViewModel, share: (Track) -> Unit, pager: PagerState,
+    model: NativeViewModel, pager: PagerState,
     presetLayout: Boolean, selectPresetLayout: (Boolean) -> Unit,
 ) {
     val player by model.player.collectAsStateWithLifecycle()
@@ -76,14 +76,14 @@ internal fun NowPlaying(
                     }
                 }
             }
-            if (track != null) TrackMenu(track, model, share, playbackOptions = true, presetLayout = { selectPresetLayout(true) })
+            if (track != null) TrackMenu(track, model, playbackOptions = true, presetLayout = { selectPresetLayout(true) })
             else Spacer(Modifier.size(48.dp))
         }
         NativePluginActions(model, "lyrics")
         if (track == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.native_select_song)) }
         } else if (presetLayout) {
-            PresetNowPlaying(model, share)
+            PresetNowPlaying(model)
         } else HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().testTag("player-pages")) { page ->
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val availableHeight = maxHeight
@@ -177,7 +177,7 @@ private fun PlayerMetadata(track: Track, model: NativeViewModel, compact: Boolea
     val available = nativeProviderAvailable(model, track.providerId)
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp)) {
         Text(track.title.ifBlank { stringResource(R.string.native_unknown_song) },
-            Modifier.pluginRegion(model, "track-title").clickable(enabled = available) { model.openTrack(track) },
+            Modifier.pluginRegion(model, "track-title"),
             style = pluginTextStyle(model, if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium),
             fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
         NativePluginSongBadges(model, track)

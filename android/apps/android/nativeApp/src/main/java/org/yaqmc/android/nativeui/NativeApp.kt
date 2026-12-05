@@ -58,7 +58,7 @@ import org.yaqmc.android.R
 @OptIn(ExperimentalMaterial3Api::class)
 @UnstableApi
 @Composable
-internal fun NativeApp(model: NativeViewModel, login: (String) -> Unit, share: (Track, SongShareKind) -> Unit, reportDrawn: () -> Unit,
+internal fun NativeApp(model: NativeViewModel, login: (String) -> Unit, reportDrawn: () -> Unit,
     startupDiagnostics: AndroidStartupDiagnostics? = null,
 ) {
     val preferences by model.preferences.collectAsStateWithLifecycle()
@@ -71,14 +71,14 @@ internal fun NativeApp(model: NativeViewModel, login: (String) -> Unit, share: (
     CompositionLocalProvider(LocalNativeContext provides localized, LocalContext provides localized, LocalConfiguration provides localized.resources.configuration,
         LocalActivityResultRegistryOwner provides activityResults,
         LocalDensity provides Density(density.density, density.fontScale * preferences.appearance.fontScale / 100f)) {
-        NativeShell(model, login, share, reportDrawn, startupDiagnostics)
+        NativeShell(model, login, reportDrawn, startupDiagnostics)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @UnstableApi
 @Composable
-private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, share: (Track, SongShareKind) -> Unit, reportDrawn: () -> Unit,
+private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, reportDrawn: () -> Unit,
     startupDiagnostics: AndroidStartupDiagnostics?,
 ) {
     val preferences by model.preferences.collectAsStateWithLifecycle()
@@ -87,12 +87,10 @@ private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, share: 
     val selectedRoot by model.rootDestination.collectAsStateWithLifecycle()
     val message by model.message.collectAsStateWithLifecycle()
     val artwork by remember(model) { model.player.map { it.current?.artwork }.distinctUntilChanged() }.collectAsStateWithLifecycle(initialValue = null)
-    var shareTrack by remember { mutableStateOf<Track?>(null) }
     val playerPager = rememberPagerState { 2 }
     val pageStates = rememberSaveableStateHolder()
     val savedPages = remember { linkedSetOf<String>() }
     var playerPresetLayout by rememberSaveable { mutableStateOf(false) }
-    val openShare: (Track) -> Unit = { shareTrack = it }
     val systemDark = isSystemInDarkTheme()
     val dark = preferences.isDark(systemDark)
     val view = LocalView.current
@@ -174,7 +172,7 @@ private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, share: 
             bottomBar = {
                 if (browsingPage) {
                 Column {
-                    MiniPlayer(model, openShare)
+                    MiniPlayer(model)
                     if (!wide) NavigationBar(modifier = Modifier.pluginRegion(model, "sidebar"), containerColor = pluginRegionColor(model, "sidebar", colors.surface)) { roots.forEach { (kind, label) ->
                         NavigationBarItem(selected = selectedRoot == kind, onClick = { model.selectRoot(kind) },
                             icon = { NavIcon(kind, label) }, label = { Text(label) }, modifier = Modifier.testTag("nav-$kind"))
@@ -209,9 +207,9 @@ private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, share: 
                         "appearance-settings" -> NativeAppearanceSettings(preferences.appearance, dark, model::setAppearance,
                             { model.setAppearance(NativeAppearancePreferences()); model.setTheme("system") }, model::notify,
                             preferences.theme, model::setTheme)
-                        "player" -> NowPlaying(model, openShare, playerPager, playerPresetLayout, { playerPresetLayout = it })
-                        "queue" -> Queue(model, openShare)
-                        else -> Catalog(model, destination, openShare, reportDrawn,
+                        "player" -> NowPlaying(model, playerPager, playerPresetLayout, { playerPresetLayout = it })
+                        "queue" -> Queue(model)
+                        else -> Catalog(model, destination, reportDrawn,
                             homeArtworkViewport = homeArtworkViewport?.takeIf { destination == route })
                     }
                     }
@@ -222,7 +220,6 @@ private fun NativeShell(model: NativeViewModel, login: (String) -> Unit, share: 
         }
         }
         AddToPlaylistDialog(model)
-        shareTrack?.let { SongShareDialog(it, { shareTrack = null }, share) }
         }
     }
 }
@@ -273,7 +270,7 @@ internal fun Artwork(source: Any?, modifier: Modifier = Modifier, homeArtworkVie
 
 @UnstableApi
 @Composable
-internal fun TrackRow(track: Track, model: NativeViewModel, share: (Track) -> Unit, homeArtworkViewport: HomeArtworkViewport? = null, enabled: Boolean = true, play: () -> Unit) {
+internal fun TrackRow(track: Track, model: NativeViewModel, homeArtworkViewport: HomeArtworkViewport? = null, enabled: Boolean = true, play: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, onClick = play).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Artwork(track.artworkImage, Modifier.size(48.dp), homeArtworkViewport)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -284,7 +281,7 @@ internal fun TrackRow(track: Track, model: NativeViewModel, share: (Track) -> Un
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(formatTime(track.duration), style = MaterialTheme.typography.labelSmall)
-        if (enabled) TrackMenu(track, model, share)
+        if (enabled) TrackMenu(track, model)
     }
 }
 

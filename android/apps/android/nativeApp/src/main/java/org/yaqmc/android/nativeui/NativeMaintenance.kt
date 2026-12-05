@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -159,40 +160,11 @@ internal fun NativeDiagnostics(model: NativeViewModel) {
 @UnstableApi
 @Composable
 internal fun NativeAbout(model: NativeViewModel) {
-    val update by model.updateState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    LaunchedEffect(Unit) { model.checkForUpdates() }
-    LazyColumn(Modifier.fillMaxSize().testTag("about-list"),
-        contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text(stringResource(R.string.app_name) + " · " + BuildConfig.VERSION_NAME, style = MaterialTheme.typography.titleMedium) }
-        item { Text(stringResource(R.string.native_about_build, BuildConfig.YAQMC_BUILD_COMMIT.take(12))) }
-        item { Text(stringResource(R.string.native_about_platform, Build.VERSION.RELEASE,
-            Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.firstOrNull() ?: "-")) }
-        if (update.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (update.checked) item {
-            val result = when {
-                update.error -> stringResource(R.string.native_update_failed)
-                update.availableVersion.isNotBlank() -> stringResource(R.string.native_update_available, update.availableVersion)
-                else -> stringResource(R.string.native_update_latest)
-            }
-            Text(result, modifier = Modifier.testTag("update-status"))
-        }
-        item { OutlinedButton(onClick = model::checkForUpdates, enabled = !update.loading) {
-            Text(stringResource(R.string.native_update_check))
-        } }
-        if (update.releaseUrl.isNotBlank()) item {
-            Button(onClick = { model.openProjectLink(context, update.releaseUrl) }) {
-                Text(stringResource(R.string.native_update_open_release))
-            }
-            if (update.notes.isNotBlank()) Text(update.notes, style = MaterialTheme.typography.bodySmall)
-        }
-        item { TextButton(onClick = {
-            model.openProjectLink(context, "https://github.com/YAQMC/YAQMC-Android")
-        }) { Text(stringResource(R.string.native_about_repository)) } }
+    // 只保留版本号，原项目的仓库链接/构建信息/更新检查全部移除
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(BuildConfig.VERSION_NAME, style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("about-version"))
     }
 }
-
-
 internal data class NativeIssuePreview(
     val title: String, val body: String, val url: String, val tooLong: Boolean,
 ) {
