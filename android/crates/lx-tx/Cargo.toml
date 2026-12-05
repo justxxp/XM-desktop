@@ -1,0 +1,20 @@
+[package]
+name = "lx-tx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "QQ音乐 (tx) adapter, ported from LX Music musicSdk/tx"
+
+[dependencies]
+lx-core.workspace = true
+sha1.workspace = true
+base64.workspace = true
+hex.workspace = true
+flate2.workspace = true
+rand.workspace = true
+once_cell.workspace = true
+chrono.workspace = true
+futures.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

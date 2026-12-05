@@ -1,0 +1,39 @@
+{
+  "name": "yaqmc-android",
+  "private": true,
+  "version": "0.1.8",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": "26.7.0"
+  },
+  "scripts": {
+    "android:studio": "node scripts/open-android-studio.mjs",
+    "android:build": "node scripts/build-android-native.mjs",
+    "android:build:debug": "node scripts/build-android-native.mjs --debug",
+    "android:check": "node scripts/run-android-gradle.mjs :nativeApp:testDebugUnitTest :nativeApp:lintDebug",
+    "docs:check": "node scripts/check-public-docs.mjs",
+    "test": "node --test scripts/ci/*.test.mjs",
+    "contracts:update": "node scripts/update-contract-fixtures.mjs",
+    "contracts:check": "node scripts/update-contract-fixtures.mjs --check",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "provenance:report": "node scripts/validate-provenance-ledger.mjs",
+    "provenance:enforce": "node scripts/validate-provenance-ledger.mjs --enforce"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "prettier": "^3.9.6"
+  },
+  "dependencies": {
+    "@applemusic-like-lyrics/core": "0.5.2",
+    "@applemusic-like-lyrics/react": "0.5.2",
+    "i18next": "26.3.6",
+    "lucide-react": "1.31.0",
+    "opencc-js": "1.4.2",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "react-i18next": "17.0.11",
+    "zustand": "5.0.14"
+  }
+}

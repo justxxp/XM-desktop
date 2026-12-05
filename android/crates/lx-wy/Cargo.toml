@@ -1,0 +1,21 @@
+[package]
+name = "lx-wy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "网易云 NetEase (wy) adapter, ported from LX Music musicSdk/wy"
+
+[dependencies]
+lx-core.workspace = true
+aes.workspace = true
+cbc.workspace = true
+ecb.workspace = true
+num-bigint.workspace = true
+hex.workspace = true
+base64.workspace = true
+rand.workspace = true
+chrono.workspace = true
+futures.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

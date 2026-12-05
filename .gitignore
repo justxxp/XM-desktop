@@ -9,3 +9,11 @@ art/screenshots
 # pnpm is a local-only convenience; the project ships an npm lockfile.
 pnpm-lock.yaml
 .npmrc
+
+# android
+android/target/
+android/node_modules/
+android/apps/android/nativeApp/build/
+android/apps/android/.gradle/
+android/release-android/
+*.apk

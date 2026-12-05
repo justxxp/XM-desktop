@@ -1,0 +1,15 @@
+[package]
+name = "lx-kg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "酷狗 Kugou adapter, ported from LX Music musicSdk/kg"
+
+[dependencies]
+lx-core.workspace = true
+base64.workspace = true
+flate2.workspace = true
+futures.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "lx-kw"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "酷我 Kuwo adapter, ported from LX Music musicSdk/kw"
+
+[dependencies]
+lx-core.workspace = true
+aes.workspace = true
+ecb.workspace = true
+base64.workspace = true
+flate2.workspace = true
+once_cell.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

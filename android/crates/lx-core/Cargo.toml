@@ -1,0 +1,19 @@
+[package]
+name = "lx-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared models, HTTP client and helpers for the LX Music Rust port"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+regex.workspace = true
+once_cell.workspace = true
+html-escape.workspace = true
+md-5.workspace = true
+hex.workspace = true
+urlencoding.workspace = true

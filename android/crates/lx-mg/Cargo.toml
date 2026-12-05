@@ -1,0 +1,13 @@
+[package]
+name = "lx-mg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "咪咕 Migu adapter, ported from LX Music musicSdk/mg"
+
+[dependencies]
+lx-core.workspace = true
+# Add what this platform needs from [workspace.dependencies], e.g. `md-5.workspace = true`.
+
+[dev-dependencies]
+tokio.workspace = true

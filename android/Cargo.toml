@@ -1,0 +1,62 @@
+[workspace]
+members = [
+    "crates/yaqmc-core",
+    "crates/yaqmc-android",
+    "crates/yaqmc-protocol",
+    "crates/yaqmc-provider-api",
+    "crates/yaqmc-provider-qqmusic",
+    "crates/lx-core",
+    "crates/lx-tx",
+    "crates/lx-kw",
+    "crates/lx-kg",
+    "crates/lx-wy",
+    "crates/lx-mg",
+    "crates/lx-userapi",
+    "crates/lx-provider",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.88"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+[workspace.dependencies]
+lx-core = { path = "crates/lx-core" }
+lx-kw = { path = "crates/lx-kw" }
+lx-kg = { path = "crates/lx-kg" }
+lx-tx = { path = "crates/lx-tx" }
+lx-wy = { path = "crates/lx-wy" }
+lx-mg = { path = "crates/lx-mg" }
+lx-userapi = { path = "crates/lx-userapi" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "deflate", "brotli", "json", "cookies", "multipart"] }
+futures = "0.3"
+regex = "1"
+once_cell = "1"
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+aes = "0.8"
+cbc = { version = "0.1", features = ["std"] }
+ecb = { version = "0.1", features = ["std"] }
+des = "0.8"
+base64 = "0.22"
+hex = "0.4"
+flate2 = "1"
+rand = "0.8"
+num-bigint = "0.4"
+urlencoding = "2"
+html-escape = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

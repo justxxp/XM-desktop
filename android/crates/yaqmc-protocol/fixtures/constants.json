@@ -1,0 +1,40 @@
+{
+  "defaultMethodPayloadBytes": 1048576,
+  "errorCodes": [
+    "core.command_error",
+    "core.unavailable",
+    "core.timeout",
+    "core.protocol",
+    "host.denied"
+  ],
+  "frameHardCapBytes": 33554432,
+  "handshakeTimeoutMs": 10000,
+  "protocolOnlyMethods": [
+    "host_updater_check",
+    "host_updater_download",
+    "host_updater_install",
+    "host_updater_start",
+    "host_updater_status",
+    "host_updater_cancel",
+    "host_updater_preferences",
+    "core_shutdown_cancel",
+    "core_ping",
+    "platform_attach",
+    "core_shutdown_prepare",
+    "auth_oauth_prepare",
+    "auth_oauth_complete",
+    "auth_oauth_cancel",
+    "provider_auth_oauth_prepare",
+    "provider_auth_oauth_complete",
+    "provider_auth_oauth_cancel",
+    "app_settings_get",
+    "app_settings_set",
+    "app_settings_remove",
+    "diagnostics_export_bundle_to",
+    "statistics_export_to",
+    "preferences_set_background_from",
+    "plugin_install_from"
+  ],
+  "protocolVersion": 1,
+  "shutdownTimeoutMs": 5000
+}

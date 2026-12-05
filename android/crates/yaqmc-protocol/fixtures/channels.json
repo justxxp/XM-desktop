@@ -1,0 +1,24 @@
+{
+  "core": [
+    "api://event",
+    "player://snapshot",
+    "lyrics://projection",
+    "lyrics://document",
+    "plugin://changed",
+    "plugin://update-progress",
+    "preferences://changed",
+    "host://command",
+    "host://provider-local-files",
+    "core://log",
+    "account://changed",
+    "provider://profiles-changed"
+  ],
+  "host": [
+    "lyrics://surface-closed",
+    "lyrics://surface-interaction",
+    "app://open-settings",
+    "app://open-catalog-song",
+    "host://core-status",
+    "host://update"
+  ]
+}

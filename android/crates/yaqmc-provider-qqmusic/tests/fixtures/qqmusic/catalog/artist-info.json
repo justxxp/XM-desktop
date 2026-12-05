@@ -1,0 +1,20 @@
+{
+  "code": 0,
+  "req_0": {
+    "code": 0,
+    "data": {
+      "Status": 0,
+      "Info": {
+        "Singer": {
+          "SingerMid": "ARTIST_MID",
+          "Name": "Typed Artist",
+          "SingerPic": ""
+        },
+        "BaseInfo": {
+          "Avatar": "http://y.gtimg.cn/music/common/upload/t_celebrity_certification/2077625.jpg"
+        }
+      },
+      "TabDetail": {}
+    }
+  }
+}

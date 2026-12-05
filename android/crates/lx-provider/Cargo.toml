@@ -1,0 +1,24 @@
+[package]
+name = "lx-provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# 自定义源（QuickJS）需要 libclang 生成 Android 绑定；默认关闭，
+# 由 CI（自带 clang）或在装入 libclang 的机器上开启。
+userapi = ["dep:lx-userapi"]
+
+[dependencies]
+lx-core.workspace = true
+lx-tx.workspace = true
+lx-kw.workspace = true
+lx-kg.workspace = true
+lx-wy.workspace = true
+lx-mg.workspace = true
+lx-userapi = { workspace = true, optional = true }
+yaqmc-provider-api = { path = "../yaqmc-provider-api" }
+async-trait = "0.1"
+serde_json.workspace = true
+tokio.workspace = true
+anyhow.workspace = true

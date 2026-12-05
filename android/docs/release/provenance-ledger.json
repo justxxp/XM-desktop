@@ -1,0 +1,234 @@
+{
+  "schemaVersion": 1,
+  "audit": {
+    "capturedAt": "2026-08-16",
+    "clearedAt": "2026-08-21",
+    "repository": {
+      "name": "YAQMC",
+      "origin": "https://github.com/YAQMC/YAQMC.git",
+      "auditHead": "453c3f2480836f49cbc6ac34a76f57010d285f08",
+      "auditCommitCount": 331,
+      "historicalBase": {
+        "commit": "8df07163c17a97d8c6401c518bf4d35c3e637fcb",
+        "commitCount": 167,
+        "authors": {
+          "Mai-xiyu": 136,
+          "Osilvfe": 31
+        },
+        "cursorCoAuthorTrailers": 0,
+        "unsignedCommitCount": 167
+      },
+      "rootImport": {
+        "commit": "a4d1ee31708a55cf6f933778e5653b88ba74ed03",
+        "fileCount": 239,
+        "addedLineCount": 42769,
+        "binaryPathCount": 87,
+        "status": "original-maintainer-work"
+      }
+    },
+    "releaseOverlay": {
+      "capturedAt": "2026-08-31",
+      "implementationHead": "79bf4daaaed048b8428adb1cc2ed56ceb20d601f",
+      "implementationCommitCount": 437,
+      "note": "P4/P5 Provider Component implementation overlay. The historical auditHead remains a frozen provenance snapshot rather than being relabeled as a new full-history audit."
+    },
+    "qmApiRs": {
+      "origin": "https://github.com/YAQMC/qm-api-rs",
+      "revision": "7d0f6e18b1d1d89a06cc5964e9c057acb0926ea5",
+      "yaqmcPin": "7d0f6e18b1d1d89a06cc5964e9c057acb0926ea5",
+      "linked": true,
+      "note": "Current linked dependency overlay; it does not advance repository.auditHead or re-audit the frozen in-tree snapshot. Pin 7d0f6e1 retains the credential, transport, MQTT, parser, pagination, recommendation, canonical public song URL, daily recommendation discovery, and CI hardening baseline; adds typed mobile QR outcomes, non-sensitive progress events, and active-topic binding; and retains the QMC implementation from the ffcc86c independent-implementation record."
+    }
+  },
+  "sources": [
+    {
+      "id": "google-material-player-icons",
+      "kind": "vendored-assets",
+      "origin": "https://github.com/google/material-design-icons",
+      "revision": "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7",
+      "license": "Apache-2.0",
+      "status": "verified",
+      "mappings": [
+        {
+          "target": "apps/android/nativeApp/src/main/res/drawable/ic_player_*.xml",
+          "relation": "Official filled 24px SVG paths converted to Android VectorDrawable without changing geometry; eight playback icons."
+        }
+      ],
+      "evidence": [
+        "git-revision-url:https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/src/av"
+      ],
+      "noticeStatus": "complete",
+      "authorization": { "status": "not-required" }
+    },
+    {
+      "id": "yaqmc-root-import",
+      "kind": "original-work",
+      "origin": "https://github.com/YAQMC/YAQMC.git",
+      "revision": "a4d1ee31708a55cf6f933778e5653b88ba74ed03",
+      "license": "GPL-3.0-or-later",
+      "status": "verified",
+      "mappings": [
+        {
+          "target": "YAQMC tree introduced by Mai-xiyu in the root import (239 files). Later history rewrote the host; current binaries are maintainer screenshots, branding, and generated example plugins.",
+          "relation": "original-import"
+        }
+      ],
+      "evidence": ["git-object:a4d1ee31708a55cf6f933778e5653b88ba74ed03"],
+      "authorization": { "status": "not-required" }
+    },
+    {
+      "id": "yaqmc-branding-logo-import",
+      "kind": "original-work",
+      "origin": "https://github.com/YAQMC/YAQMC.git",
+      "revision": "c77f63df9b38990e8171d3f28bd992332d9c7922",
+      "license": "GPL-3.0-or-later",
+      "status": "verified",
+      "mappings": [
+        {
+          "target": "assets/yaqmc-logo.png",
+          "relation": "original branding first added by Mai-xiyu"
+        }
+      ],
+      "evidence": ["git-object:c77f63df9b38990e8171d3f28bd992332d9c7922"],
+      "authorization": { "status": "not-required" }
+    },
+    {
+      "id": "yaqmc-provider-component-examples",
+      "kind": "original-work",
+      "origin": "https://github.com/YAQMC/YAQMC.git",
+      "revision": "79bf4daaaed048b8428adb1cc2ed56ceb20d601f",
+      "license": "GPL-3.0-or-later",
+      "status": "verified",
+      "mappings": [
+        {
+          "target": "wit/yaqmc-provider/** and crates/yaqmc-core/src/plugin Provider Component host",
+          "relation": "maintainer-authored API v3 WIT and Wasmtime host boundary"
+        },
+        {
+          "target": "examples/plugins/provider-catalog-rust/** and examples/plugins/provider-platform-rust/**",
+          "relation": "maintainer-authored reproducible Rust Provider Component examples"
+        },
+        {
+          "target": "examples/plugins/packages/dev.yaqmc.example.catalog-1.0.0.yaqmc-plugin and dev.yaqmc.example.platform-1.0.0.yaqmc-plugin",
+          "relation": "deterministically generated packages from the source at this revision"
+        }
+      ],
+      "evidence": ["git-object:79bf4daaaed048b8428adb1cc2ed56ceb20d601f"],
+      "authorization": { "status": "not-required" }
+    },
+    {
+      "id": "l1124-qqmusicapi",
+      "kind": "protocol-behavior-reference",
+      "origin": "https://github.com/L-1124/QQMusicApi",
+      "revision": "108617ffe80abefec6358717b9f4d3677550db10",
+      "license": "GPL-3.0-or-later",
+      "status": "verified",
+      "mappings": [
+        {
+          "target": "docs/qqmusic-provider.md authenticated interoperability ledger",
+          "relation": "protocol-behavior reference only; YAQMC copied no GPL implementation"
+        }
+      ],
+      "evidence": [
+        "git-revision-url:https://github.com/L-1124/QQMusicApi/blob/108617ffe80abefec6358717b9f4d3677550db10/LICENSE"
+      ],
+      "authorization": { "status": "not-required" }
+    },
+    {
+      "id": "gongjiehong-qmcdecode",
+      "kind": "behavioral-adaptation",
+      "origin": "https://github.com/gongjiehong/QMCDecode",
+      "revision": "aea76301a08678100ec677cb61a8458bc75662ec",
+      "license": "MIT",
+      "status": "verified",
+      "noticeStatus": "complete",
+      "scope": "current-linked-qm-api-rs-overlay",
+      "copyright": "Copyright (c) 2019 程序猿老龚 gjh.me",
+      "mappings": [
+        {
+          "target": "qm-api-rs@7d0f6e1/src/qmc.rs Qmc2Map::decrypt_in_place",
+          "relation": "independent Rust rewrite of QMCDecode/QMCipher.swift QMMapCipher.getMask/rotate, reached through the YAQMC provider adapter"
+        },
+        {
+          "target": "qm-api-rs@7d0f6e1/src/qmc.rs Qmc2Rc4::decrypt_in_place",
+          "relation": "independent Rust rewrite of QMCDecode/QMCipher.swift QMRC4Cipher segmented stream, reached through the YAQMC provider adapter"
+        },
+        {
+          "target": "qm-api-rs@7d0f6e1/src/qmc.rs derive_key / simple_make_key / decrypt_tencent_tea",
+          "relation": "independent Rust rewrite of QMCDecode/QMCKeyDecoder.swift and TeaCipher.swift ekey TEA unwrap, reached through the YAQMC provider adapter"
+        }
+      ],
+      "evidence": [
+        "git-revision-url:https://github.com/gongjiehong/QMCDecode/blob/aea76301a08678100ec677cb61a8458bc75662ec/LICENSE",
+        "sha256:aa53ae62a7603fd5575e0ecf643be7356067d724cb2a13b74d813eb1f0e5983b"
+      ],
+      "authorization": { "status": "not-required" }
+    }
+  ],
+  "contributors": [
+    {
+      "id": "mai-xiyu-yaqmc-history",
+      "name": "Mai-xiyu",
+      "commitCount": 136,
+      "consentStatus": "verified",
+      "rightsScope": "Rights actually controlled by Mai-xiyu in YAQMC, including the root import and branding. Does not speak for third-party MIT notices or the separately audited linked qm-api-rs dependency.",
+      "evidence": "sha256:92e5f1990f8b36992da9de37667492ef6807912aa8a55ec6edc30556382c178b"
+    },
+    {
+      "id": "osilvfe-yaqmc-history",
+      "name": "Osilvfe",
+      "commitCount": 31,
+      "consentStatus": "verified",
+      "rightsScope": "Rights actually controlled by Osilvfe in YAQMC. Does not speak for third-party MIT notices or the separately audited linked qm-api-rs dependency.",
+      "evidence": "sha256:92e5f1990f8b36992da9de37667492ef6807912aa8a55ec6edc30556382c178b"
+    }
+  ],
+  "assets": [
+    {
+      "id": "root-import-binary-paths",
+      "path": "Maintainer-authored screenshots and legacy generated example packages originating in the root import; excludes the later API v3 Provider Component packages",
+      "sourceId": "yaqmc-root-import",
+      "status": "verified",
+      "evidence": "git-object:a4d1ee31708a55cf6f933778e5653b88ba74ed03"
+    },
+    {
+      "id": "provider-catalog-example-package",
+      "path": "examples/plugins/packages/dev.yaqmc.example.catalog-1.0.0.yaqmc-plugin",
+      "sourceId": "yaqmc-provider-component-examples",
+      "status": "verified",
+      "evidence": "sha256:c2c4d4ed24385c29be270f5de9790f04b4c81ec5a52e5c810607e55b1456aea2"
+    },
+    {
+      "id": "provider-platform-example-package",
+      "path": "examples/plugins/packages/dev.yaqmc.example.platform-1.0.0.yaqmc-plugin",
+      "sourceId": "yaqmc-provider-component-examples",
+      "status": "verified",
+      "evidence": "sha256:01297f93fab5356c8d95bf52a7167d810f50939b797c46703a3c993e88fe2480"
+    },
+    {
+      "id": "application-branding-logo",
+      "path": "assets/yaqmc-logo.png",
+      "sourceId": "yaqmc-branding-logo-import",
+      "status": "verified",
+      "evidence": "sha256:6ab743851934b0d634e4e74b74dd272a647910a37c74a38bbaec7a8d36159e9b"
+    },
+    {
+      "id": "application-icons",
+      "path": "apps/desktop/resources/*",
+      "sourceId": "yaqmc-branding-logo-import",
+      "status": "verified",
+      "evidence": "sha256:a371f812f0b85b7e0e8b81fd340e79d342d98afa811c5e57e46e0c22225a9007"
+    },
+    {
+      "id": "qmc-implementation-notice",
+      "path": "THIRD_PARTY_NOTICES.md",
+      "sourceId": "gongjiehong-qmcdecode",
+      "status": "verified",
+      "evidence": "sha256:aa53ae62a7603fd5575e0ecf643be7356067d724cb2a13b74d813eb1f0e5983b"
+    }
+  ],
+  "release": {
+    "decision": "pass",
+    "blockers": []
+  }
+}
