@@ -52,6 +52,13 @@ internal fun Settings(model: NativeViewModel) {
     var sourceDialog by remember { mutableStateOf(false) }
     var linkDialog by remember { mutableStateOf(false) }
     var linkText by remember { mutableStateOf("") }
+    // 实时刷新引擎状态（取流是异步的，行内要能实时看到结果）
+    LaunchedEffect(Unit) {
+        while (true) {
+            sourceStatus = LxSourceEngine.currentName(context) + " · " + LxSourceEngine.status()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
     fun refreshScripts() {
         sourceList = LxSourceEngine.scripts(context)
         sourceStatus = LxSourceEngine.currentName(context)
@@ -163,7 +170,8 @@ internal fun Settings(model: NativeViewModel) {
                                 sourceBusy = true
                                 scope.launch {
                                     val ok = LxSourceEngine.load(context, script)
-                                    sourceStatus = if (ok) LxSourceEngine.currentName(context) + " · " + LxSourceEngine.status() else "加载失败"
+                                    sourceStatus = if (ok) LxSourceEngine.currentName(context) + " · " + LxSourceEngine.status()
+                                    else LxSourceEngine.status()
                                     sourceBusy = false
                                 }
                             },

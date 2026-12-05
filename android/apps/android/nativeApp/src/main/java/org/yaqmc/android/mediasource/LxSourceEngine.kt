@@ -73,6 +73,19 @@ internal object LxSourceEngine {
 
     private val eventDeferreds = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
 
+    @Volatile private var appContext: Context? = null
+
+    /** 调试日志：同时写 Logcat 与 files/lx-debug.log */
+    private fun trace(message: String) {
+        Log.i(TAG, message)
+        runCatching {
+            val ctx = appContext ?: return
+            val file = File(ctx.filesDir, "lx-debug.log")
+            if (file.length() > 256 * 1024) file.delete()
+            file.appendText(message.replace("\n", " ") + "\n")
+        }
+    }
+
     // ================= 脚本库（filesDir/lx-scripts + index.json） =================
 
     data class ScriptEntry(val file: String, val name: String, val version: String, val author: String)
@@ -231,7 +244,8 @@ internal object LxSourceEngine {
                     cont.cancel(t)
                 }
             } catch (e: Throwable) {
-                cont.cancel(e.cause ?: e)
+                // 用 resumeWithException 而不是 cancel：否则真实异常会被吞成 CancellationException
+                cont.resumeWith(Result.failure(e.cause ?: e))
             }
         }
     }
@@ -246,6 +260,7 @@ internal object LxSourceEngine {
             val raw = file.readText()
             onEngine {
                 runCatching { ctx?.destroy() }
+                QuickJSLoader.init()
                 val c = QuickJSContext.create()
                 c.setConsole(object : QuickJSContext.Console {
                     override fun log(message: String) { Log.d(TAG, "[js] " + message) }
@@ -299,26 +314,31 @@ internal object LxSourceEngine {
                 })
                 ctx = c
                 global = g
+                appContext = context.applicationContext
+                trace("引擎已创建")
                 val preload = context.assets.open("lx-sources/user-api-preload.js").bufferedReader().use { it.readText() }
                 c.evaluate(preload, "user-api-preload.js")
+                trace("官方 preload 已执行")
                 g.getJSFunction("lx_setup")?.call(KEY, entry.file, entry.name, "", entry.version, entry.author, "", raw)
+                trace("lx_setup 已调用")
                 try {
                     c.evaluate(raw, "lx-source.js")
                 } catch (e: Exception) {
                     // 混淆源自校验会抛错，但 init 已就绪时按洛雪规则算成功
                     if (lastInit == null) {
-                        lastError = e.message ?: e.toString()
+                        lastError = describe(e)
                         Log.e(TAG, "脚本执行失败", e)
                         throw e
                     }
                     Log.w(TAG, "脚本执行抛错但已初始化，视为成功: ${e.message}")
                 }
                 initialized = true
+                trace("脚本执行完成")
                 true
             }
         } catch (e: Throwable) {
             Log.e(TAG, "加载脚本失败", e)
-            if (lastError == null) lastError = e.message ?: e.toString()
+            if (lastError == null) lastError = describe(e)
             false
         }
     }
@@ -339,6 +359,7 @@ internal object LxSourceEngine {
                 val url = data.optString("url")
                 val options = data.optJSONObject("options") ?: JSONObject()
                 Thread {
+                    trace("脚本请求 HTTP " + url)
                     val (error, response) = httpRequest(url, options)
                     engine.execute {
                         runCatching {
@@ -350,11 +371,12 @@ internal object LxSourceEngine {
             }
             "response" -> {
                 val data = runCatching { JSONObject(dataJson) }.getOrNull() ?: return
+                trace("脚本回包 status=" + data.optBoolean("status") + " error=" + data.optString("errorMessage") + " url=" + data.optJSONObject("result")?.optJSONObject("data")?.optString("url").orEmpty())
                 eventDeferreds.remove(data.optString("requestKey"))?.complete(data)
             }
             "init" -> {
                 lastInit = runCatching { JSONObject(dataJson) }.getOrNull()
-                Log.i(TAG, "脚本初始化完成")
+                trace("脚本 init sources=" + (lastInit?.optJSONObject("info")?.optJSONObject("sources")?.length() ?: 0))
             }
             "showUpdateAlert" -> Unit
             "log" -> Log.i(TAG, "[js] $dataJson")
@@ -368,6 +390,7 @@ internal object LxSourceEngine {
         val deferred = CompletableDeferred<JSONObject>()
         eventDeferreds[requestKey] = deferred
         try {
+            trace("派发事件 source=" + source + " action=" + action + " info=" + info.toString().take(300))
             onEngine {
                 callJs("request", JSONObject().put("requestKey", requestKey)
                     .put("data", JSONObject().put("source", source).put("action", action).put("info", info)))
@@ -446,6 +469,16 @@ internal object LxSourceEngine {
         } catch (e: Exception) {
             (e.message ?: "request failed") to JSONObject()
         }
+    }
+
+    /** 把异常转成一句人话 */
+    private fun describe(e: Throwable): String {
+        val cause = e.cause
+        val msg = (cause?.message ?: e.message)?.takeIf { it.isNotBlank() }
+        val first = e.stackTrace.firstOrNull()?.toString()?.trim()
+        return listOfNotNull(msg, first?.takeIf { it.isNotBlank() && !it.contains("at org.yaqmc") })
+            .joinToString(" | ")
+            .ifBlank { e.javaClass.simpleName }
     }
 
     private fun md5Hex(text: String): String =
