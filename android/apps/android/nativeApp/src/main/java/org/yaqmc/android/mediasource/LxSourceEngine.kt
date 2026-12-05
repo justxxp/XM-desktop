@@ -459,6 +459,24 @@ internal object LxSourceEngine {
         return url
     }
 
+    /** 取歌词（脚本 lyric 动作），失败返回 null */
+    suspend fun lyricText(source: String, musicInfo: JSONObject): String? {
+        if (!initialized) return null
+        val result = dispatchEvent(source, "lyric", JSONObject().put("musicInfo", musicInfo)) ?: return null
+        val data = result.optJSONObject("data") ?: return null
+        val lyric = data.optString("lyric").ifBlank { data.optString("lrc") }.ifBlank { data.optString("text") }
+        return lyric.ifBlank { null }
+    }
+
+    /** 取封面地址（脚本 pic 动作） */
+    suspend fun picUrl(source: String, musicInfo: JSONObject): String? {
+        if (!initialized) return null
+        val result = dispatchEvent(source, "pic", JSONObject().put("musicInfo", musicInfo)) ?: return null
+        val data = result.optJSONObject("data") ?: return null
+        val url = data.optString("url").ifBlank { data.optString("pic") }.ifBlank { data.optString("cover") }
+        return url.takeIf { it.startsWith("http") }
+    }
+
     /** 校验播放地址：发一个 Range 请求，确认真的能取到音频（脚本有时给已失效的代理链） */
     suspend fun validateUrl(url: String): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
         try {

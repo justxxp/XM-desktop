@@ -5,6 +5,7 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
@@ -198,6 +199,39 @@ internal object LxSourceBridge {
         return null
     }
 
+    /** 写音频标签（歌名/歌手/专辑/封面/歌词）——Rust 侧用 lofty，封面失败不影响歌词 */
+    suspend fun writeTags(
+        core: NativeCoreApi,
+        path: String,
+        title: String,
+        artist: String,
+        album: String,
+        cover: ByteArray?,
+        coverMime: String,
+        lyric: String?,
+    ) {
+        val params = JSONObject()
+            .put("path", path)
+            .put("title", title)
+            .put("artist", artist)
+            .put("album", album)
+            .put("coverMime", coverMime)
+        lyric?.let { params.put("lyric", it) }
+        // 封面字节走临时文件，避免大 payload 被拒
+        cover?.let { bytes ->
+            runCatching {
+                val tmp = File.createTempFile("cover", ".img")
+                tmp.writeBytes(bytes)
+                params.put("coverPath", tmp.absolutePath)
+            }.onFailure { Log.w(TAG, "封面临时文件写入失败") }
+        }
+        runCatching { core.objectResult("media_write_tags", params) }
+            .onSuccess { result ->
+                if (!result.optBoolean("ok")) Log.w(TAG, "标签写入未完全成功: " + result.toString())
+            }
+            .onFailure { Log.e(TAG, "写标签命令失败", it) }
+    }
+
     /** 注入播放地址 */
     private suspend fun inject(core: NativeCoreApi, trackId: String, url: String) {
         runCatching {
@@ -212,6 +246,13 @@ internal object LxSourceBridge {
             )
         }
     }
+    /** 供下载任务使用：按歌曲 id 组装脚本需要的 musicInfo */
+    fun musicInfoFor(track: Track): JSONObject {
+        val source = track.id.substringBefore('_')
+        val pure = track.id.substringAfter('_', "")
+        return buildMusicInfo(track, source, pure)
+    }
+
     /** 预取一首歌的播放地址；失败仅记录，不打断播放流程 */
     /** 核心音质 id → 脚本音质名 */
     private fun scriptQuality(value: String): String? = when (value.lowercase()) {

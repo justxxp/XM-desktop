@@ -556,6 +556,10 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
     val sourceStatus: StateFlow<SourceStatus> = _sourceStatus
 
     init {
+        // 标签写入走 Rust lofty（底层命令 media_write_tags）
+        org.yaqmc.android.mediasource.DownloadCenter.tagWriter = { path, title, artist, album, cover, mime, lyric ->
+            runCatching { org.yaqmc.android.mediasource.LxSourceBridge.writeTags(core, path, title, artist, album, cover, mime, lyric) }
+        }
         // 实际生效的来源（跨源同曲/换脚本后也会更新）
         viewModelScope.launch {
             org.yaqmc.android.mediasource.LxSourceBridge.resolution.collect { resolution ->
@@ -606,6 +610,8 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
                 return@launch
             }
             val status = sourceStatus.value
+            val platform = status.platform.ifBlank { track.id.substringBefore('_') }
+            val songInfo = org.yaqmc.android.mediasource.LxSourceBridge.musicInfoFor(track)
             org.yaqmc.android.mediasource.DownloadCenter.start(
                 org.yaqmc.android.mediasource.DownloadCenter.Task(
                     id = track.id,
@@ -613,10 +619,10 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
                     artist = track.artists,
                     album = track.album,
                     quality = status.quality,
-                    platform = status.platform.ifBlank { track.id.substringBefore('_') },
+                    platform = platform,
                     script = status.script,
-                    url = url,
-                    mimeType = mime,
+                    songInfo = songInfo,
+                    coverUrl = track.artwork.takeIf { it.startsWith("http") },
                 ),
             )
             notify(R.string.native_download_started)

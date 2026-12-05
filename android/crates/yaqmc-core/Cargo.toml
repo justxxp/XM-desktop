@@ -7,7 +7,7 @@ rust-version.workspace = true
 
 [features]
 default = ["plugins"]
-plugins = ["dep:lofty", "dep:md-5", "dep:rsa", "dep:ring", "dep:semver", "dep:wasmtime", "dep:wasmtime-wasi"]
+plugins = [ "dep:md-5", "dep:rsa", "dep:ring", "dep:semver", "dep:wasmtime", "dep:wasmtime-wasi"]
 test-support = ["dep:tempfile"]
 test-provider = ["test-support"]
 
@@ -16,7 +16,7 @@ async-trait = "0.1"
 base64 = "0.22"
 futures-util = "0.3"
 keyring = "4.1.6"
-lofty = { version = "=0.22.4", optional = true, default-features = false }
+lofty = { version = "=0.22.4", default-features = false }
 md-5 = { version = "0.10", optional = true }
 rand = "0.9"
 rsa = { version = "0.9.10", optional = true }

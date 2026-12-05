@@ -933,6 +933,36 @@ async fn invoke_core(
             let ProviderCursorPageParams { limit, .. } = parse_provider(core, &params)?;
             local_recently_played(core, limit).await
         }
+        "media_write_tags" => {
+            // 写下载文件的标签（歌名/歌手/专辑/封面/歌词），封面单独容错
+            let path = params.get("path").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+            let title = params.get("title").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+            let artist = params.get("artist").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+            let album = params.get("album").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+            let lyric = params.get("lyric").and_then(|v| v.as_str()).map(|s| s.to_owned());
+            let cover_mime = params
+                .get("coverMime")
+                .and_then(|v| v.as_str())
+                .unwrap_or("image/jpeg")
+                .to_owned();
+            let cover = params
+                .get("coverPath")
+                .and_then(|v| v.as_str())
+                .and_then(|p| std::fs::read(p).ok());
+            if path.is_empty() {
+                return Err(DispatchError::InvalidParams("缺少文件路径".to_owned()));
+            }
+            let result = crate::media_tags::write_tags(
+                std::path::Path::new(&path),
+                &title,
+                &artist,
+                &album,
+                cover.as_deref(),
+                &cover_mime,
+                lyric.as_deref(),
+            );
+            Ok(serde_json::to_value(result).unwrap_or(Value::Null))
+        }
         "app_recent_play" => {
             // 记录一次真实播放，供「最近播放」使用
             let track_id = params.get("trackId").and_then(|v| v.as_str()).unwrap_or("").to_owned();
