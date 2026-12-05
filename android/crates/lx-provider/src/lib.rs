@@ -43,6 +43,7 @@ fn no_login() -> ProviderCommandError {
 struct UrlEntry {
     url: String,
     expires_at_ms: Option<u64>,
+    headers: Vec<(String, String)>,
 }
 
 pub struct LxProvider {
@@ -469,7 +470,7 @@ impl PlaybackSourceResolver for LxProvider {
             cache_key: format!("lx:{}", song.id),
             location: yaqmc_provider_api::PlaybackLocation::Http {
                 url: entry.url.clone(),
-                headers: Vec::new(),
+                headers: entry.headers.clone(),
             },
             format,
             mime_type: Some(mime.to_owned()),
@@ -871,10 +872,19 @@ impl MusicProvider for LxProvider {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis() as u64 + ttl * 1000)
                     .ok();
+                let headers = params
+                    .get("headers")
+                    .and_then(|v| v.as_object())
+                    .map(|obj| {
+                        obj.iter()
+                            .filter_map(|(k, v)| v.as_str().map(|val| (k.to_owned(), val.to_owned())))
+                            .collect::<Vec<(String, String)>>()
+                    })
+                    .unwrap_or_default();
                 self.urls
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(track_id, UrlEntry { url, expires_at_ms });
+                    .insert(track_id, UrlEntry { url, expires_at_ms, headers });
                 Ok(serde_json::json!({ "ok": true }))
             }
             other => Err(unsupported(other)),

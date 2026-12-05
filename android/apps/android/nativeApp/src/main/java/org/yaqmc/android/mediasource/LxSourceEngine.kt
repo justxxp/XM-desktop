@@ -49,7 +49,7 @@ internal object LxSourceEngine {
     private const val HTTP_READ_TIMEOUT_MS = 30_000
     private const val EVENT_TIMEOUT_MS = 20_000L
     private const val TASK_TIMEOUT_MS = 30_000L
-    private const val DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    internal const val DEFAULT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
     private val engine = Executors.newSingleThreadExecutor { r ->
         Thread(r, "lx-source-engine").apply { isDaemon = true }
@@ -445,6 +445,34 @@ internal object LxSourceEngine {
         }
         lastResult = "取流成功：" + source
         return url
+    }
+
+    /** 校验播放地址：发一个 Range 请求，确认真的能取到音频（脚本有时给已失效的代理链） */
+    suspend fun validateUrl(url: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = true
+                setRequestProperty("Range", "bytes=0-2047")
+                setRequestProperty("User-Agent", DEFAULT_UA)
+            }
+            val code = conn.responseCode
+            val type = (conn.contentType ?: "").lowercase()
+            conn.inputStream.use { it.readNBytes(2048) }
+            if (code !in 200..299) {
+                Log.w(TAG, "地址校验失败 HTTP " + code + " " + url.take(120))
+                return@withContext false
+            }
+            val ok = type.startsWith("audio") || type.contains("octet-stream") ||
+                type.startsWith("video") || type.startsWith("application/ogg") || type.startsWith("application/x-")
+            if (!ok) Log.w(TAG, "地址校验失败 content-type=" + type + " " + url.take(120))
+            ok
+        } catch (e: Exception) {
+            Log.w(TAG, "地址校验异常: " + (e.message ?: "") + " " + url.take(120))
+            false
+        }
     }
 
     /** 脚本支持的源（来自 init 信息） */

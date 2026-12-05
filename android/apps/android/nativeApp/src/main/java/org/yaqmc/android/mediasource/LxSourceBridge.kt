@@ -77,15 +77,20 @@ internal object LxSourceBridge {
         val available = (0 until (list?.length() ?: 0)).mapNotNull { list!!.optString(it) }
         val candidates = qualityOrder.filter { available.contains(it) }.ifEmpty { listOf("320k", "128k") }
 
-        // 只试两种音质，避免把上游打出 429 限流
+        // 取到地址后再验一次（脚本有时给已失效的代理链），失败就换音质再来
         var url: String? = null
-        for (quality in candidates.take(2)) {
-            url = LxSourceEngine.musicUrl(source, musicInfo, quality)
-            if (!url.isNullOrBlank()) break
+        for (quality in candidates.take(3)) {
+            val candidate = LxSourceEngine.musicUrl(source, musicInfo, quality)
+            if (candidate.isNullOrBlank()) continue
+            if (LxSourceEngine.validateUrl(candidate)) {
+                url = candidate
+                break
+            }
+            Log.w(TAG, "脚本返回的地址不可用，换音质重试: $candidate")
             kotlinx.coroutines.delay(300)
         }
         if (url.isNullOrBlank()) {
-            Log.w(TAG, "脚本未返回 URL: $id")
+            Log.w(TAG, "脚本未返回可用 URL: $id")
             return false
         }
         runCatching {
@@ -93,7 +98,8 @@ internal object LxSourceBridge {
                 "provider_extension",
                 JSONObject().put("providerId", PROVIDER_ID).put("profileId", "default")
                     .put("action", "put_url")
-                    .put("params", JSONObject().put("trackId", id).put("url", url).put("ttlSeconds", 600)),
+                    .put("params", JSONObject().put("trackId", id).put("url", url).put("ttlSeconds", 600)
+                        .put("headers", JSONObject().put("User-Agent", LxSourceEngine.DEFAULT_UA))),
                 host = true,
             )
             Log.i(TAG, "已注入播放地址: $id")
