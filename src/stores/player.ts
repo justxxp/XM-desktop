@@ -464,50 +464,13 @@ watch(() => `${player.queue.length}:${player.index}:${Math.floor(player.time / 5
 
 const isFloatWin = typeof location !== 'undefined' && location.hash.startsWith('#/lyrics-float')
 
-/** 我们的 LyricLine[] → AMLL LyricLine[]（对齐 YAQMC render-model 的归一化规则） */
-function buildAmllLines(): Array<Record<string, unknown>> {
-  const lines = player.lyric.lines
-  const out: Array<Record<string, unknown>> = []
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i]
-    const startMs = Math.round(l.time * 1000)
-    if (!Number.isFinite(startMs) || startMs < 0) continue // 无效起始时间整行丢弃
-    // 结束时间优先级：逐字最大 end > 下一行 start > start+6s
-    const nextStart = i + 1 < lines.length ? Math.round(lines[i + 1].time * 1000) : null
-    const wordEnd = (l.words ?? []).reduce((m, w) => Math.max(m, Math.round(w.end * 1000)), -1)
-    const endMs = Math.max(
-      startMs + 1,
-      Number.isFinite(wordEnd) ? wordEnd : -1,
-      nextStart ?? -1,
-      startMs + 6000,
-    )
-    // 逐字时间轴清洗：非法/倒序的词剔除，全部无效时整行退化为单 word
-    const words = (l.words ?? [])
-      .filter(w => Number.isFinite(w.start) && Number.isFinite(w.end) && w.end >= w.start && w.text)
-      .map(w => ({
-        word: w.text,
-        startTime: Math.round(w.start * 1000),
-        endTime: Math.round(w.end * 1000),
-      }))
-    out.push({
-      words: words.length ? words : [{ word: l.text, startTime: startMs, endTime: endMs }],
-      translatedLyric: settings.showTranslation && l.trans ? l.trans : '',
-      romanLyric: settings.showRoma && l.roma ? l.roma : '',
-      startTime: startMs,
-      endTime: endMs,
-      isBG: false,
-      isDuet: false,
-      needTime: 0,
-    })
-  }
-  return out
-}
-
 function pushDesktopSong() {
   if (isFloatWin || !settings.desktopLyrics) return
   const song = current.value
   void emit('dl-song', {
-    lines: song ? buildAmllLines() : [],
+    lines: song ? player.lyric.lines : [],
+    credits: song ? player.lyric.credits : [],
+    hasWords: song ? player.lyric.hasWords : false,
     title: song?.name ?? '',
     singer: song?.singer ?? '',
   }).catch(() => {})

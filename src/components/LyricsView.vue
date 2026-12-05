@@ -6,7 +6,11 @@ import { activeIndex } from '../lib/lyric'
 import { current, now, player, seek } from '../stores/player'
 import { settings } from '../stores/settings'
 
-const props = withDefaults(defineProps<{ light?: boolean; compact?: boolean }>(), { light: false, compact: false })
+const props = withDefaults(defineProps<{ light?: boolean; compact?: boolean; noSeek?: boolean }>(), {
+  light: false,
+  compact: false,
+  noSeek: false,
+})
 
 const box = ref<HTMLElement>()
 const lineEls = ref<HTMLElement[]>([])
@@ -76,6 +80,7 @@ function click(i: number) {
   if (!l) return
   manual.value = false
   manualOffset.value = 0
+  if (props.noSeek) return // 桌面歌词窗没有音频实例，点击不跳转
   seek(l.time)
 }
 

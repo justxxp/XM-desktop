@@ -1,50 +1,32 @@
 <script setup lang="ts">
-// 桌面歌词悬浮窗：渲染交给 AMLL（@applemusic-like-lyrics/vue，2231★ 成熟轮子），
-// 弹簧滚动/当前行居中放大/逐字发光/模糊都是库内置能力，不再手搓。
+// 桌面歌词悬浮窗：渲染直接复用主窗口的 LyricsView 组件（当前行高亮、逐字点亮、
+// 翻译跟随、远行模糊、弹簧滚动全在里面），效果与主界面歌词面板完全一致。
+// 数据：主窗口推 dl-song（全量歌词行）+ dl-time（进度/播放态），本窗灌进自己的
+// player store；now() 在无音频实例时回退 player.time，LyricsView 照常驱动。
 // 配置全量从 settings store 拉取（启动恢复 + 2.5s 轮询兜底）。
-// 进度流：主窗口 timeupdate 推 dl-time（4Hz），本地时钟插值出 60fps currentTime。
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { LyricPlayer } from '@applemusic-like-lyrics/vue'
-// AMLL 的行定位/字号/颜色全在这份样式里——不导入就是裸 DOM（v0.2.9 空白真凶）
-import '@applemusic-like-lyrics/core/style.css'
 import { api } from '../lib/api'
 import { dlColorOf } from '../lib/lyricColors'
+import { player } from '../stores/player'
 import { settings } from '../stores/settings'
+import LyricsView from '../components/LyricsView.vue'
+import type { LyricLine } from '../lib/lyric'
 
-interface DlLine { words: { word: string; startTime: number; endTime: number }[]; translatedLyric: string; romanLyric: string; startTime: number; endTime: number; isBG: boolean; isDuet: boolean; needTime: number }
+interface DlSong {
+  lines: LyricLine[]
+  credits: string[]
+  hasWords: boolean
+  title: string
+  singer: string
+}
 
-const amllLines = ref<unknown[]>([])
-const title = ref('')
-const singer = ref('')
 const locked = ref(false)
 const hover = ref(false)
-const empty = ref(false)
-const time = ref(0)
-const playing = ref(false)
 
 let offs: UnlistenFn[] = []
 const win = getCurrentWindow()
-
-// 本地插值时钟：dl-time 4Hz 校准；rAF 只在播放时跑，暂停即停帧（YAQMC 同款，省 CPU）
-let baseWall = 0
-let baseTime = 0
-let playingFlag = false
-let raf = 0
-function tick() {
-  raf = 0
-  if (!playingFlag) return
-  time.value = baseTime + (performance.now() - baseWall)
-  raf = requestAnimationFrame(tick)
-}
-function syncClock() {
-  if (playingFlag && !raf) raf = requestAnimationFrame(tick)
-  if (!playingFlag) {
-    cancelAnimationFrame(raf)
-    raf = 0
-  }
-}
 
 async function applyLock(v: boolean) {
   locked.value = v
@@ -56,27 +38,28 @@ onMounted(async () => {
   document.documentElement.style.background = 'transparent'
   document.body.style.background = 'transparent'
   offs.push(
-    await listen<{ lines: unknown[]; title: string; singer: string }>('dl-song', e => {
-      amllLines.value = e.payload.lines
-      title.value = e.payload.title
-      singer.value = e.payload.singer
-      empty.value = !e.payload.lines.length
+    await listen<DlSong>('dl-song', e => {
+      const p = e.payload
+      player.lyric = {
+        lines: p.lines ?? [],
+        hasWords: !!p.hasWords,
+        credits: p.credits ?? [],
+        loading: false,
+        error: '',
+      }
+      // LyricsView 用 current 判断"没有在播放"：给一个最小歌曲占位
+      player.queue = (p.title ? [{ name: p.title, singer: p.singer, meta: {} }] : []) as never
+      player.index = p.title ? 0 : -1
     }),
   )
   offs.push(
     await listen<{ time: number; playing: boolean }>('dl-time', e => {
-      baseTime = e.payload.time
-      baseWall = performance.now()
-      playingFlag = e.payload.playing
-      playing.value = playingFlag
-      if (!playingFlag) time.value = baseTime
-      syncClock()
+      player.time = e.payload.time / 1000
+      player.playing = e.payload.playing
     }),
   )
   // 主窗口的解锁按钮（锁定穿透后本窗口收不到鼠标，解锁只能从设置来）
   offs.push(await listen<boolean>('dl-lock', v => applyLock(v.payload)))
-  // 挂载完成后主动要一次当前状态：开窗比 dl-song 慢，不握手就永远空白
-  void import('@tauri-apps/api/event').then(({ emit }) => emit('dl-request')).catch(() => {})
   // 拖动结束后让 Rust 记录窗口位置
   offs.push(await win.onMoved(() => api.lyricsSavePos().catch(() => {})))
   // 配置全量拉取（唯一配置通道）
@@ -86,13 +69,11 @@ onMounted(async () => {
       .catch(() => {})
   }, 2500)
   offs.push(() => clearInterval(poll))
-  syncClock()
+  // 挂载完成主动要一次状态：开窗比 dl-song 慢，不握手就空白
+  void import('@tauri-apps/api/event').then(({ emit }) => emit('dl-request')).catch(() => {})
 })
 
-onUnmounted(() => {
-  cancelAnimationFrame(raf)
-  offs.forEach(off => off())
-})
+onUnmounted(() => offs.forEach(off => off()))
 
 function onDragStart() {
   if (!locked.value) void win.startDragging()
@@ -108,12 +89,11 @@ async function close() {
 
 const mainColor = computed(() => dlColorOf(settings.dlColor).main)
 
-const amllStyle = computed(() => ({
-  fontSize: `${Math.round(settings.dlFontSize)}px`,
-  '--amll-lp-color': mainColor.value,
-  '--amll-lp-hover-bg-color': 'transparent',
-  textAlign: settings.dlAlign,
-  pointerEvents: locked.value ? 'none' : 'auto',
+// LyricsView 的三个样式入口全是 CSS 变量：--hl 当前行色 / --dim 未播放色 / --size 字号
+const lyricVars = computed(() => ({
+  '--hl': mainColor.value,
+  '--dim': 'rgba(255, 255, 255, 0.42)',
+  '--size': `${Math.round(settings.dlFontSize)}px`,
 }))
 const rootStyle = computed(() => ({
   opacity: Math.min(1, Math.max(0.2, settings.dlOpacity)),
@@ -122,25 +102,8 @@ const rootStyle = computed(() => ({
 
 <template>
   <div class="float" :class="{ locked }" :style="rootStyle" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
-    <div v-if="!empty" class="amll-wrap">
-      <LyricPlayer
-        class="amll"
-        :lyric-lines="amllLines as never"
-        :current-time="Math.round(time)"
-        :playing="playing"
-        :disabled="locked"
-        align-anchor="center"
-        :align-position="settings.dlAlignPos"
-        :enable-spring="settings.dlSpring"
-        :enable-scale="settings.dlZoomActive"
-        :enable-blur="settings.lyricBlur"
-        :hide-passed-lines="settings.dlHidePassed"
-        :word-fade-width="settings.dlWordFade"
-        :style="amllStyle as never"
-      />
-    </div>
-    <div v-else class="idle">
-      {{ title || '洛雪音乐 AM' }}<span v-if="singer" class="singer"> — {{ singer }}</span>
+    <div class="lyrics-wrap" :style="lyricVars as never">
+      <LyricsView compact no-seek />
     </div>
     <div v-if="hover && !locked" class="tools" @mousedown.stop>
       <button class="tool" :title="locked ? '解锁' : '锁定（鼠标穿透，防误点）'" @click="toggleLock">
@@ -157,10 +120,9 @@ const rootStyle = computed(() => ({
   width: 100vw;
   height: 100vh;
   box-sizing: border-box;
-  padding: 8px 18px;
+  padding: 10px 14px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
   background: transparent;
   cursor: default;
   user-select: none;
@@ -176,28 +138,10 @@ const rootStyle = computed(() => ({
   background: transparent;
   box-shadow: none;
 }
-.amll-wrap {
+.lyrics-wrap {
   flex: 1;
   min-height: 0;
-  display: flex;
-}
-.amll {
-  flex: 1;
   width: 100%;
-}
-.idle {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 20px;
-  font-weight: 700;
-  color: rgba(255, 255, 255, 0.85);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
-}
-.idle .singer {
-  font-size: 0.6em;
-  font-weight: 400;
-  opacity: 0.7;
 }
 .tools {
   position: absolute;
