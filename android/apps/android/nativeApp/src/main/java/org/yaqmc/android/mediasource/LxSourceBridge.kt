@@ -80,13 +80,16 @@ internal object LxSourceBridge {
         // 取到地址后再验一次（脚本有时给已失效的代理链），失败就换音质再来
         var url: String? = null
         for (quality in candidates.take(3)) {
-            val candidate = LxSourceEngine.musicUrl(source, musicInfo, quality)
-            if (candidate.isNullOrBlank()) continue
-            if (LxSourceEngine.validateUrl(candidate)) {
-                url = candidate
+            val raw = LxSourceEngine.musicUrl(source, musicInfo, quality)
+            if (raw.isNullOrBlank()) continue
+            // 明文 http 会被系统网络策略拦下，优先升级成 https 再验
+            val candidates = if (raw.startsWith("http://")) listOf("https://" + raw.removePrefix("http://"), raw) else listOf(raw)
+            val usable = candidates.firstOrNull { LxSourceEngine.validateUrl(it) }
+            if (usable != null) {
+                url = usable
                 break
             }
-            Log.w(TAG, "脚本返回的地址不可用，换音质重试: $candidate")
+            Log.w(TAG, "脚本返回的地址不可用，换音质重试: $raw")
             kotlinx.coroutines.delay(300)
         }
         if (url.isNullOrBlank()) {

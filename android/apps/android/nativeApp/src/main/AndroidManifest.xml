@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <application android:name=".YaqmcApplication" android:allowBackup="false"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="${appLabel}" android:usesCleartextTraffic="false"
+        android:label="${appLabel}" android:usesCleartextTraffic="true"
         android:supportsRtl="true" android:theme="@style/Theme.Yaqmc">
         <profileable android:shell="true" />
         <activity android:name=".OAuthActivity" android:exported="false"
