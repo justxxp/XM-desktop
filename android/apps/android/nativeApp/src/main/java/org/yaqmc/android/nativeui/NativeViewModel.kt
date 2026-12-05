@@ -434,7 +434,8 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
             var showingCachedHome = false
             try {
                 val accountPage = target.kind in setOf("favorites", "recent", "account-playlists", "account-playlist")
-                if (accountPage) {
+                val localPage = localPage(target.kind)
+                if (accountPage && !localPage) {
                     val beforeRevision = account.value.revision
                     refreshAccount()
                     if (more && beforeRevision != account.value.revision) { load(refresh = true); return@launch }
@@ -782,13 +783,13 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
 
     private suspend fun completePlaybackTracks(target: NativeRoute): List<Track> {
         val accountPage = target.kind in setOf("favorites", "account-playlist")
-        if (accountPage) {
+        if (accountPage && !localPage(target.kind)) {
             if (!account.value.authenticated) throw CoreFailure("authentication-expired", "")
             if (!account.value.canRead(target.kind)) throw CoreFailure("unsupported-operation", "")
         }
         val revision = account.value.revision
         val tracks = catalog.playbackTracks(target, if (accountPage) revision else null)
-        if (accountPage) {
+        if (accountPage && !localPage(target.kind)) {
             refreshAccount()
             if (revision != account.value.revision || !account.value.authenticated) throw CoreFailure("authentication-expired", "")
         }
@@ -935,8 +936,24 @@ internal class NativeViewModel(application: Application, val core: NativeCoreApi
         }
     }
 
+    /** 新建本地歌单 */
+    fun createPlaylist(title: String) {
+        if (title.isBlank()) return
+        viewModelScope.launch {
+            runCatching {
+                core.objectResult("provider_create_playlist",
+                    JSONObject().put("providerId", "lx").put("profileId", "default")
+                        .put("request", JSONObject().put("title", title.trim())
+                            .put("clientOperationId", java.util.UUID.randomUUID().toString())))
+            }.onSuccess {
+                pageCache.clear()
+                if (route.value.kind == "account-playlists") load(refresh = true)
+                notify(R.string.native_playlist_created)
+            }.onFailure { notify(R.string.native_load_failed) }
+        }
+    }
+
     fun mutatePlaylist(operation: String, summary: JSONObject, track: Track? = null, title: String? = null, collected: Boolean? = null) {
-        if (!account.value.authenticated) { navigate(scopedRoute("account")); return }
         val scope = account.value.providerId to account.value.profileId
         if (scope != (route.value.providerId to route.value.profileId)) return
         val id = summary.text("id")

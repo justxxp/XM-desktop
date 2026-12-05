@@ -60,7 +60,7 @@ internal class NativeCatalogRepository(private val request: suspend (String, JSO
                 val value = request(method, provider().put("cursor", cursor ?: JSONObject.NULL).put("limit", 50))
                 val section = when (target.kind) {
                     "account-playlists" -> FeedSection(titleFor("playlist"), NativeModels.cards(value.optJSONArray("items"), "account-playlist"))
-                    "recent" -> FeedSection(titleFor("song"), tracks = value.optJSONArray("items").objects().mapNotNull { it.optJSONObject("song")?.let(::Track) })
+                    "recent" -> FeedSection(titleFor("song"), tracks = NativeModels.tracks(value.optJSONArray("items")))
                     else -> FeedSection(titleFor("song"), tracks = NativeModels.tracks(value.optJSONArray("items")))
                 }
                 val next = value.text("nextCursor").takeIf(String::isNotBlank)

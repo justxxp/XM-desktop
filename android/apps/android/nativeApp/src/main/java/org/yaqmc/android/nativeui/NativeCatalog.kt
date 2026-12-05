@@ -47,9 +47,10 @@ internal fun Catalog(model: NativeViewModel, route: NativeRoute, reportDrawn: ()
     val rememberedTab by model.discoverTab.collectAsStateWithLifecycle()
     val preparingPlayback by model.preparingPage.collectAsStateWithLifecycle()
     val failedPlayback by model.failedPagePlayback.collectAsStateWithLifecycle()
-    val catalogActionsEnabled = !state.awaitingAccount
-    val accountPage = route.kind in setOf("favorites", "recent", "account-playlists", "account-playlist")
-    val page = if (accountPage && !account.authenticated) CatalogPage(titleFor(route.kind)) else state.page
+    val localLibraryPage = route.kind in setOf("favorites", "recent", "account-playlists", "account-playlist")
+    val catalogActionsEnabled = !state.awaitingAccount || localLibraryPage
+    val accountPage = false // 收藏/歌单/最近播放已改为本地库，不再有账号页
+    val page = state.page
     val activeTab = when (route.kind) {
         "discover" -> page.tabs.find { it.id == rememberedTab }?.id ?: page.tabs.firstOrNull()?.id.orEmpty()
         "artist" -> route.tab
@@ -80,12 +81,26 @@ internal fun Catalog(model: NativeViewModel, route: NativeRoute, reportDrawn: ()
         )
         LazyColumn(listModifier, state = list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (route.kind !in nativeRootDestinations && subtitle.isNotBlank()) item { Text(subtitle, style = MaterialTheme.typography.bodyMedium) }
-            if (accountPage && !account.authenticated) item { AccountLibraryNotice(account, model) }
-            if (accountPage && account.authenticated && !account.canRead(route.kind)) item { Text(stringResource(R.string.native_not_supported)) }
             if (page.artwork.isNotBlank()) item { Artwork(page.artwork, Modifier.size(180.dp), homeArtworkViewport) }
             if (page.links.isNotEmpty()) item { EntityLinks(page.links, model) }
             if (page.metadata.isNotEmpty()) item { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { page.metadata.forEach { Text(it.resolve(), style = MaterialTheme.typography.bodyMedium) } } }
             if (route.kind in setOf("playlist", "account-playlist")) item { PlaylistActions(model, route, page) }
+            if (route.kind == "account-playlists") item {
+                var createPlaylistDialog by remember { mutableStateOf(false) }
+                OutlinedButton(onClick = { createPlaylistDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.native_create_playlist))
+                }
+                if (createPlaylistDialog) {
+                    var name by remember { mutableStateOf("") }
+                    NativeAlertDialog(
+                        onDismissRequest = { createPlaylistDialog = false },
+                        title = { Text(stringResource(R.string.native_create_playlist)) },
+                        text = { androidx.compose.material3.OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.native_playlist_name)) }, singleLine = true) },
+                        confirmButton = { TextButton(onClick = { model.createPlaylist(name); createPlaylistDialog = false }) { Text(stringResource(R.string.native_create)) } },
+                        dismissButton = { TextButton(onClick = { createPlaylistDialog = false }) { Text(stringResource(R.string.native_cancel)) } },
+                    )
+                }
+            }
             if (page.tabs.isNotEmpty()) item {
                 LazyRow(Modifier.testTag("catalog-tabs"), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(page.tabs, key = { it.id }) { tab ->
                     FilterChip(activeTab == tab.id, { if (route.kind == "discover") model.selectDiscoverTab(tab.id) else model.artistTab(tab.id) },
@@ -133,7 +148,7 @@ internal fun Catalog(model: NativeViewModel, route: NativeRoute, reportDrawn: ()
                     TrackRow(track, model, homeArtworkViewport, enabled = catalogActionsEnabled, play = { model.playTrack(section.tracks, track, section.continuation) })
                 }
             }
-            if (!state.loading && state.error == null && sections.all { it.cards.isEmpty() && it.tracks.isEmpty() } && (!accountPage || account.authenticated)) item { Text(stringResource(if (route.kind == "search" && route.query.isBlank()) R.string.native_enter_query else R.string.native_empty)) }
+            if (!state.loading && state.error == null && sections.all { it.cards.isEmpty() && it.tracks.isEmpty() }) item { Text(stringResource(if (route.kind == "search" && route.query.isBlank()) R.string.native_enter_query else R.string.native_empty)) }
             if (page.hasMore && state.loaded && state.error == null) item("pagination") {
                 if (state.moreError != null) ErrorRetry(state.moreError!!, { model.load(more = true) })
                 else {

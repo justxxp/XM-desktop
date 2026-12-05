@@ -16,4 +16,8 @@
     <string name="native_downloads_empty">还没有下载记录</string>
     <string name="native_download_action">下载</string>
     <string name="native_download_playlist">下载整个歌单</string>
+    <string name="native_create_playlist">新建歌单</string>
+    <string name="native_playlist_name">歌单名称</string>
+    <string name="native_playlist_created">歌单已创建</string>
+    <string name="native_create">创建</string>
 </resources>
