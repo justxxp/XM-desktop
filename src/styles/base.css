@@ -172,26 +172,28 @@
   /* 染色版也走同一套三阶：页面 = tint 11%，面板 = tint 18%。
      --tint-h 是运行时注入的，万一还没注入（首次启动、JS 失败）就退回中性 240，
      否则整条 hsl() 会失效、--shell/--panel 变空 → 又回到「全窗透明、碎成几块」。 */
-  --shell: hsl(var(--tint-h, 240) 22% 11% / 0.82);
-  --panel: hsl(var(--tint-h, 240) 22% 18% / 0.82);
+  --shell: hsl(var(--tint-h, 240) 22% 11% / 0.94);
+  --panel: hsl(var(--tint-h, 240) 22% 18% / 0.86);
   --card: hsl(var(--tint-h, 240) 22% 14% / 0.7);
   --lcd: hsl(var(--tint-h, 240) 22% 15% / 0.68);
   --fill: hsl(var(--tint-h, 240) 20% 18% / 0.7);
   --fill-strong: hsl(var(--tint-h, 240) 20% 24% / 0.88);
   --row-hover: hsl(var(--tint-h, 240) 20% 17% / 0.8);
 }
-/* 玻璃模式：整窗一层玻璃 + 面板一层玻璃，两档 alpha 一致（照 QUE 的 0.82）。
-   旧版把 --shell 设成 transparent，等于页面/侧栏/顶栏/底条全都没有底色，
-   只剩面板一块有色，叠在渐变壁纸上就碎成好几块大色块。 */
+/* 玻璃模式：窗口底这一层要「够实」，玻璃感交给卡片/胶囊那几层去做。
+   原来照 QUE 用了 0.82，但 QUE 的 0.82 是压在它自己那张很暗很虚的壁纸上；
+   我们底下是一组高对比的彩色光斑（#c9ddff 这种），透 18% 就会在
+   侧栏／顶栏／底条／内容之间拉出 6~8 个色阶的差，配着分隔线看就是几块大色块。
+   收到 0.94：只透一点点光斑当呼吸感，整窗基本一色。 */
 :root[data-glass='1'] {
-  --shell: rgba(233, 233, 238, 0.82);
+  --shell: rgba(233, 233, 238, 0.94);
   --panel: rgba(253, 253, 255, 0.8);
   --sidebar: transparent;
   --toolbar: transparent;
 }
 :root[data-glass='1'][data-theme='dark'] {
-  --shell: rgba(28, 28, 30, 0.82);
-  --panel: rgba(45, 44, 49, 0.82);
+  --shell: rgba(28, 28, 30, 0.94);
+  --panel: rgba(45, 44, 49, 0.86);
   --sidebar: transparent;
   --toolbar: transparent;
 }
