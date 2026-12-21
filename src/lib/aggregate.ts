@@ -141,8 +141,15 @@ export function uniqueStrings(lists: string[][]): string[] {
   return out
 }
 
-export async function searchAll(keyword: string, page = 1, limit = 30): Promise<{ list: MusicInfo[]; allPage: number; total: number }> {
-  const settled = await Promise.allSettled(SOURCES.map(s => api.search(s, keyword, page, limit)))
+export async function searchAll(
+  keyword: string,
+  page = 1,
+  limit = 30,
+  /** 只在指定平台搜（搜索页的平台按钮）；不传 = 全平台并发 */
+  only?: Source,
+): Promise<{ list: MusicInfo[]; allPage: number; total: number }> {
+  const srcs: Source[] = only ? [only] : SOURCES
+  const settled = await Promise.allSettled(srcs.map(s => api.search(s, keyword, page, limit)))
   const ok: SearchResult[] = []
   for (const r of settled) {
     if (r.status === 'fulfilled') ok.push(r.value)

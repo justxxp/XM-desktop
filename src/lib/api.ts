@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type {
-  BoardItem, BoardListResult, DownloadList, DownloadSettings, LyricInfo, MusicInfo, Quality, SearchResult,
-  Source, SongListDetail, SongListPage, SongListSort, TagsResult, UserApiInfo, UserApiStatus,
+  BoardItem, BoardListResult, CatalogKind, CatalogResult, DownloadList, DownloadSettings, LyricInfo, MusicInfo,
+  Quality, SearchResult, Source, SongListDetail, SongListPage, SongListSort, TagsResult, UserApiInfo, UserApiStatus,
 } from './types'
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -148,6 +148,9 @@ export const api = {
   songlistSorts: (source: Source) => call<SongListSort[]>('songlistSorts', { source }),
   songlistTags: (source: Source) => call<TagsResult>('songlistTags', { source }),
   songlistList: (source: Source, sortId: string, tagId: string, page = 1) => call<SongListPage>('songlistList', { source, sortId, tagId, page }),
+  /** 目录搜索（艺人 / 专辑 / 歌单）。source 传 'all' 时后端并发合并各平台。 */
+  catalogSearch: (source: Source | 'all', kind: CatalogKind, keyword: string, page = 1, limit = 30) =>
+    call<CatalogResult>('catalogSearch', { source, kind, keyword, page, limit }),
   songlistDetail: (source: Source, id: string, page = 1) => call<SongListDetail>('songlistDetail', { source, id, page }),
   musicUrl: (info: MusicInfo, quality: Quality) =>
     call<{ url: string; quality: Quality; via?: string; fallback?: boolean }>('musicUrl', { info, quality }),

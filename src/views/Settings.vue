@@ -545,14 +545,14 @@ onMounted(() => {
         <button class="set-tab" :class="{ on: tab === 'play' }" @click="tab = 'play'">
           <Icon name="play" :size="16" />播放
         </button>
-        <button class="set-tab" :class="{ on: tab === 'download' }" @click="tab = 'download'">
-          <Icon name="download" :size="16" />下载
-        </button>
         <button class="set-tab" :class="{ on: tab === 'lyric' }" @click="tab = 'lyric'">
           <Icon name="lyrics" :size="16" />播放器歌词
         </button>
         <button class="set-tab" :class="{ on: tab === 'dlyric' }" @click="tab = 'dlyric'">
           <Icon name="display" :size="16" />桌面歌词
+        </button>
+        <button class="set-tab" :class="{ on: tab === 'download' }" @click="tab = 'download'">
+          <Icon name="download" :size="16" />下载
         </button>
         <button class="set-tab" :class="{ on: tab === 'data' }" @click="tab = 'data'">
           <Icon name="folder" :size="16" />数据

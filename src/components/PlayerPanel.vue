@@ -128,7 +128,13 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px 16px 10px;
+  padding: 4px 6px 8px;
+  /* 窄浮窗里把歌词设置那几行的留白/字号收一点，免得 340px 宽被挤成两行 */
+  --ls-x: 10px;
+  --ls-fs: 13px;
+}
+.body :deep(.rng) {
+  width: 118px;
 }
 .ft {
   flex: none;

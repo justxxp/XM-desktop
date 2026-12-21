@@ -161,6 +161,92 @@ pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult
     Ok(SearchResult { list, all_page: total.div_ceil(limit as u64) as u32, total, limit, source: SOURCE.into() })
 }
 
+/// Catalogue search — artists / albums / playlists. Kuwo's public `r.s`
+/// endpoint is unsigned (`ft=artist|album|playlist`) and `pn` is 0-based.
+pub async fn search_catalog(keyword: &str, kind: &str, page: u32, limit: u32) -> Result<CatalogResult> {
+    let ft = match kind {
+        "artist" => "artist",
+        "album" => "album",
+        "playlist" => "playlist",
+        other => bail!("kw catalogue: unknown kind `{other}`"),
+    };
+    let page = page.max(1);
+    let limit = limit.clamp(1, 100);
+    let url = format!(
+        "http://search.kuwo.cn/r.s?client=kt&all={}&pn={}&rn={limit}&ft={ft}&encoding=utf8&rformat=json&mobi=1",
+        url_encode(keyword),
+        page - 1,
+    );
+    let body = get_json(&url, &[("User-Agent", "Mozilla/5.0")]).await.context("kw catalogue")?;
+    let rows = if ft == "album" { &body["albumlist"] } else { &body["abslist"] };
+    let mut list = Vec::new();
+    for row in rows.as_array().into_iter().flatten() {
+        let (id, name, creator, cover, count) = match ft {
+            "artist" => (
+                row.s("ARTISTID"),
+                row.s("ARTIST"),
+                String::new(),
+                kuwo_cover(&row.s("BASEPICPATH"), &row.s("PICPATH")),
+                row.u("SONGNUM"),
+            ),
+            "album" => (
+                row.s("albumid"),
+                row.s("name"),
+                row.s("artist"),
+                opt_pic(&row.s("img")).unwrap_or_default(),
+                row.u("musiccnt"),
+            ),
+            _ => (
+                row.s("playlistid"),
+                row.s("name"),
+                row.s("nickname"),
+                {
+                    let big = row.s("hts_pic");
+                    if big.is_empty() { opt_pic(&row.s("pic")).unwrap_or_default() } else { opt_pic(&big).unwrap_or_default() }
+                },
+                row.u("songnum"),
+            ),
+        };
+        if id.is_empty() || name.is_empty() {
+            continue;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if !creator.is_empty() {
+            parts.push(creator.clone());
+        }
+        if count > 0 {
+            parts.push(format!("{count} 首"));
+        }
+        list.push(CatalogItem {
+            id,
+            name,
+            kind: kind.into(),
+            source: SOURCE.into(),
+            cover: (!cover.is_empty()).then_some(cover),
+            creator: (!creator.is_empty()).then_some(creator),
+            count: (count > 0).then_some(count),
+            subtitle: parts.join(" · "),
+        });
+    }
+    let total = body.u("TOTAL");
+    Ok(CatalogResult { all_page: (total as f64 / limit as f64).ceil() as u32, list, total })
+}
+
+/// `PICPATH` is relative to `BASEPICPATH` (which is plain http).
+fn kuwo_cover(base: &str, path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let joined = if path.starts_with("http") {
+        path.to_string()
+    } else if base.is_empty() {
+        format!("http://img1.kuwo.cn/star/starheads/{path}")
+    } else {
+        format!("{base}{path}")
+    };
+    opt_pic(&joined).unwrap_or(joined)
+}
+
 fn search_item(v: &Value) -> MusicInfo {
     let mut m = build(Song {
         id: v.s("MUSICRID").trim_start_matches("MUSIC_").to_string(),

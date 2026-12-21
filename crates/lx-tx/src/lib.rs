@@ -156,6 +156,111 @@ fn search_id() -> String {
     format!("{guid}{:05}", rng.gen_range(0..100_000u32))
 }
 
+/// Catalogue search — artists / albums / playlists.
+///
+/// `DoSearchForQQMusicDesktop` returns every category in one payload; what
+/// changes is `search_type` (1 singer / 2 album / 3 playlist). Verified against
+/// the live endpoint: `musicu.fcg` accepts this module without a signature.
+pub async fn search_catalog(keyword: &str, kind: &str, page: u32, limit: u32) -> Result<CatalogResult> {
+    let stype = match kind {
+        "artist" => 1,
+        "album" => 2,
+        "playlist" => 3,
+        other => bail!("tx catalogue: unknown kind `{other}`"),
+    };
+    let page = page.max(1);
+    let limit = limit.clamp(1, 100);
+    let data = json!({
+        "comm": {
+            "_channelid": "0", "_os_version": "6.2.9200-2", "ct": "19", "cv": "2151",
+            "guid": "1F70E520B2EAA7D25E11760783C53CA9", "patch": "118",
+            "psrf_access_token_expiresAt": 0, "psrf_qqaccess_token": "", "psrf_qqopenid": "",
+            "psrf_qqunionid": "", "tmeAppID": "qqmusic", "tmeLoginType": 0, "uin": "0",
+            "wid": "7223299733393904640",
+        },
+        "music.search.SearchCgiService": {
+            "module": "music.search.SearchCgiService",
+            "method": "DoSearchForQQMusicDesktop",
+            "param": {
+                "grp": 1, "num_per_page": limit, "page_num": page, "query": keyword,
+                "remoteplace": "txt.newclient.top", "search_type": stype, "searchid": search_id(),
+            },
+        },
+    });
+    let body = post_json(
+        MUSICU,
+        &data,
+        &[("User-Agent", "Mozilla/5.0"), ("Referer", "https://y.qq.com/portal/player.html")],
+    )
+    .await
+    .context("tx catalogue")?;
+    let req = &body["music.search.SearchCgiService"];
+    if !code_ok(&body) || !code_ok(req) {
+        bail!("tx catalogue: code {} / {}", body["code"], req["code"]);
+    }
+    let d = &req["data"];
+    let (rows, key) = match stype {
+        1 => (&d["body"]["singer"]["list"], "singer"),
+        2 => (&d["body"]["album"]["list"], "album"),
+        _ => (&d["body"]["songlist"]["list"], "songlist"),
+    };
+    let mut list = Vec::new();
+    for row in rows.as_array().into_iter().flatten() {
+        let (id, name, creator, cover, count) = match key {
+            "singer" => (
+                row.s("singerMID"),
+                row.s("singerName"),
+                String::new(),
+                row.s("singerPic"),
+                row.u("songNum"),
+            ),
+            "album" => (
+                row.s("albumMID"),
+                row.s("albumName"),
+                row.s("singerName"),
+                row.s("albumPic"),
+                row.u("song_count"),
+            ),
+            _ => (
+                row.s("dissid"),
+                row.s("dissname"),
+                row["creator"].s("name"),
+                row.s("imgurl"),
+                row.u("song_count"),
+            ),
+        };
+        if id.is_empty() || name.is_empty() {
+            continue;
+        }
+        let cover = cover.replacen("http://", "https://", 1);
+        let mut parts: Vec<String> = Vec::new();
+        if !creator.is_empty() {
+            parts.push(creator.clone());
+        }
+        if count > 0 {
+            parts.push(format!("{count} 首"));
+        }
+        if key == "album" {
+            let date = row.s("publicTime");
+            if !date.is_empty() {
+                parts.push(date);
+            }
+        }
+        list.push(CatalogItem {
+            id,
+            name,
+            kind: kind.into(),
+            source: SOURCE.into(),
+            cover: cover.starts_with("https").then_some(cover),
+            creator: (!creator.is_empty()).then_some(creator),
+            count: (count > 0).then_some(count),
+            subtitle: parts.join(" · "),
+        });
+    }
+    let total = d["meta"].u("sum").max(d["meta"].u("estimate_sum"));
+    Ok(CatalogResult { all_page: (total as f64 / limit as f64).ceil() as u32, list, total })
+}
+
 /// Song search. `page` starts at 1.
 pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult> {
     let page = page.max(1);

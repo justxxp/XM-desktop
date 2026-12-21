@@ -2,11 +2,14 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { nativeLights, platform } from '../lib/api'
-import { createPlaylist, library } from '../stores/library'
-import { importPlaylist } from '../lib/lxmc'
-import { openMenu, toast } from '../stores/ui'
-import { settings } from '../stores/settings'
-import { activeCount, refreshDownloads, startPolling } from '../stores/download'
+import { createPlaylist, deletePlaylist, library } from '../stores/library'
+import { exportPlaylist, importPlaylist } from '../lib/lxmc'
+import { confirmDialog, openMenu, toast } from '../stores/ui'
+import type { MenuItem } from '../stores/ui'
+import { settings, downloadQualityValue } from '../stores/settings'
+import { activeCount, addDownloads, refreshDownloads, startPolling } from '../stores/download'
+import { addToQueue, playList, shufflePlay } from '../stores/player'
+import type { UserList } from '../lib/types'
 import Icon from './Icon.vue'
 import TrafficLights from './TrafficLights.vue'
 
@@ -43,6 +46,61 @@ async function onPickFile(e: Event) {
     el.value = ''
   }
 }
+/**
+ * 播放列表条目右键：把「点开歌单后顶部那一排」全搬过来（播放 / 随机 / 下载全部 /
+ * 导出 / 重命名 / 删除），不用先点进去再操作。
+ */
+function listMenu(e: MouseEvent, l: UserList) {
+  const songs = l.list
+  const items: MenuItem[] = [
+    { label: '打开', action: () => router.push(`/library/list/${l.id}`) },
+    { divider: true, label: '' },
+    {
+      label: `播放（${songs.length} 首）`,
+      disabled: !songs.length,
+      action: () => playList(songs, 0),
+    },
+    { label: '随机播放', disabled: !songs.length, action: () => shufflePlay(songs) },
+    { label: '全部添加到待播清单', disabled: !songs.length, action: () => (addToQueue(songs), toast(`已加入待播清单 ${songs.length} 首`)) },
+    {
+      label: '下载全部',
+      disabled: !songs.length,
+      action: async () => {
+        try {
+          const n = await addDownloads(songs, downloadQualityValue())
+          toast(`已加入下载队列 ${n} 首`)
+        } catch (err) {
+          toast(err instanceof Error ? err.message : String(err), 'error', 4000)
+        }
+      },
+    },
+    {
+      label: '导出歌单（.lxmc）',
+      disabled: !songs.length,
+      action: async () => {
+        try {
+          const r = await exportPlaylist(l.name, songs, l.id)
+          if (r.canceled) return toast('已取消导出')
+          toast(r.path ? `已保存到 ${r.path}` : `已导出「${l.name}」· ${songs.length} 首（.${r.ext}）`)
+        } catch (err) {
+          toast(err instanceof Error ? err.message : String(err), 'error', 4000)
+        }
+      },
+    },
+    { divider: true, label: '' },
+    { label: '重命名', action: () => router.push(`/library/list/${l.id}?rename=1`) },
+    {
+      label: '删除播放列表',
+      action: async () => {
+        if (!(await confirmDialog(`删除「${l.name}」？`, { okLabel: '删除', danger: true }))) return
+        deletePlaylist(l.id)
+        if (route.path === `/library/list/${l.id}`) router.replace('/')
+      },
+    },
+  ]
+  openMenu(e, items)
+}
+
 const active = (p: string) => computed(() => route.path === p)
 const isHome = active('/')
 
@@ -121,13 +179,13 @@ onMounted(() => {
     </div>
 
     <nav class="nav">
-      <RouterLink to="/" class="item" :class="{ on: isHome }"><Icon name="home" /><span class="txt">主页</span></RouterLink>
+      <!-- 主页与分类已合并成一页：主页入口就是原来的分类内容（歌单 / 排行榜 tab） -->
       <RouterLink
-        :to="{ path: '/browse' }"
+        to="/"
         class="item"
-        :class="{ on: route.path === '/browse' || route.path === '/charts' }"
+        :class="{ on: route.path === '/' || route.path === '/browse' || route.path === '/charts' }"
       >
-        <Icon name="grid" /><span class="txt">分类</span>
+        <Icon name="home" /><span class="txt">主页</span>
       </RouterLink>
       <RouterLink to="/settings" class="item" :class="{ on: route.path === '/settings' }" title="设置">
         <Icon name="gear" /><span class="txt">设置</span>
@@ -151,7 +209,8 @@ onMounted(() => {
         :to="`/library/list/${l.id}`"
         class="item"
         active-class="on"
-        :title="l.name"
+        :title="`${l.name}（右键更多操作）`"
+        @contextmenu.prevent="listMenu($event, l)"
       >
         <Icon name="playlist" /><span class="txt ellipsis">{{ l.name }}</span>
       </RouterLink>

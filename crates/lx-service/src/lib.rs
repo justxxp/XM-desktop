@@ -261,6 +261,47 @@ impl Service {
                 let limit = arg_or(&args, "limit", 30u32).clamp(1, 100);
                 to_json(on_source!(s.as_str(), search(&kw, page, limit))?)
             }
+            // Catalogue search (artists / albums / playlists). `source: "all"`
+            // fans out to every platform that has one and merges in SOURCES
+            // order; a platform that fails (or has none, e.g. Migu) just
+            // contributes nothing.
+            "catalogSearch" => {
+                let s = src()?;
+                let kw: String = arg(&args, "keyword")?;
+                let kind: String = arg(&args, "kind")?;
+                let page = arg_or(&args, "page", 1u32).max(1);
+                let limit = arg_or(&args, "limit", 30u32).clamp(1, 100);
+                if s == "all" {
+                    // 每个平台一个 future。`on_source!` 在宏内部就 await，
+                    // 拿不到 future，所以这里按名字手写分发。
+                    let mut futs = Vec::new();
+                    for name in ["kw", "kg", "tx", "wy"] {
+                        let (kw2, kind2) = (kw.clone(), kind.clone());
+                        futs.push(async move {
+                            match name {
+                                "kw" => lx_kw::search_catalog(&kw2, &kind2, page, limit).await,
+                                "kg" => lx_kg::search_catalog(&kw2, &kind2, page, limit).await,
+                                "tx" => lx_tx::search_catalog(&kw2, &kind2, page, limit).await,
+                                "wy" => lx_wy::search_catalog(&kw2, &kind2, page, limit).await,
+                                _ => Ok(lx_core::CatalogResult::default()),
+                            }
+                        });
+                    }
+                    let mut list = Vec::new();
+                    let mut total = 0u64;
+                    let mut all_page = 1u32;
+                    for res in futures::future::join_all(futs).await {
+                        if let Ok(r) = res {
+                            total += r.total;
+                            all_page = all_page.max(r.all_page);
+                            list.extend(r.list);
+                        }
+                    }
+                    to_json(lx_core::CatalogResult { list, total, all_page })
+                } else {
+                    to_json(on_source!(s.as_str(), search_catalog(&kw, &kind, page, limit))?)
+                }
+            }
             "tipSearch" => {
                 let s = src()?;
                 let kw: String = arg(&args, "keyword")?;

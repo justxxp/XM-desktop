@@ -220,6 +220,105 @@ async fn search_v2(keyword: &str, page: u32, limit: u32) -> Result<Value> {
     Ok(body["data"].clone())
 }
 
+/// Catalogue search — artists / albums / playlists.
+///
+/// Goes through `gateway.kugou.com/v1/search/{author|album|special}` which
+/// needs the Android signature (`seed + sorted(k=v) + body + seed` MD5) plus
+/// the `x-router` header, same scheme as the privilege lookup below.
+pub async fn search_catalog(keyword: &str, kind: &str, page: u32, limit: u32) -> Result<CatalogResult> {
+    let path = match kind {
+        "artist" => "author",
+        "album" => "album",
+        "playlist" => "special",
+        other => bail!("kg catalogue: unknown kind `{other}`"),
+    };
+    let page = page.max(1);
+    let limit = limit.clamp(1, 100);
+    let time = (now_ms() / 1000).to_string();
+    let (page_s, limit_s) = (page.to_string(), limit.to_string());
+    let params: [(&str, &str); 11] = [
+        ("appid", "1005"),
+        ("clientver", "20489"),
+        ("clienttime", &time),
+        ("mid", "0"),
+        ("dfid", "-"),
+        ("uuid", "-"),
+        ("keyword", keyword),
+        ("page", &page_s),
+        ("pagesize", &limit_s),
+        ("platform", "AndroidFilter"),
+        ("iscorrection", "1"),
+    ];
+    let sign = signature(&params, "OIlwieks28dk2k092lksi2UIkp");
+    let url = format!("https://gateway.kugou.com/v1/search/{path}?{}&signature={sign}", query(&params));
+    let body = get_json(
+        &url,
+        &[
+            ("x-router", "complexsearch.kugou.com"),
+            ("kg-rc", "1"),
+            ("mid", "0"),
+            ("dfid", "-"),
+            ("clienttime", &time),
+            ("User-Agent", "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"),
+        ],
+    )
+    .await
+    .context("kg catalogue")?;
+    if body.get("error_code").and_then(Value::as_i64).unwrap_or(0) != 0 {
+        bail!("kg catalogue: error_code {}", body.s("error_code"));
+    }
+    let data = &body["data"];
+    let mut list = Vec::new();
+    for row in data["lists"].as_array().into_iter().flatten() {
+        let (id, name, creator, cover, count) = match path {
+            "author" => (
+                row.s("AuthorId"),
+                row.s("AuthorName"),
+                String::new(),
+                row.s("Avatar"),
+                row.u("AudioCount"),
+            ),
+            "album" => (
+                row.s("albumid"),
+                row.s("albumname"),
+                row.s("singer"),
+                row.s("img"),
+                row.u("songcount"),
+            ),
+            _ => (
+                row.s("specialid"),
+                row.s("specialname"),
+                row.s("nickname"),
+                row.s("img"),
+                row.u("song_count"),
+            ),
+        };
+        if id.is_empty() || id == "0" || name.is_empty() {
+            continue;
+        }
+        let cover = if cover.starts_with("http") { cover.replacen("http://", "https://", 1) } else { String::new() };
+        let mut parts: Vec<String> = Vec::new();
+        if !creator.is_empty() {
+            parts.push(creator.clone());
+        }
+        if count > 0 {
+            parts.push(format!("{count} 首"));
+        }
+        list.push(CatalogItem {
+            id,
+            name,
+            kind: kind.into(),
+            source: SOURCE.into(),
+            cover: (!cover.is_empty()).then_some(cover),
+            creator: (!creator.is_empty()).then_some(creator),
+            count: (count > 0).then_some(count),
+            subtitle: parts.join(" · "),
+        });
+    }
+    let total = data.u("total");
+    Ok(CatalogResult { all_page: (total as f64 / limit as f64).ceil() as u32, list, total })
+}
+
 /// Song search. `page` starts at 1.
 pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult> {
     let (page, limit) = (page.max(1), if limit == 0 { 30 } else { limit });

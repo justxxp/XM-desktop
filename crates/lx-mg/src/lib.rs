@@ -207,6 +207,14 @@ fn signature(time: &str, text: &str) -> (String, &'static str) {
     (sign, DEVICE_ID)
 }
 
+/// Catalogue search has no Migu implementation: neither LX Music nor the
+/// QueMusic / CyShineMusic reference projects ship artist / album / playlist
+/// search for Migu, and no public endpoint could be verified. Returns an empty
+/// page (instead of an error) so the merged `all` view keeps working.
+pub async fn search_catalog(_keyword: &str, _kind: &str, _page: u32, _limit: u32) -> Result<CatalogResult> {
+    Ok(CatalogResult::default())
+}
+
 /// Song search. `page` starts at 1.
 pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult> {
     let page = page.max(1);

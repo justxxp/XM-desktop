@@ -296,3 +296,33 @@ mod tests {
         assert_eq!(old["strMediaMid"], "abc");
     }
 }
+
+/// One row of a catalogue search: an artist, an album, or a playlist.
+///
+/// `kind` is `artist` / `album` / `playlist`. Platforms only fill what they
+/// actually return — an empty `creator` or `count` means "not provided".
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogItem {
+    pub id: String,
+    pub name: String,
+    /// artist | album | playlist
+    pub kind: String,
+    pub source: String,
+    #[serde(default)]
+    pub cover: Option<String>,
+    #[serde(default)]
+    pub creator: Option<String>,
+    #[serde(default)]
+    pub count: Option<u64>,
+    #[serde(default)]
+    pub subtitle: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogResult {
+    pub list: Vec<CatalogItem>,
+    pub total: u64,
+    pub all_page: u32,
+}

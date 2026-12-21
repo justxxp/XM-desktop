@@ -1,10 +1,13 @@
 <script setup lang="ts" generic="T extends string">
-defineProps<{ options: { value: T; label: string }[] }>()
+// 分段胶囊。size: sm = 平台切换那排（小），md = 搜索页分类 tab（照 CY 的 SegmentedControl 放大一档）
+withDefaults(defineProps<{ options: { value: T; label: string }[]; size?: 'sm' | 'md' }>(), {
+  size: 'sm',
+})
 const model = defineModel<T>({ required: true })
 </script>
 
 <template>
-  <div class="seg" role="tablist">
+  <div class="seg" :class="size" role="tablist">
     <button
       v-for="o in options"
       :key="o.value"
@@ -34,6 +37,17 @@ button {
   font-weight: 500;
   color: var(--text);
   transition: background 0.15s, box-shadow 0.15s;
+}
+.seg.md {
+  padding: 3px;
+  gap: 3px;
+  border-radius: 10px;
+}
+.seg.md button {
+  height: 30px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: 13px;
 }
 button:hover:not(.on) {
   background: var(--fill);

@@ -3,9 +3,12 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 export const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/', component: () => import('./views/Home.vue') },
+    // 主页与「分类」合并：主页就是原来分类页的内容（歌单/排行榜两个 tab），
+    // 不再单独有 Home 那一屏 hero + 热门歌单架（与分类重复）。
+    { path: '/', component: () => import('./views/Category.vue') },
     { path: '/search', component: () => import('./views/Search.vue') },
-    { path: '/browse', component: () => import('./views/Category.vue') },
+    // 老链接仍可进（同一组件，tab 由路径决定）
+    { path: '/browse', redirect: '/' },
     { path: '/charts', component: () => import('./views/Category.vue') },
     { path: '/downloads', component: () => import('./views/Downloads.vue') },
     { path: '/chart/:source/:bangid', component: () => import('./views/Detail.vue'), props: r => ({ kind: 'chart', ...r.params }) },

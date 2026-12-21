@@ -52,6 +52,20 @@ export interface SongListDetail {
   info: { name: string; img: string; desc?: string | null; author: string; playCount: string }
 }
 
+/** 目录搜索结果：艺人 / 专辑 / 歌单（后端 catalogSearch） */
+export type CatalogKind = 'artist' | 'album' | 'playlist'
+export interface CatalogItem {
+  id: string
+  name: string
+  kind: CatalogKind
+  source: Source
+  cover?: string | null
+  creator?: string | null
+  count?: number | null
+  subtitle: string
+}
+export interface CatalogResult { list: CatalogItem[]; total: number; allPage: number }
+
 export interface UserApiInfo { id: string; name: string; description: string; version: string; author: string; homepage: string }
 export interface ScriptStatus {
   id: string

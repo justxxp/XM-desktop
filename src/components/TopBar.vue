@@ -59,11 +59,12 @@ function key(e: KeyboardEvent) {
 }
 
 // 折叠侧栏：逻辑和侧栏自己的拖拽吸附共用 settings.sidebarWidth，两边永远一致。
-// 阈值对齐 Sidebar.vue（COLLAPSE_AT=120 / MIN_W=72 / EXPANDED_W=208）
-const SIDEBAR_MIN = 72
+// 阈值对齐 Sidebar.vue（COLLAPSE_AT=104 / MIN_W=56 / EXPANDED_W=208）
+const SIDEBAR_MIN = 56
 const SIDEBAR_OPEN = 208
-let sidebarLast = settings.sidebarWidth >= 120 ? settings.sidebarWidth : SIDEBAR_OPEN
-const sidebarCollapsed = computed(() => (settings.sidebarWidth || SIDEBAR_OPEN) < 120)
+const COLLAPSE_AT = 104
+let sidebarLast = settings.sidebarWidth >= COLLAPSE_AT ? settings.sidebarWidth : SIDEBAR_OPEN
+const sidebarCollapsed = computed(() => (settings.sidebarWidth || SIDEBAR_OPEN) < COLLAPSE_AT)
 function toggleSidebar() {
   if (sidebarCollapsed.value) settings.sidebarWidth = sidebarLast || SIDEBAR_OPEN
   else {
@@ -96,7 +97,8 @@ onMounted(() => {
       <button class="nav" title="前进" @click="router.forward()"><Icon name="chevronRight" :size="16" :stroke="2.2" /></button>
     </div>
 
-    <div class="search-wrap" data-tauri-drag-region>
+    <!-- 搜索页自带页内搜索框（CY 那种），这里就不再重复一颗 -->
+    <div v-if="route.path !== '/search'" class="search-wrap" data-tauri-drag-region>
       <div class="search" :class="{ focused }">
         <Icon name="search" :size="14" :stroke="2" />
         <input
@@ -127,6 +129,7 @@ onMounted(() => {
     </div>
 
     <!-- 设置入口在侧栏底部；这里只留窗口控件，不再挂音源状态点 -->
+    <div v-if="route.path === '/search'" class="spacer" />
     <WindowControls v-if="platform === 'windows'" class="wc" />
     <div v-else class="spacer" />
   </header>

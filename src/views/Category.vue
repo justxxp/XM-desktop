@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// 分类：把原来的「歌单广场」和「排行榜」并成一页，参照 QueMusic 的分类页
-// （pages/PlaylistPage.qml：顶部标题 + 平台下拉 + 一排 tab，歌单/排行榜各占一个 tab）。
-// 路由仍复用 /browse 与 /charts，只是 tab 不同，旧链接和返回栈都不会断。
+// 主页（原「分类」）：歌单广场 + 排行榜并成一页，参照 QueMusic 的分类页
+// （pages/PlaylistPage.qml：顶部 + 平台下拉 + 一排 tab，歌单/排行榜各占一个 tab）。
+// 现在它就是侧栏「主页」落地的页面：/ = 歌单 tab，/charts = 排行榜 tab，
+// 旧链接 /browse 在路由表里直接重定向到 /。
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, cached } from '../lib/api'
@@ -24,8 +25,19 @@ type Tab = 'playlist' | 'charts'
 // tab 用组件内状态而不是路由：两个入口都指到这一页，切换时不重挂载、不重拉数据
 const tab = ref<Tab>(route.path === '/charts' ? 'charts' : 'playlist')
 function setTab(t: Tab) {
+  if (tab.value === t) return
   tab.value = t
+  // tab 同步进地址栏（replace，不堆历史），刷新/后退都能回到原来那一栏
+  router.replace(t === 'charts' ? '/charts' : '/')
 }
+// 外部跳转（比如 /charts 直接打开、后退）也切 tab
+watch(
+  () => route.path,
+  p => {
+    const t: Tab = p === '/charts' ? 'charts' : 'playlist'
+    if (t !== tab.value) tab.value = t
+  },
+)
 
 /* ---------------- 歌单 ---------------- */
 const sorts = ref<SongListSort[]>([])

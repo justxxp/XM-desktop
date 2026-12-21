@@ -471,12 +471,14 @@ pub fn run() {
             app.manage(AppFlags { quitting: AtomicBool::new(false) });
             tauri::async_runtime::spawn(async move { svc.restore().await });
 
+            let open_item = MenuItem::with_id(app, "open", "显示 XM", true, None::<&str>)?;
             let play = MenuItem::with_id(app, "play", "播放 / 暂停", true, None::<&str>)?;
             let next = MenuItem::with_id(app, "next", "下一首", true, None::<&str>)?;
             let prev = MenuItem::with_id(app, "prev", "上一首", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 XM", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&play, &next, &prev, &sep, &quit])?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open_item, &sep, &play, &next, &prev, &sep2, &quit])?;
             let mut tray = TrayIconBuilder::with_id("menu-bar")
                 .menu(&menu)
                 .tooltip("XM")
@@ -493,6 +495,7 @@ pub fn run() {
                     }
                 })
                 .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show_main(app),
                     "play" => {
                         let _ = app.emit("tray", "play-pause");
                     }
@@ -523,6 +526,14 @@ pub fn run() {
                     return;
                 }
                 api.prevent_close();
+                // Windows：最小化到任务栏而不是隐藏 —— 隐藏后任务栏按钮会消失，
+                // 再点任务栏图标（含固定的启动图标）不会拉起窗口，只剩托盘一条路。
+                // 最小化保留任务栏按钮，左键单击即可还原，符合系统习惯。
+                #[cfg(target_os = "windows")]
+                {
+                    let _ = window.minimize();
+                }
+                #[cfg(not(target_os = "windows"))]
                 hide_to_menu_bar(&window.app_handle());
             }
         })

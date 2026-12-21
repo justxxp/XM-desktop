@@ -56,12 +56,14 @@ import { settings } from '../stores/settings'
   display: flex;
   flex-direction: column;
 }
+/* 行高/字号跟设置页其他节保持一致（9px 16px 内边距 + 50px 行高 + 13.5px 主字）。
+   --ls-x / --ls-fs 由复用方覆盖：设置页用默认值，播放页窄浮窗收窄留白、字号降 0.5px。 */
 .r {
-  min-height: 38px;
+  min-height: 50px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px 0;
+  gap: 12px;
+  padding: 9px var(--ls-x, 16px);
 }
 .r + .r {
   border-top: 1px solid var(--sep);
@@ -69,19 +71,20 @@ import { settings } from '../stores/settings'
 .k {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--ls-fs, 13.5px);
   color: var(--text);
 }
 .h {
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .sel {
   flex: none;
-  height: 28px;
+  height: 30px;
+  min-width: 96px;
   padding: 0 26px 0 10px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text);
   background: var(--fill) no-repeat right 9px center /
     9px 6px
@@ -95,7 +98,7 @@ import { settings } from '../stores/settings'
 }
 .rng {
   flex: none;
-  width: 118px;
+  width: 150px;
   accent-color: var(--accent);
 }
 .sw {

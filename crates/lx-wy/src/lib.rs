@@ -6,7 +6,7 @@ mod crypto;
 mod lyric;
 
 use futures::future::try_join_all;
-use lx_core::http::{client, post_form, ValueExt};
+use lx_core::http::{client, get_json, post_form, ValueExt};
 use lx_core::regex::Regex;
 use lx_core::util::{format_play_count, format_play_time, join_singers, size_format};
 use lx_core::*;
@@ -192,6 +192,89 @@ pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult
         .unwrap_or_default();
     let total = body["data"].u("totalCount");
     Ok(SearchResult { list, all_page: total.div_ceil(limit as u64) as u32, total, limit, source: SOURCE.into() })
+}
+
+/// Catalogue search — artists / albums / playlists (`/api/cloudsearch/pc`).
+///
+/// This is the plain (unencrypted) web endpoint: only a `Referer` and the
+/// `appver` cookie are needed. NetEase rate-limits the `playlist` branch with
+/// `code -462` when it wants a captcha, so that branch can legitimately fail
+/// while artists/albums keep working.
+pub async fn search_catalog(keyword: &str, kind: &str, page: u32, limit: u32) -> Result<CatalogResult> {
+    let (ty, field, count_key) = match kind {
+        "artist" => (100u32, "artists", "artistCount"),
+        "album" => (10, "albums", "albumCount"),
+        "playlist" => (1000, "playlists", "playlistCount"),
+        other => bail!("wy catalogue: unknown kind `{other}`"),
+    };
+    let page = page.max(1);
+    let limit = limit.clamp(1, 100);
+    let url = format!(
+        "https://music.163.com/api/cloudsearch/pc?s={}&type={ty}&limit={limit}&offset={}",
+        lx_core::urlencoding::encode(keyword),
+        (page - 1) * limit,
+    );
+    let body = get_json(&url, &[("Referer", "https://music.163.com/"), ("Cookie", "appver=2.0.2")]).await?;
+    let code = body.get("code").and_then(Value::as_i64).unwrap_or(0);
+    if code != 200 {
+        let msg = body.s("message");
+        if code == -462 || code == -460 {
+            bail!("网易云风控（{code}），等一会儿再试");
+        }
+        bail!("wy catalogue: code {code}{}", if msg.is_empty() { String::new() } else { format!(": {msg}") });
+    }
+    let result = &body["result"];
+    let mut list = Vec::new();
+    for row in result[field].as_array().into_iter().flatten() {
+        let id = row.s("id");
+        let name = row.s("name");
+        if id.is_empty() || name.is_empty() {
+            continue;
+        }
+        let cover = match field {
+            "artists" => row.s("picUrl"),
+            "albums" => {
+                let p = row.s("picUrl");
+                if p.is_empty() { row.s("blurPicUrl") } else { p }
+            }
+            _ => row.s("coverImgUrl"),
+        };
+        let creator = match field {
+            "artists" => String::new(),
+            "albums" => row["artist"].s("name"),
+            _ => row["creator"].s("nickname"),
+        };
+        let count = match field {
+            "artists" => Some(row.u("musicSize")).filter(|n| *n > 0),
+            "albums" => Some(row.u("size")).filter(|n| *n > 0),
+            _ => Some(row.u("trackCount")).filter(|n| *n > 0),
+        };
+        let mut parts: Vec<String> = Vec::new();
+        if !creator.is_empty() {
+            parts.push(creator.clone());
+        }
+        if let Some(n) = count {
+            parts.push(format!("{n} 首"));
+        }
+        if field == "artists" {
+            let albums = row.u("albumSize");
+            if albums > 0 {
+                parts.push(format!("{albums} 张专辑"));
+            }
+        }
+        list.push(CatalogItem {
+            id,
+            name,
+            kind: kind.into(),
+            source: SOURCE.into(),
+            cover: (!cover.is_empty()).then(|| cover.clone()),
+            creator: (!creator.is_empty()).then_some(creator),
+            count,
+            subtitle: parts.join(" · "),
+        });
+    }
+    let total = result.u(count_key);
+    Ok(CatalogResult { all_page: (total as f64 / limit as f64).ceil() as u32, list, total })
 }
 
 /// Search box suggestions (`name - singer`).
