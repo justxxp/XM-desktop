@@ -128,7 +128,8 @@ function openPlaying() {
   if (!current.value) return
   ui.nowPlaying = true
 }
-/* 必须把真事件传下去：songMenu → openMenu 里要调 e.preventDefault()，
+/* 整个胶囊右键都出菜单（封面只是它的一部分）。
+   必须把真事件传下去：songMenu → openMenu 里要调 e.preventDefault()，
    早先拆成 {clientX, clientY} 的假对象，右键就直接抛 TypeError 了。 */
 function onArtMenu(e: MouseEvent) {
   more(e)
@@ -203,6 +204,7 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
       ref="pill"
       class="pill"
       :style="settings.playerStyle === 'pill' ? { width: settings.playerWidth + '%' } : null"
+      @contextmenu.prevent="onArtMenu"
     >
       <!-- 环绕进度：沿胶囊轮廓描边，进度越长绕得越远（CyShineMusic 的做法） -->
       <svg v-if="geo && settings.playerStyle !== 'bottom'" class="ring" :viewBox="`0 0 ${geo.w} ${geo.h}`" aria-hidden="true">
@@ -229,9 +231,8 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
     <div class="left">
       <button
         class="art"
-        :title="current ? '单击打开播放页 · 右键更多' : ''"
+        :title="current ? '单击打开播放页' : ''"
         @click="openPlaying"
-        @contextmenu.prevent="onArtMenu"
       >
         <template v-if="current">
           <Cover :src="player.cover || current.meta.picUrl" :source="current.source" :px="120" :radius="10" eager />

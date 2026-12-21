@@ -17,3 +17,7 @@ android/apps/android/nativeApp/build/
 android/apps/android/.gradle/
 android/release-android/
 *.apk
+
+# 预览用的假数据与配置：只在本机出单文件预览时临时拷进来，别提交
+src/lib/demo-data.ts
+vite.demo.config.ts
