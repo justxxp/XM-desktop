@@ -652,7 +652,7 @@ onMounted(() => {
           :data-id="a.id"
           @contextmenu.prevent="sourceMenu($event, a.id)"
         >
-          <button class="grip" title="拖动：拖到最上面 = 主力；拖到备用区 = 参与并发；拖到未启用 = 关掉" @pointerdown="startDrag($event, a.id)">
+          <button class="grip" aria-label="拖动排序" @pointerdown="startDrag($event, a.id)">
             <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" fill="currentColor">
               <circle cx="3" cy="3" r="1.3" /><circle cx="7" cy="3" r="1.3" />
               <circle cx="3" cy="8" r="1.3" /><circle cx="7" cy="8" r="1.3" />
@@ -719,7 +719,7 @@ onMounted(() => {
           :data-id="a.id"
           @contextmenu.prevent="sourceMenu($event, a.id)"
         >
-          <button class="grip" title="拖动：拖到最上面 = 主力；拖到备用区 = 参与并发；拖到未启用 = 关掉" @pointerdown="startDrag($event, a.id)">
+          <button class="grip" aria-label="拖动排序" @pointerdown="startDrag($event, a.id)">
             <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" fill="currentColor">
               <circle cx="3" cy="3" r="1.3" /><circle cx="7" cy="3" r="1.3" />
               <circle cx="3" cy="8" r="1.3" /><circle cx="7" cy="8" r="1.3" />
@@ -785,7 +785,7 @@ onMounted(() => {
           :data-id="a.id"
           @contextmenu.prevent="sourceMenu($event, a.id)"
         >
-          <button class="grip" title="拖动：拖到最上面 = 主力；拖到备用区 = 参与并发；拖到未启用 = 关掉" @pointerdown="startDrag($event, a.id)">
+          <button class="grip" aria-label="拖动排序" @pointerdown="startDrag($event, a.id)">
             <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" fill="currentColor">
               <circle cx="3" cy="3" r="1.3" /><circle cx="7" cy="3" r="1.3" />
               <circle cx="3" cy="8" r="1.3" /><circle cx="7" cy="8" r="1.3" />
