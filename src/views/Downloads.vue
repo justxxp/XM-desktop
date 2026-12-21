@@ -5,6 +5,8 @@ import {
   retryDownload, setPaused, startPolling, stopPolling,
 } from '../stores/download'
 import { QUALITY_NAMES } from '../lib/types'
+/** 任务里可能存着 'best'（默认下载音质=最高），要有可读文案而不是空白 */
+const qualText = (q: string) => (q === 'best' ? '最高（自动）' : (QUALITY_NAMES as Record<string, string>)[q] ?? q)
 import type { DownloadJob } from '../lib/types'
 import { confirmDialog, toast } from '../stores/ui'
 import Cover from '../components/Cover.vue'
@@ -121,7 +123,7 @@ onBeforeUnmount(stopPolling)
             <div class="name ellipsis">{{ j.name }}</div>
             <div class="sub ellipsis">{{ j.singer }}</div>
           </div>
-          <div class="qual">{{ QUALITY_NAMES[j.quality] }}</div>
+          <div class="qual">{{ qualText(j.quality) }}</div>
           <div class="prog">
             <div class="bar"><i :style="{ width: progressWidth(j) }" /></div>
             <div class="sub tiny">{{ progressText(j) }} · {{ pct(j) }}</div>
@@ -140,7 +142,7 @@ onBeforeUnmount(stopPolling)
             <div class="name ellipsis">{{ j.name }}</div>
             <div class="sub ellipsis">{{ j.singer }}<template v-if="j.album"> · {{ j.album }}</template></div>
           </div>
-          <div class="qual">{{ QUALITY_NAMES[j.quality] }}</div>
+          <div class="qual">{{ qualText(j.quality) }}</div>
           <div class="prog">
             <template v-if="j.state === 'done'">
               <div class="sub">{{ sizeText(j.total) }} · {{ (j.ext || '').toUpperCase() }}</div>

@@ -13,7 +13,7 @@ use crate::audiocache::{parse_range, sniff_audio, AudioBody, RANGE_SLICE};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::prelude::Accessor;
-use lofty::tag::items::ItemKey;
+use lofty::tag::ItemKey;
 use lx_core::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -183,7 +183,7 @@ pub fn pic_data_url(path: &str) -> Result<Option<String>> {
     }
     let pic = pics
         .iter()
-        .find(|x| matches!(x.picture_type(), lofty::picture::PictureType::CoverFront))
+        .find(|x| matches!(x.pic_type(), lofty::picture::PictureType::CoverFront))
         .unwrap_or(&pics[0]);
     let b64 = B64.encode(pic.data());
     let url = format!("data:{};base64,{}", mime_of(pic), b64);

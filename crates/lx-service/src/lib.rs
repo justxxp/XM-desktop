@@ -157,7 +157,7 @@ impl Service {
                 }
             }
         }
-        let sources = if with_sources { self.userapis.export_all()? } else { Value::Array(Vec::new()) };
+        let sources = if with_sources { self.userapis.export_all()? } else { Vec::new() };
         Ok(json!({
             "app": "lx-am",
             "schema": 1,
