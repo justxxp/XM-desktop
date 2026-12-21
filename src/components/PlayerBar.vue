@@ -12,6 +12,7 @@ import { aliasOf } from '../stores/userapi'
 import { openMenu, ui } from '../stores/ui'
 import Cover from './Cover.vue'
 import Icon from './Icon.vue'
+import PlatformIcon from './PlatformIcon.vue'
 import Slider from './Slider.vue'
 
 const scrub = ref<number | null>(null)
@@ -76,6 +77,20 @@ const qualityTitle = computed(() => {
 
 /** 音源别名（两字）：点一下列音质，选了就重新取链换着播，失败则保持原样 */
 const viaAlias = computed(() => aliasOf(null, player.via))
+/** 胶囊上的单个徽标：左边认到哪个源、右边是音质，中间一个间隔点，例如「洛雪·无损」 */
+const badgeWho = computed(() => viaAlias.value || platformName.value)
+const badgeQ = computed(() => qualityLabel.value.replace(/\*$/, ''))
+/** 星号 = 还没拿到实际音质，现在显示的是设定值（压小、变淡，别抢主语） */
+const badgeEstimated = computed(() => qualityLabel.value.endsWith('*'))
+const badgeText = computed(() => {
+  const q = badgeQ.value
+  if (!badgeWho.value) return q
+  return q ? `${badgeWho.value}·${q}` : badgeWho.value
+})
+const badgeTitle = computed(() => {
+  const via = player.via ? `音源 ${player.via}` : ''
+  return [via, qualityTitle.value, '点击换音质重取'].filter(Boolean).join(' · ')
+})
 function pickQuality(e: MouseEvent) {
   if (!current.value) return
   const list: Quality[] = ['flac24bit', 'flac', '320k', '128k']
@@ -237,18 +252,16 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 
     <div class="right">
       <button v-if="current" class="ic hover-only" title="更多" @click="more"><Icon name="ellipsis" :size="18" /></button>
+      <!-- 音源 + 音质合成一个小胶囊：「洛雪·无损」，前面挂平台图标，点它换音质重取链 -->
       <button
-        v-if="current && viaAlias"
-        class="via hover-only"
-        :title="`音源：${player.via || '未知'}（点击换音质重取）`"
+        v-if="current && badgeText"
+        class="badge hover-only"
+        :title="badgeTitle"
         @click="pickQuality"
       >
-        {{ viaAlias }}
+        <PlatformIcon :source="current.source as string" :size="14" />
+        <span class="btxt">{{ badgeWho }}<template v-if="badgeQ">·{{ badgeQ }}</template><i v-if="badgeEstimated" class="est" title="还没取到实际音质，显示的是设定值">*</i></span>
       </button>
-      <span v-if="platformName || qualityLabel" class="q hover-only" :title="qualityTitle">
-        <span class="qp">{{ platformName }}</span>
-        <span class="qq">{{ qualityLabel }}</span>
-      </span>
       <button
         class="volbtn hover-only"
         :title="`音量 ${volPercent}%（在按钮上滚轮调节）`"
@@ -479,6 +492,37 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--text-2);
+}
+/* 音源 + 音质合成的小胶囊：图标 +「洛雪·无损」 */
+.badge {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.badge:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.badge .btxt {
+  font-variant-numeric: tabular-nums;
+}
+.badge .est {
+  font-style: normal;
+  font-size: 9px;
+  margin-left: 1px;
+  opacity: 0.5;
 }
 /* 音源别名：和音质徽标同高的小胶囊，点开选音质 */
 .via {

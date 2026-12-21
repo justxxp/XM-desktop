@@ -62,8 +62,6 @@ const dockOpts = [
 ]
 const url = ref('')
 const dlDir = ref('')
-const dlFfmpeg = ref('')
-const dlFound = ref<string | null>(null)
 const dlParallel = ref(3)
 const dlFileName = ref<'title-artist' | 'artist-title' | 'title'>('title-artist')
 const dlSkipExisting = ref(true)
@@ -72,8 +70,6 @@ async function loadDownload() {
   try {
     const s = await api.downloadSettings()
     dlDir.value = s.dir
-    dlFfmpeg.value = s.ffmpeg
-    dlFound.value = s.ffmpegFound
     // 下载不再提供限速选项：老配置里存过 gentle/real 的，进页面就归位成不限速
     if (s.pace && s.pace !== 'fast') void api.downloadSettings({ pace: 'fast' })
     dlParallel.value = s.parallel ?? 3
@@ -100,14 +96,12 @@ async function saveDownload() {
   try {
     const s = await api.downloadSettings({
       dir: dlDir.value,
-      ffmpeg: dlFfmpeg.value,
       pace: 'fast',
       parallel: dlParallel.value,
       fileName: dlFileName.value,
       skipExisting: dlSkipExisting.value,
     })
     dlDir.value = s.dir
-    dlFound.value = s.ffmpegFound
     dlParallel.value = s.parallel ?? 3
     dlFileName.value = s.fileName ?? 'title-artist'
     dlSkipExisting.value = s.skipExisting ?? true
@@ -310,7 +304,7 @@ const dragSlot = ref(0)
  * 拖动开始时的几何快照。用 offsetTop / offsetHeight 而不是 getBoundingClientRect：
  * 前者是布局值，不受正在进行的 transform 影响，重排/让位过程中不会自激抖动。
  */
-let dragGeos: { id: string; top: number; h: number }[] = []
+let dragGeos: { id: string; top: number; h: number; seg: number }[] = []
 let dragFrom = 0
 /** 按下时的指针 Y（视口坐标）；位移 = 当前 Y − 它，与布局坐标系无关 */
 let dragStartY = 0
@@ -325,11 +319,15 @@ const rowShifts = computed<Record<string, number>>(() => {
   const order = dragGeos.map((_, i) => i)
   const [moved] = order.splice(dragFrom, 1)
   order.splice(Math.max(0, Math.min(dragSlot.value, order.length)), 0, moved)
-  let y = dragGeos[0].top
+  let y = dragGeos[order[0]].top
   const tops: number[] = []
+  let prev = -1
   for (const i of order) {
+    // 跨段要额外让出 12px 的框间距，不然越拖到下面越对不齐
+    if (prev >= 0 && dragGeos[i].seg !== dragGeos[prev].seg) y += 12
     tops[i] = y
     y += dragGeos[i].h
+    prev = i
   }
   for (let i = 0; i < dragGeos.length; i++) {
     if (i === dragFrom) continue
@@ -344,7 +342,13 @@ function startDrag(e: PointerEvent, id: string) {
   e.preventDefault()
   const rows = Array.from(listEl.value.querySelectorAll<HTMLElement>('.api[data-id]'))
   if (rows.length < 2) return
-  dragGeos = rows.map(r => ({ id: r.dataset.id ?? '', top: r.offsetTop, h: r.offsetHeight }))
+  // 三段拆成独立卡片后 offsetTop 不再共用一个坐标系，统一换算成「相对三段容器的顶部」
+  const base = listEl.value.getBoundingClientRect().top
+  dragGeos = rows.map(r => {
+    const b = r.getBoundingClientRect()
+    const card = r.closest('.card') as HTMLElement | null
+    return { id: r.dataset.id ?? '', top: b.top - base, h: b.height, seg: Number(card?.dataset.seg ?? 0) }
+  })
   dragFrom = dragGeos.findIndex(g => g.id === id)
   if (dragFrom < 0) return
   dragStartY = e.clientY
@@ -590,15 +594,18 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="src-head">
-        <b>主力</b>
-        <span class="muted">{{ primarySources.length }}</span>
-        <span class="muted small">拖到最上面就是打头阵的那个；启用中的其余源全部在备用里并发竞速</span>
-      </div>
       <div v-if="!orderedSources.length" class="card">
         <div class="row muted">还没有导入自定义源 —— 先在上面导入一个脚本</div>
       </div>
-      <div v-else ref="listEl" class="card">
+      <!-- 三段各一个独立的框，框之间留白：拖动时抬起来的那张卡只会在自己这段里溢出，
+           不会糊到「备用」「未启用」的分隔行上面 -->
+      <div v-else ref="listEl" class="src-list">
+        <div class="seg-head">
+          <b>主力</b>
+          <span class="muted">{{ primarySources.length }}</span>
+          <span class="muted small">打头阵的那个，拖到最上面就是它</span>
+        </div>
+        <div class="card" data-seg="0">
         <div v-if="!primarySources.length" class="row muted">还没有启用的源 —— 把下面的源拖到这里（或打开它的开关）</div>
         <div
           v-for="a in primarySources"
@@ -625,12 +632,13 @@ onMounted(() => {
           <input class="switch" type="checkbox" checked :disabled="busy" :title="'停用'" @change="toggle(a.id, false)" />
           <div class="api-info">
             <div class="api-name">
+              <!-- 别名排最前面：它是播放条上露脸的那两个字的「正名」，比成功率和脚本长名都好认 -->
+              <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
               <span v-if="st.activeId === a.id && st.status === 'loading'" class="status">加载中</span>
               <span v-else-if="st.activeId === a.id && st.status === 'error'" class="status error">出错</span>
               <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
               <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
               <span class="sname">{{ a.name }}</span>
-              <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
               <span v-if="a.version" class="ver">v{{ a.version }}</span>
               <input
                 v-if="aliasEditing === a.id"
@@ -657,11 +665,14 @@ onMounted(() => {
           <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
         </div>
 
-        <div class="seg-sep">
+        </div>
+
+        <div class="seg-head">
           <b>备用</b>
           <span class="muted">{{ standbySources.length }}</span>
           <span class="muted small">全部并发参与取链</span>
         </div>
+        <div class="card" data-seg="1">
         <div v-if="!standbySources.length" class="row muted">没有备用源</div>
         <div
           v-for="a in standbySources"
@@ -688,12 +699,12 @@ onMounted(() => {
           <input class="switch" type="checkbox" checked :disabled="busy" :title="'停用'" @change="toggle(a.id, false)" />
           <div class="api-info">
             <div class="api-name">
+              <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
               <span v-if="st.activeId === a.id && st.status === 'loading'" class="status">加载中</span>
               <span v-else-if="st.activeId === a.id && st.status === 'error'" class="status error">出错</span>
               <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
               <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
               <span class="sname">{{ a.name }}</span>
-              <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
               <span v-if="a.version" class="ver">v{{ a.version }}</span>
               <input
                 v-if="aliasEditing === a.id"
@@ -720,11 +731,14 @@ onMounted(() => {
           <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
         </div>
 
-        <div class="seg-sep">
+        </div>
+
+        <div class="seg-head">
           <b>未启用</b>
           <span class="muted">{{ disabledSources.length }}</span>
           <span class="muted small">关掉的源不加载脚本、不参与取链</span>
         </div>
+        <div class="card" data-seg="2">
         <div v-if="!disabledSources.length" class="row muted">所有源都已启用</div>
         <div
           v-for="a in disabledSources"
@@ -751,12 +765,12 @@ onMounted(() => {
           <input class="switch" type="checkbox"  :disabled="busy" :title="'启用'" @change="toggle(a.id, true)" />
           <div class="api-info">
             <div class="api-name">
+              <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
               <span v-if="st.activeId === a.id && st.status === 'loading'" class="status">加载中</span>
               <span v-else-if="st.activeId === a.id && st.status === 'error'" class="status error">出错</span>
               <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
               <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
               <span class="sname">{{ a.name }}</span>
-              <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
               <span v-if="a.version" class="ver">v{{ a.version }}</span>
               <input
                 v-if="aliasEditing === a.id"
@@ -781,6 +795,7 @@ onMounted(() => {
           </div>
           <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
           <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
+        </div>
         </div>
       </div>
 
@@ -827,7 +842,7 @@ onMounted(() => {
         <section v-show="tab === 'download'" class="pane">
       <h2 class="group-title">下载</h2>
       <p class="hint">
-        下载的文件按下方模板命名，写入歌名、歌手、专辑、封面与歌词。流式音源（m3u8/mpd）需要 FFmpeg，直链下载与写标签不再需要。
+        下载的文件按下方模板命名，写入歌名、歌手、专辑、封面与歌词。只认直链（单个 mp3/flac 这类文件）；m3u8 / mpd 这种流式播放列表当前不支持，会直接提示失败，不会写出放不响的假文件。
       </p>
       <div class="card">
         <div class="row">
@@ -865,14 +880,6 @@ onMounted(() => {
         <div class="row">
           <span class="label">跳过已存在<span class="muted"> · 下载目录里已有同名同格式文件时不重复下载</span></span>
           <input v-model="dlSkipExisting" type="checkbox" class="switch" @change="saveDownload" />
-        </div>
-        <div class="row">
-          <span class="label">FFmpeg<span class="muted"> · 仅流式音源（m3u8/mpd）需要</span></span>
-          <span class="muted" :title="dlFound || ''">{{ dlFound ? '已找到' : '未找到（不影响直链下载与标签）' }}</span>
-        </div>
-        <div class="row">
-          <input v-model="dlFfmpeg" class="text-input" placeholder="留空则自动探测（程序目录 / 系统 PATH）" @keydown.enter="saveDownload" />
-          <button class="pill-btn small ghost" @click="saveDownload">保存</button>
         </div>
       </div>
 
@@ -1213,14 +1220,14 @@ onMounted(() => {
   border-top: 0;
 }
 .api .alias {
-  padding: 0 6px;
-  height: 17px;
-  line-height: 17px;
+  padding: 0 7px;
+  height: 18px;
+  line-height: 18px;
   border-radius: 5px;
-  background: var(--fill);
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 700;
 }
 .alias-input {
   width: 110px;
@@ -1278,15 +1285,54 @@ onMounted(() => {
   /* 跟手的东西不能有过渡，否则会"追不上"指针 */
   transition: background 0.14s ease, box-shadow 0.18s ease;
 }
+/* 三段框：主力 / 备用 / 未启用 各自一块，中间留白，拖动时不会互相盖住 */
+.src-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+/* 段标题（主力 / 备用 / 未启用）：放在框外面、卡片上方的留白处，三段一致 */
+.seg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 18px 0 7px;
+  padding: 0 2px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.seg-head:first-child {
+  margin-top: 4px;
+}
+.seg-head b {
+  font-weight: 650;
+  color: var(--text);
+}
+.seg-head .small {
+  font-size: 11.5px;
+}
+/* 拖动时只有被抓起那一段保持清晰，另外两段淡下去 ——
+   抬起来的卡片就不会显得是「糊」在备用/未启用的标题上面 */
+.src-list:has(.api.dragging) .card:not(:has(.api.dragging)) {
+  opacity: 0.45;
+  transition: opacity 0.16s ease;
+}
+/* 拖动时标题也淡下去，别比抬起来的卡片还抢眼 */
+.src-list:has(.api.dragging) .seg-head {
+  opacity: 0.5;
+  transition: opacity 0.16s ease;
+}
 /* 卡片默认裁圆角，抬起时的阴影需要溢出一点点 */
-.card:has(.api.dragging) {
+.card:has(.api.dragging),
+.src-list:has(.api.dragging) .card {
   overflow: visible;
 }
 .card:has(.api.dragging) .api {
   will-change: transform;
 }
 /* 松手提交顺序的那一帧：位置必须瞬间落定，不能补间 */
-.card.no-anim .api {
+.card.no-anim .api,
+.src-list.no-anim .api {
   transition: none !important;
 }
 .api.off .api-name {

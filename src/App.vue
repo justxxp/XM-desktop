@@ -176,20 +176,26 @@ onMounted(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  /* 窗口最底层：浅灰底色，侧栏/顶栏/底部播放区都透这层 */
+  background: var(--shell);
 }
 /* Sidebar + content share the row above the full-width player bar. */
 .body {
   flex: 1;
   min-height: 0;
   display: flex;
+  /* 右侧与底部留出灰底，让白色内容面板「浮」起来；底部那条就是胶囊的层底 */
+  padding: 8px 10px 84px 0;
 }
 .main {
   flex: 1;
   min-width: 0;
-  background: var(--bg);
+  background: var(--panel);
   display: flex;
   flex-direction: column;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  overflow: hidden;
 }
 .main-row {
   flex: 1;
@@ -208,7 +214,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--sep);
-  background: var(--bg);
+  background: var(--panel);
 }
 .side-head {
   height: 44px;

@@ -16,6 +16,20 @@ export const library = reactive<Library>({
 })
 
 let loaded = false
+
+/**
+ * 托盘右键的「播放列表」子菜单读的是 Rust 侧那份清单，所以歌单增删改都要同步
+ * 过去。用 debounce 是因为拖拽排序时会连着变几十次。
+ */
+const pushTray = debounce(() => {
+  if (!loaded) return
+  const items: [string, string][] = [['liked', library.liked.name || '喜欢']]
+  if (library.recent.length) items.push(['recent', '最近播放'])
+  for (const l of library.playlists) items.push([l.id, l.name || '未命名歌单'])
+  api.trayPlaylists(items).catch(() => {})
+}, 900)
+watch(library, pushTray, { deep: true })
+
 export async function loadLibrary() {
   try {
     const saved = await api.storeGet<Library>('library')
@@ -26,11 +40,13 @@ export async function loadLibrary() {
   // 老存档里这一项还叫「我喜欢的音乐」，统一成短名，避免界面上两种叫法
   library.liked.name = '喜欢'
   loaded = true
+  pushTray()
 }
 const save = debounce(() => {
   if (loaded) api.storeSet('library', library).catch(() => {})
 }, 600)
 watch(library, save, { deep: true })
+
 
 const likedIds = () => new Set(library.liked.list.map(s => s.id))
 let likedCache: Set<string> | null = null

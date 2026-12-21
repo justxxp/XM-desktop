@@ -216,15 +216,6 @@ impl Service {
         self.me.get().and_then(|w| w.upgrade())
     }
 
-    /// Path the listener typed in settings, if any.
-    fn ffmpeg_path(&self) -> Option<String> {
-        self.store
-            .get("download")
-            .ok()
-            .and_then(|v| v.get("ffmpeg").and_then(|x| x.as_str()).map(|s| s.to_string()))
-            .filter(|s| !s.trim().is_empty())
-    }
-
     /// Starts the preferred custom source, then warms the rest as a fallback pool.
     pub async fn restore(&self) {
         self.userapis.restore().await;
@@ -456,7 +447,6 @@ impl Service {
             "downloadList" => {
                 let (bytes, done, active) = self.downloads.stats();
                 let dir = self.downloads.dir();
-                let found = download::find_ffmpeg(self.ffmpeg_path().as_deref());
                 Ok(json!({
                     "jobs": self.downloads.list(),
                     "dir": dir.to_string_lossy(),
@@ -465,7 +455,6 @@ impl Service {
                     "active": active,
                     "pace": self.downloads.pace().key(),
                     "paused": self.downloads.is_paused(),
-                    "ffmpeg": found.map(|p| p.to_string_lossy().into_owned()),
                 }))
             }
             "downloadRetry" => {
@@ -524,18 +513,13 @@ impl Service {
             }
             "downloadSettings" => {
                 let want_read = args.get("dir").is_none()
-                    && args.get("ffmpeg").is_none()
                     && args.get("pace").is_none()
                     && args.get("parallel").is_none()
                     && args.get("fileName").is_none()
                     && args.get("skipExisting").is_none();
                 if want_read {
-                    let custom = self.ffmpeg_path();
-                    let found = download::find_ffmpeg(custom.as_deref());
                     return Ok(json!({
                         "dir": self.downloads.dir().to_string_lossy(),
-                        "ffmpeg": custom.unwrap_or_default(),
-                        "ffmpegFound": found.map(|p| p.to_string_lossy().into_owned()),
                         "pace": self.downloads.pace().key(),
                         "concurrency": download::DEFAULT_CONCURRENCY,
                         "parallel": self.downloads.concurrency(),
@@ -553,9 +537,6 @@ impl Service {
                 let mut cur = self.store.get("download").unwrap_or(Value::Null);
                 if !cur.is_object() {
                     cur = json!({});
-                }
-                if let Some(f) = args.get("ffmpeg").and_then(|v| v.as_str()) {
-                    cur["ffmpeg"] = json!(f.trim());
                 }
                 if let Some(p) = args.get("pace").and_then(|v| v.as_str()) {
                     let pace = download::Pace::parse(p);
@@ -577,12 +558,8 @@ impl Service {
                 }
                 cur["dir"] = json!(self.downloads.dir().to_string_lossy());
                 self.store.set("download", &cur)?;
-                let custom = self.ffmpeg_path();
-                let found = download::find_ffmpeg(custom.as_deref());
                 Ok(json!({
                     "dir": self.downloads.dir().to_string_lossy(),
-                    "ffmpeg": custom.unwrap_or_default(),
-                    "ffmpegFound": found.map(|p| p.to_string_lossy().into_owned()),
                     "pace": self.downloads.pace().key(),
                     "parallel": self.downloads.concurrency(),
                     "fileName": self.downloads.file_name_template().key(),
@@ -921,6 +898,11 @@ impl Service {
             return Ok(());
         }
 
+        if download::is_playlist_url(&url) {
+            dl.fail(id, "该音源只给流式播放列表（m3u8/mpd），这个版本不支持下载这类链接".into());
+            return Ok(());
+        }
+
         let dir = dl.dir();
         if let Err(e) = std::fs::create_dir_all(&dir) {
             dl.fail(id, format!("无法创建下载目录：{e}"));
@@ -933,29 +915,7 @@ impl Service {
         let stem = download::file_stem(&song.name, &song.singer, dl.file_name_template());
         let id_owned = id.to_string();
 
-        let fetched: Result<(std::path::PathBuf, String)> = if download::is_stream(&url) {
-            let ff = match download::find_ffmpeg(self.ffmpeg_path().as_deref()) {
-                Some(f) => f,
-                None => {
-                    dl.fail_needs_ffmpeg(id, "该音源只提供流式链接（m3u8/mpd），需要 FFmpeg 才能下载".into());
-                    return Ok(());
-                }
-            };
-            let codec = download::probe_codec(&ff, &url).await.unwrap_or_else(|_| "aac".to_string());
-            let ext = download::ext_for_codec(&codec).to_string();
-            let tmp = tmp_dir.join(format!("{id}.{ext}"));
-            let prog = Arc::clone(&dl);
-            let flag = Arc::clone(&canceled);
-            let sid = id_owned.clone();
-            match download::fetch_stream(&ff, &url, &tmp, &codec, pace.read_rate(), &flag, move |done, total| {
-                prog.progress(&sid, done, total)
-            })
-            .await
-            {
-                Ok(()) => Ok((tmp, ext)),
-                Err(e) => Err(e),
-            }
-        } else {
+        let fetched: Result<(std::path::PathBuf, String)> = {
             let part = tmp_dir.join(format!("{id}.part"));
             let prog = Arc::clone(&dl);
             let flag = Arc::clone(&canceled);
@@ -993,7 +953,7 @@ impl Service {
         }
 
         // Tags are best-effort: a file that plays without them still beats a
-        // failed download. Pure-Rust lofty path — no ffmpeg needed for tags.
+        // failed download. Pure-Rust lofty path.
         {
             let lyric = self.lyric_for_tag(song).await;
             if let Err(e) = crate::tag::write_tags(&tmp, song, lyric).await {

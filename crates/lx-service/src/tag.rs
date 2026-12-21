@@ -1,7 +1,7 @@
 //! Writes song info into a downloaded file — pure Rust via lofty, no external tools.
 //!
-//! Replaces the old ffmpeg tag path (v0.1.9 and earlier): tag writing no longer
-//! needs ffmpeg at all, so a missing ffmpeg only disables stream sources
+//! Replaces the old external-tool tag path (v0.1.9 and earlier): tags are written
+//! entirely in Rust through lofty, so nothing here shells out to ffmpeg
 //! (m3u8/mpd), never tags. Lyrics go into ID3v2 USLT / Vorbis LYRICS / MP4 ©lyr
 //! depending on the container; the cover replaces any existing front cover.
 

@@ -2,7 +2,8 @@
 // 桌面歌词悬浮窗：渲染直接复用主窗口的 LyricsView 组件（当前行高亮、逐字点亮、
 // 翻译跟随、远行模糊、弹簧滚动全在里面），效果与主界面歌词面板完全一致。
 // 数据：主窗口推 dl-song（全量歌词行）+ dl-time（进度/播放态），本窗灌进自己的
-// player store；now() 在无音频实例时回退 player.time，LyricsView 照常驱动。
+// player store；时间用本地插值时钟（clockNow）喂给 LyricsView——dl-time 只有
+// 250ms 一次，直接用它驱动逐字会一格一格跳。
 // 配置全量从 settings store 拉取（启动恢复 + 2.5s 轮询兜底）。
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
@@ -12,6 +13,7 @@ import { api } from '../lib/api'
 import { player } from '../stores/player'
 import { settings } from '../stores/settings'
 import LyricsView from '../components/LyricsView.vue'
+import { createInterpClock } from '../lib/dlClock'
 import type { LyricLine } from '../lib/lyric'
 
 interface DlSong {
@@ -24,6 +26,22 @@ interface DlSong {
 
 const locked = ref(false)
 const hover = ref(false)
+
+// 主窗口每 250ms 才推一次时间（timeupdate 就这个密度），直接拿来驱动逐字就会
+// 一格一格跳。这里用 lib/dlClock 的插值时钟：记住「基准点 + 基准时刻」，在两次
+// 推送之间按真实流逝时间往前推，LyricsView 每帧都能拿到连续的时间。
+const clock = createInterpClock()
+
+/** 喂给 LyricsView 的时钟（桌面窗没有 audio 实例，只能靠它）。 */
+function clockNow(): number {
+  return clock.now()
+}
+
+function syncClock(tSec: number, playing: boolean) {
+  const v = clock.sync(tSec, playing)
+  player.time = v
+  player.playing = playing
+}
 
 // 记住位置/大小/锁定态（前端 store 读写已验证可靠；Rust 侧写入会被静默丢弃）
 interface Remember {
@@ -73,8 +91,7 @@ onMounted(async () => {
   )
   offs.push(
     await listen<{ time: number; playing: boolean }>('dl-time', e => {
-      player.time = e.payload.time / 1000
-      player.playing = e.payload.playing
+      syncClock(e.payload.time / 1000, e.payload.playing)
     }),
   )
   // 主窗口的解锁按钮（锁定穿透后本窗口收不到鼠标，解锁只能从设置来）
@@ -147,7 +164,7 @@ const rootStyle = computed(() => ({
 <template>
   <div class="float" :class="{ locked }" :style="rootStyle" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
     <div class="lyrics-wrap">
-      <LyricsView compact no-seek scope="desktop" />
+      <LyricsView compact no-seek scope="desktop" :clock="clockNow" />
     </div>
     <div v-if="hover && !locked" class="tools" @mousedown.stop>
       <button class="tool" :title="locked ? '解锁' : '锁定（鼠标穿透，防误点）'" @click="toggleLock">

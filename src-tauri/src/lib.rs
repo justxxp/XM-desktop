@@ -3,12 +3,63 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::http::{header, Response, StatusCode};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
 struct AppFlags {
     quitting: AtomicBool,
+}
+
+/// 托盘「播放列表」子菜单的数据源：前端把当前所有歌单推过来，变了就重建菜单。
+/// 轻量模式下靠它直接放某个歌单，不必把主窗口拉出来。
+#[derive(Default)]
+struct TrayLists(std::sync::Mutex<Vec<(String, String)>>);
+
+/// 整个托盘菜单。歌单是动态的，所以每次变化都整份重建（托盘菜单没有局部更新）。
+fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Result<Menu<tauri::Wry>> {
+    let open_item = MenuItem::with_id(app, "open", "显示 XM", true, None::<&str>)?;
+    let play = MenuItem::with_id(app, "play", "播放 / 暂停", true, None::<&str>)?;
+    let next = MenuItem::with_id(app, "next", "下一首", true, None::<&str>)?;
+    let prev = MenuItem::with_id(app, "prev", "上一首", true, None::<&str>)?;
+
+    let mut pls: Vec<MenuItem<tauri::Wry>> = Vec::new();
+    if lists.is_empty() {
+        pls.push(MenuItem::with_id(app, "pl:none", "（还没有歌单）", false, None::<&str>)?);
+    } else {
+        for (id, name) in lists {
+            pls.push(MenuItem::with_id(app, format!("pl:{id}"), name.as_str(), true, None::<&str>)?);
+        }
+    }
+    let pl_refs: Vec<&dyn IsMenuItem<tauri::Wry>> =
+        pls.iter().map(|i| i as &dyn IsMenuItem<tauri::Wry>).collect();
+    let playlists = Submenu::with_items(app, "播放列表", true, &pl_refs)?;
+
+    let quit = MenuItem::with_id(app, "quit", "退出 XM", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
+    Menu::with_items(
+        app,
+        &[&open_item, &sep, &play, &next, &prev, &sep3, &playlists, &sep2, &quit],
+    )
+}
+
+fn refresh_tray_menu(app: &tauri::AppHandle) {
+    let lists = app.state::<TrayLists>().0.lock().unwrap().clone();
+    if let Ok(menu) = tray_menu(app, &lists) {
+        if let Some(tray) = app.tray_by_id("menu-bar") {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+/// 前端推歌单清单：`[["liked","喜欢"],["recent","最近播放"],["<id>","歌单名"]]`
+#[tauri::command]
+fn tray_playlists(app: tauri::AppHandle, items: Vec<(String, String)>) -> Result<(), String> {
+    *app.state::<TrayLists>().0.lock().unwrap() = items;
+    refresh_tray_menu(&app);
+    Ok(())
 }
 
 fn show_main(app: &tauri::AppHandle) {
@@ -471,14 +522,8 @@ pub fn run() {
             app.manage(AppFlags { quitting: AtomicBool::new(false) });
             tauri::async_runtime::spawn(async move { svc.restore().await });
 
-            let open_item = MenuItem::with_id(app, "open", "显示 XM", true, None::<&str>)?;
-            let play = MenuItem::with_id(app, "play", "播放 / 暂停", true, None::<&str>)?;
-            let next = MenuItem::with_id(app, "next", "下一首", true, None::<&str>)?;
-            let prev = MenuItem::with_id(app, "prev", "上一首", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出 XM", true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            let sep2 = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&open_item, &sep, &play, &next, &prev, &sep2, &quit])?;
+            app.manage(TrayLists::default());
+            let menu = tray_menu(app.handle(), &[] as &[(String, String)])?;
             let mut tray = TrayIconBuilder::with_id("menu-bar")
                 .menu(&menu)
                 .tooltip("XM")
@@ -508,6 +553,13 @@ pub fn run() {
                     "quit" => {
                         app.state::<AppFlags>().quitting.store(true, Ordering::Relaxed);
                         app.exit(0);
+                    }
+                    // 点某个歌单：交给前端开播，不碰窗口（轻量模式就靠这条）
+                    other if other.starts_with("pl:") => {
+                        let id = &other[3..];
+                        if !id.is_empty() && id != "none" {
+                            let _ = app.emit("tray-playlist", id.to_string());
+                        }
                     }
                     _ => {}
                 });
@@ -550,7 +602,8 @@ pub fn run() {
             lyrics_window_save_pos,
             lyrics_window_resize,
             lyrics_window_show,
-            taskbar_sync
+            taskbar_sync,
+            tray_playlists
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

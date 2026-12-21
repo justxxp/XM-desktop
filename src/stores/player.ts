@@ -7,7 +7,7 @@ import { debounce, parseInterval } from '../lib/format'
 import { QUALITY_NAMES } from '../lib/types'
 import type { MusicInfo, Quality } from '../lib/types'
 import { settings } from './settings'
-import { addRecent } from './library'
+import { addRecent, library } from './library'
 import { toast } from './ui'
 
 const audio = new Audio()
@@ -389,7 +389,20 @@ export function bindTray() {
       else if (e.payload === 'next') next()
       else if (e.payload === 'prev') prev()
     })
+    // 托盘右键「播放列表」里点中的歌单：直接开播，不惊动主窗口
+    void listen<string>('tray-playlist', e => playTrayList(e.payload))
   })
+}
+
+/**
+ * 托盘菜单点歌单：喜欢 / 最近播放 / 自建歌单。只换队列开播，不碰窗口——
+ * 轻量模式（主窗口关掉）也走这一条。
+ */
+function playTrayList(id: string) {
+  if (id === 'liked') return playList(library.liked.list)
+  if (id === 'recent') return playList(library.recent)
+  const l = library.playlists.find(x => x.id === id)
+  if (l) playList(l.list)
 }
 
 export function playList(list: MusicInfo[], start = 0) {
@@ -594,6 +607,12 @@ if (!isFloatWin) {
 }
 
 audio.addEventListener('timeupdate', pushDesktopTime)
+// timeupdate 只有 ~4Hz：两次之间桌面歌词只能干等，逐字就成一格一格。
+// 这里补一条 100ms 的细推送，悬浮窗再用本地时钟插值到 60fps。
+setInterval(() => {
+  if (isFloatWin || !settings.desktopLyrics || !player.playing) return
+  pushDesktopTime()
+}, 100)
 watch(
   () => [player.playing, settings.desktopLyrics, settings.showTranslation, settings.showRoma] as const,
   () => {

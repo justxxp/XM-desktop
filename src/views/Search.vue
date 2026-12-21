@@ -183,7 +183,7 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
         </button>
       </label>
       <span class="spacer" />
-      <Segmented v-model="platform" :options="platformOptions" />
+      <Segmented v-model="platform" :options="platformOptions" class="plats" />
     </div>
 
     <template v-if="q">
@@ -416,7 +416,7 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
   display: flex;
   align-items: center;
   gap: 10px 20px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   margin-bottom: 14px;
 }
 .stitle {
@@ -433,7 +433,7 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
   gap: 9px;
   height: 38px;
   flex: 0 1 520px;
-  min-width: 220px;
+  min-width: 150px;
   padding: 0 12px;
   border-radius: 10px;
   background: var(--fill);
@@ -467,6 +467,11 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
   flex: 1;
   min-width: 0;
 }
+/* 平台胶囊永远留在第一行：只让搜索框收窄，它自己不换行也不缩 */
+.plats {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 /* ------- 分类胶囊条 ------- */
 .stoolbar {
   display: flex;
@@ -484,10 +489,10 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-/* ------- 全部：最佳匹配 + 热门歌曲（1 : 2） ------- */
+/* ------- 全部：最佳匹配在上、热门歌曲在下（各占一整行，不再随宽度并排） ------- */
 .upper {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   align-items: start;
   margin-bottom: 26px;
@@ -717,14 +722,15 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
 .rank.top {
   color: var(--accent);
 }
-/* 窄屏：平台胶囊换到第二行（CY 是 stacked 判断） */
+/* 窄屏：平台不下沉、也不换行，只把搜索框收窄（宽度够时保持 520px） */
 @media (max-width: 1180px) {
-  .spacer {
-    flex-basis: 100%;
-    height: 0;
+  .field {
+    flex-basis: auto;
+    flex-grow: 1;
+    flex-shrink: 1;
   }
-  .upper {
-    grid-template-columns: 1fr;
+  .stitle {
+    flex: 0 0 auto;
   }
 }
 </style>

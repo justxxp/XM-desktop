@@ -9,8 +9,11 @@
 
   --bg: #ffffff;
   --bg-elev: #ffffff;
-  /* 统一底色（参照 QUE：侧栏与内容同族浅色，靠 hairline 和 hover 底分层，不靠色块） */
-  --sidebar: #ffffff;
+  /* 层底（参照 QueMusic）：整个窗口是一层浅灰底，内容区是浮在上面的白色面板。
+     侧栏、顶栏、底部播放区都属于「底」，共用 --shell，不再各自上色 → 不会切成几块大色块。 */
+  --shell: #f2f4f7;
+  --panel: #ffffff;
+  --sidebar: transparent;
   --toolbar: transparent;
   --card: #ffffff;
   --card-border: #f1f3f6;
@@ -50,7 +53,9 @@
   --accent-wash: rgba(52, 129, 250, 0.16);
   --bg: #17181c;
   --bg-elev: #1e1f24;
-  --sidebar: #17181c;
+  --shell: #0e0f13;
+  --panel: #17181c;
+  --sidebar: transparent;
   --toolbar: transparent;
   --card: #1e1f24;
   --card-border: #26272d;
@@ -158,6 +163,15 @@
   --fill: hsl(var(--tint-h) 20% 18% / 0.7);
   --fill-strong: hsl(var(--tint-h) 20% 24% / 0.88);
   --row-hover: hsl(var(--tint-h) 20% 17% / 0.8);
+}
+/* 玻璃模式：白色面板换成半透明，底下的渐变能透出来 */
+:root[data-glass='1'] {
+  --panel: rgba(255, 255, 255, 0.72);
+  --shell: transparent;
+}
+:root[data-glass='1'][data-theme='dark'] {
+  --panel: rgba(32, 33, 39, 0.66);
+  --shell: transparent;
 }
 /* 顶栏与播放栏给一块半透明玻璃底，中间内容让底部渐变透出来 */
 :root[data-glass='1'] .bar {

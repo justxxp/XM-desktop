@@ -63,6 +63,10 @@ export async function openExternal(url: string) {
  */
 export function img(url?: string | null, source?: string, px?: number): string {
   if (!url) return ''
+  // 本地音乐的内嵌封面是 data: URL（后端 localPic 转的 base64）。
+  // 以前一律塞进 lximg://localhost/?u=… 走 Rust 代理，几 MB 的 base64 塞进 query
+  // 既超长又不是 http 源，代理直接 502，列表/播放页的本地封面就一直是空的。
+  if (url.startsWith('data:')) return url
   let q = '?u=' + encodeURIComponent(url)
   if (source && px) q += `&s=${source}&px=${px}`
   if (!isTauri) return `${BRIDGE}/img${q}`
@@ -175,7 +179,7 @@ export const api = {
   downloadPause: (paused: boolean) => call<{ paused: boolean }>('downloadPause', { paused }),
   downloadClear: () => call<{ removed: number }>('downloadClear'),
   downloadOpenDir: () => call<boolean>('downloadOpenDir'),
-  downloadSettings: (patch: { dir?: string; ffmpeg?: string; pace?: string; parallel?: number; fileName?: string; skipExisting?: boolean } = {}) =>
+  downloadSettings: (patch: { dir?: string; pace?: string; parallel?: number; fileName?: string; skipExisting?: boolean } = {}) =>
     call<DownloadSettings>('downloadSettings', patch),
   userApiList: () => call<UserApiInfo[]>('userApiList'),
   userApiStatus: () => call<UserApiStatus>('userApiStatus'),
@@ -206,6 +210,8 @@ export const api = {
   /** Windows 任务栏缩略图按钮（上一首/播放暂停/下一首）的状态同步 */
   taskbarSync: (playing: boolean, hasTrack: boolean) =>
     uiCall<boolean>('taskbar_sync', { playing, hasTrack }),
+  /** 把歌单清单推给托盘右键菜单：[[id, 名字]]，托盘据此重建「播放列表」子菜单 */
+  trayPlaylists: (items: [string, string][]) => uiCall<boolean>('tray_playlists', { items }),
 }
 
 /** Tiny in-memory cache for browse pages so going back is instant. */

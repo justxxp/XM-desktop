@@ -8,7 +8,14 @@ import { current, now, player, seek } from '../stores/player'
 import { settings } from '../stores/settings'
 
 const props = withDefaults(
-  defineProps<{ light?: boolean; compact?: boolean; noSeek?: boolean; scope?: 'main' | 'desktop' }>(),
+  defineProps<{
+    light?: boolean
+    compact?: boolean
+    noSeek?: boolean
+    scope?: 'main' | 'desktop'
+    /** 外部时钟：桌面歌词窗没有音频实例，用插值出来的 60fps 时间喂进来 */
+    clock?: () => number
+  }>(),
   { light: false, compact: false, noSeek: false, scope: 'main' },
 )
 
@@ -96,7 +103,7 @@ function tick() {
   raf = requestAnimationFrame(tick)
   const ls = lines.value
   if (!ls.length) return
-  const t = now()
+  const t = props.clock ? props.clock() : now()
   const i = activeIndex(ls, t)
   if (i !== idx.value) idx.value = i
   // 词填充降到 ~25fps：再快人眼也看不出来，但每帧改一堆内联样式会一直重绘该行

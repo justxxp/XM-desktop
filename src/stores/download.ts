@@ -9,7 +9,6 @@ export const dl = reactive({
   bytes: 0,
   done: 0,
   active: 0,
-  ffmpeg: null as string | null,
   paused: false,
   loaded: false,
 })
@@ -27,7 +26,6 @@ export async function refreshDownloads() {
     dl.bytes = r.bytes
     dl.done = r.done
     dl.active = r.active
-    dl.ffmpeg = r.ffmpeg
     dl.paused = Boolean(r.paused)
     dl.loaded = true
   } catch {

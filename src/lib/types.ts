@@ -114,7 +114,6 @@ export interface DownloadJob {
   error?: string
   created: number
   ext: string
-  needsFfmpeg?: boolean
   pic?: string | null
   song?: MusicInfo
 }
@@ -125,7 +124,6 @@ export interface DownloadList {
   bytes: number
   done: number
   active: number
-  ffmpeg: string | null
   pace?: DownloadPace
   paused?: boolean
 }
@@ -138,8 +136,6 @@ export type DownloadFileName = 'title-artist' | 'artist-title' | 'title'
 
 export interface DownloadSettings {
   dir: string
-  ffmpeg: string
-  ffmpegFound: string | null
   pace: DownloadPace
   concurrency?: number
   /** 并行下载数（1..=6），对齐官方「并行数」设置 */

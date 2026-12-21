@@ -5,9 +5,9 @@
 //! in the listener's folder: named `Track - Artist.ext`, tagged, and never
 //! touched by the cache eviction policy.
 //!
-//! Two transports:
-//!   * a plain http(s) link -> streamed to `*.part` here, then renamed
-//!   * an HLS/MPD playlist  -> handed to ffmpeg (found at runtime, never bundled)
+//! Only plain http(s) links are supported: the body is streamed to `*.part` and
+//! renamed when complete. HLS/MPD playlists (m3u8/mpd) are rejected up front —
+//! they would need an external ffmpeg, which this app deliberately does not use.
 
 use lx_core::{anyhow, bail, MusicInfo, Result};
 use serde::{Deserialize, Serialize};
@@ -92,10 +92,6 @@ impl Pace {
         }
     }
 
-    /// ffmpeg's own rate limiter; 0 leaves the transfer alone (see `speed`).
-    pub fn read_rate(self) -> f32 {
-        0.0
-    }
 }
 
 /// Asked before every chunk so a removed job stops writing promptly.
@@ -122,7 +118,7 @@ pub struct Job {
     pub source: String,
     pub quality: String,
     pub state: State,
-    /// Bytes expected (0 until a response header or ffmpeg output says so).
+    /// Bytes expected (0 until the response header arrives).
     pub total: u64,
     pub done: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,9 +128,6 @@ pub struct Job {
     pub created: u64,
     #[serde(default)]
     pub ext: String,
-    /// Set when the source only offers a stream and ffmpeg is unavailable.
-    #[serde(default)]
-    pub needs_ffmpeg: bool,
     /// Cover for the list; the file itself embeds it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pic: Option<String>,
@@ -267,16 +260,6 @@ pub fn ext_for_mime(mime: &str) -> &'static str {
     }
 }
 
-pub fn ext_for_codec(codec: &str) -> &'static str {
-    match codec {
-        "flac" => "flac",
-        "aac" | "alac" => "m4a",
-        "opus" => "opus",
-        "vorbis" => "ogg",
-        _ => "mp3",
-    }
-}
-
 /// Queue + settings for downloads. All methods are cheap; the network work is
 /// driven by `Service` so the queue itself stays testable.
 pub struct Downloads {
@@ -383,7 +366,6 @@ impl Downloads {
                 error: None,
                 created: now_secs(),
                 ext: String::new(),
-                needs_ffmpeg: false,
                 pic: s.meta.pic_url.clone(),
                 song: Some(s.clone()),
             });
@@ -434,7 +416,6 @@ impl Downloads {
             }
             j.done = j.total;
             j.error = None;
-            j.needs_ffmpeg = false;
         });
         self.save();
     }
@@ -443,15 +424,6 @@ impl Downloads {
         self.update(id, |j| {
             j.state = State::Failed;
             j.error = Some(err);
-        });
-        self.save();
-    }
-
-    pub fn fail_needs_ffmpeg(&self, id: &str, err: String) {
-        self.update(id, |j| {
-            j.state = State::Failed;
-            j.error = Some(err);
-            j.needs_ffmpeg = true;
         });
         self.save();
     }
@@ -465,7 +437,6 @@ impl Downloads {
             j.total = 0;
             j.error = None;
             j.path = None;
-            j.needs_ffmpeg = false;
         });
         self.save();
     }
@@ -722,183 +693,12 @@ pub fn referer_for(url: &str) -> String {
     parsed.map(|u| format!("{}://{}/", u.scheme(), u.host_str().unwrap_or(""))).unwrap_or_default()
 }
 
-/// True for playlists the plain fetcher cannot handle.
-pub fn is_stream(url: &str) -> bool {
+/// 这个版本不再支持流式源。m3u8/mpd 是一个播放列表（清单 + 一堆小分片），
+/// 普通 HTTP 只能下到几百字节的清单文本，写进音乐库就是一个放不响的假文件，
+/// 所以这里提前认出来、明确报错，别让用户以为下成功了。
+pub fn is_playlist_url(url: &str) -> bool {
     let u = url.to_ascii_lowercase();
-    u.contains(".m3u8") || u.contains("m3u8?") || u.contains(".mpd") || u.contains("application/vnd.apple.mpegurl")
-}
-
-/// Where an ffmpeg binary may live, in priority order. Never bundled: the app
-/// stays a small download, and a missing ffmpeg only disables stream sources.
-pub fn find_ffmpeg(extra: Option<&str>) -> Option<PathBuf> {
-    let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(p) = extra {
-        let p = p.trim();
-        if !p.is_empty() {
-            let pb = PathBuf::from(p);
-            candidates.push(if pb.is_dir() { pb.join(exe) } else { pb });
-        }
-    }
-    // Next to the app binary (install dir, or target/debug while developing).
-    if let Ok(cur) = std::env::current_exe() {
-        if let Some(dir) = cur.parent() {
-            candidates.push(dir.join(exe));
-            candidates.push(dir.join("ffmpeg").join(exe));
-            candidates.push(dir.join("tools").join("ffmpeg").join("bin").join(exe));
-        }
-    }
-    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
-        // 云析 ships one here; picking it up saves the listener a download.
-        candidates.push(PathBuf::from(&home).join(".yunx-desktop").join("tools").join("ffmpeg").join("bin").join(exe));
-        candidates.push(PathBuf::from(&home).join("ffmpeg").join("bin").join(exe));
-        candidates.push(PathBuf::from(&home).join("scoop").join("shims").join(exe));
-    }
-    if let Some(c) = candidates.into_iter().find(|c| c.is_file()) {
-        return Some(c);
-    }
-    let path_var = std::env::var_os("PATH")?;
-    std::env::split_paths(&path_var).map(|d| d.join(exe)).find(|c| c.is_file())
-}
-
-fn sibling(bin: &Path, name: &str) -> Option<PathBuf> {
-    let dir = bin.parent()?;
-    let p = dir.join(name);
-    p.is_file().then_some(p)
-}
-
-/// Asks ffprobe for the audio codec so the container extension matches the bytes.
-/// Uses std::process on a blocking pool: no extra tokio features, and ffmpeg is
-/// an external tool either way.
-pub async fn probe_codec(ffmpeg: &Path, url: &str) -> Result<String> {
-    let name = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
-    let probe = sibling(ffmpeg, name).or_else(|| sibling(ffmpeg, "ffprobe")).ok_or_else(|| anyhow!("找不到 ffprobe"))?;
-    let referer = referer_for(url);
-    let args: Vec<String> = vec![
-        "-v".into(),
-        "error".into(),
-        "-select_streams".into(),
-        "a:0".into(),
-        "-show_entries".into(),
-        "stream=codec_name".into(),
-        "-of".into(),
-        "default=nw=1:nk=1".into(),
-        "-user_agent".into(),
-        lx_core::http::UA_DESKTOP.into(),
-        "-headers".into(),
-        format!("Referer: {referer}"),
-        url.to_string(),
-    ];
-    let job = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(&probe)
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .output()
-    });
-    let out = tokio::time::timeout(Duration::from_secs(45), job)
-        .await
-        .map_err(|_| anyhow!("探测流格式超时"))?
-        .map_err(|e| anyhow!("探测任务失败：{e}"))?
-        .map_err(|e| anyhow!("无法运行 ffprobe：{e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
-    let codec = text.lines().next().unwrap_or("").trim().to_string();
-    if codec.is_empty() {
-        bail!("无法识别流格式");
-    }
-    Ok(codec)
-}
-
-/// Pulls an HLS/DASH playlist down through ffmpeg. `-c:a copy` keeps the original
-/// bitstream (no re-encode), which is what a lossless source needs.
-///
-/// ffmpeg exposes no cheap byte counter, so progress is the growing output file.
-/// Cancelling drops the file at once; the child notices when its next write fails.
-pub async fn fetch_stream<F>(
-    ffmpeg: &Path,
-    url: &str,
-    out: &Path,
-    codec: &str,
-    rate: f32,
-    canceled: &CancelFlag,
-    on_progress: F,
-) -> Result<()>
-where
-    F: Fn(u64, u64),
-{
-    let referer = referer_for(url);
-    let fmt = match codec {
-        "aac" | "alac" => "mp4",
-        "flac" => "flac",
-        "opus" | "vorbis" => "ogg",
-        _ => "mp3",
-    };
-    let mut args: Vec<String> = vec![
-        "-hide_banner".into(),
-        "-loglevel".into(),
-        "error".into(),
-        "-nostdin".into(),
-        "-y".into(),
-        "-user_agent".into(),
-        lx_core::http::UA_DESKTOP.into(),
-        "-headers".into(),
-        format!("Referer: {referer}"),
-    ];
-    if rate > 0.0 {
-        // ffmpeg's own throttle: 1.0 = read at realtime, the way a player would.
-        args.push("-readrate".into());
-        args.push(format!("{rate:.2}"));
-    }
-    args.extend([
-        "-i".into(),
-        url.to_string(),
-        "-vn".into(),
-        "-c:a".into(),
-        "copy".into(),
-        "-f".into(),
-        fmt.into(),
-        out.to_string_lossy().into_owned(),
-    ]);
-    let bin = ffmpeg.to_path_buf();
-    let (tx, mut rx) = tokio::sync::oneshot::channel();
-    tokio::task::spawn_blocking(move || {
-        let res = std::process::Command::new(&bin)
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .output();
-        let _ = tx.send(res);
-    });
-    let out_res = loop {
-        tokio::time::sleep(Duration::from_millis(700)).await;
-        if (*canceled)() {
-            let _ = tokio::fs::remove_file(out).await;
-            bail!("已取消");
-        }
-        let size = tokio::fs::metadata(out).await.map(|m| m.len()).unwrap_or(0);
-        on_progress(size, 0);
-        match rx.try_recv() {
-            Ok(res) => break res.map_err(|e| anyhow!("无法运行 ffmpeg：{e}"))?,
-            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => continue,
-            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => bail!("ffmpeg 任务中断"),
-        }
-    };
-    if !out_res.status.success() {
-        let _ = tokio::fs::remove_file(out).await;
-        let err = String::from_utf8_lossy(&out_res.stderr).into_owned();
-        let tail: Vec<&str> = err.lines().rev().take(3).collect();
-        let msg = tail.into_iter().rev().collect::<Vec<_>>().join(" / ");
-        bail!("ffmpeg 合并失败：{msg}");
-    }
-    let size = tokio::fs::metadata(out).await.map(|m| m.len()).unwrap_or(0);
-    if size < MIN_BYTES {
-        let _ = tokio::fs::remove_file(out).await;
-        bail!("ffmpeg 输出为空");
-    }
-    on_progress(size, size);
-    Ok(())
+    u.contains(".m3u8") || u.contains("m3u8?") || u.contains(".mpd")
 }
 
 /// `%USERPROFILE%\Music\XM`, matching what Explorer calls 音乐.
@@ -959,14 +759,5 @@ mod tests {
         assert_eq!(ext_for_mime("audio/flac"), "flac");
         assert_eq!(ext_for_mime("audio/mp4"), "m4a");
         assert_eq!(ext_for_mime("audio/mpeg"), "mp3");
-        assert_eq!(ext_for_codec("aac"), "m4a");
-        assert_eq!(ext_for_codec("flac"), "flac");
-    }
-
-    #[test]
-    fn stream_detection() {
-        assert!(is_stream("https://x/y.m3u8?token=1"));
-        assert!(is_stream("https://x/y.mpd"));
-        assert!(!is_stream("https://x/y.mp3"));
     }
 }
