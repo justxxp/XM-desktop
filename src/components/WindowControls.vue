@@ -51,19 +51,25 @@ onBeforeUnmount(() => unlisten?.())
 <style scoped>
 .wc {
   display: flex;
+  align-items: center;
+  gap: 2px;
   height: 100%;
+  /* 原来三颗各占 46px 满高、方角，和左边 30px 的圆形导航键完全是两套语言 */
+  padding-right: 4px;
 }
 button {
-  width: 46px;
-  height: 100%;
+  width: var(--ibtn);
+  height: var(--ibtn);
   display: grid;
   place-items: center;
+  border-radius: var(--ibtn-r);
   color: var(--text);
-  transition: background 0.1s;
+  transition: background 0.12s, color 0.12s;
 }
 button:hover {
-  background: var(--fill);
+  background: var(--ibtn-hover);
 }
+/* 关闭键仍保留系统的红底，只是跟着统一成同样的圆角框 */
 button.close:hover {
   background: #c42b1c;
   color: #fff;

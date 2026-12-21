@@ -248,7 +248,7 @@ onBeforeUnmount(() => {
   flex: none;
   width: 32px;
   height: 32px;
-  border-radius: 50%;
+  border-radius: 10px;
   display: grid;
   place-items: center;
   color: rgba(255, 255, 255, 0.9);

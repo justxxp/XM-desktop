@@ -40,6 +40,11 @@
   --radius-ctl: 10px;
   --sidebar-w: 236px;
   --toolbar-h: 56px;
+  /* 图标按钮一把尺：尺寸、圆角、悬停底色全站只认这三个值，
+     别再出现 30 圆点 / 32 圆角方 / 40×42 大方块 / 46 全高方块混着来 */
+  --ibtn: 30px;
+  --ibtn-r: 9px;
+  --ibtn-hover: var(--fill);
 
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'PingFang SC', 'Hiragino Sans GB',
     'Noto Sans CJK SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;

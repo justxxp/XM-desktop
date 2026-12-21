@@ -90,7 +90,7 @@ const badgeText = computed(() => {
 /* 平台徽标的 tooltip：模板属性里不能嵌套反引号，只能搬到脚本里拼 */
 const platformBadgeTitle = computed(() => {
   const via = viaAlias.value ? `（音源：${viaAlias.value}）` : ''
-  return `平台：${platformName.value}${via} · 点击换音质`
+  return `平台：${platformName.value}${via}`
 })
 
 const badgeTitle = computed(() => {
@@ -307,15 +307,10 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
     </div>
 
     <div class="right">
-      <!-- 平台徽标：只认「这首歌是从哪个平台取的」，图标单独一个胶囊 -->
-      <button
-        v-if="current && badgeWho"
-        class="badge src hover-only"
-        :title="platformBadgeTitle"
-        @click="pickQuality"
-      >
+      <!-- 平台徽标：只认「这首歌是从哪个平台取的」，纯标识，不可点 -->
+      <span v-if="current && badgeWho" class="badge src hover-only" :title="platformBadgeTitle">
         <PlatformIcon :source="current.source as string" :size="14" />
-      </button>
+      </span>
       <!-- 音源 + 音质徽标：「洛雪·无损」，点它换音质重取链 -->
       <button
         v-if="current && badgeQ"
@@ -576,14 +571,22 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 }
 /* 音源 + 音质合成的小胶囊：图标 +「洛雪·无损」 */
 .badge.src {
-  /* 只有一枚图标，靠底色和内描边撑成一个独立的小胶囊 */
+  /* 只有一枚图标，靠底色和内描边撑成一个独立的小胶囊。
+     它只是标识，不参与点击 —— 所以没有 pointer，也不做悬停变色 */
   padding: 0 5px;
+  cursor: default;
   background: var(--fill-strong);
   box-shadow: inset 0 0 0 1px var(--card-border);
 }
 .badge.q {
   /* 两个徽标各自独立：不再负 margin 贴在一起 */
   margin-left: 0;
+}
+/* 平台徽标只是标识：鼠标压上去不变色（.badge:hover 的通用规则在这要压回去），
+   但 title 还在，悬停仍然看得到这歌是从哪个平台取出来的 */
+.badge.src:hover {
+  background: var(--fill-strong);
+  color: var(--text-2);
 }
 .badge {
   flex: none;
@@ -704,16 +707,16 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 }
 
 .ic {
-  width: 32px;
-  height: 32px;
+  width: var(--ibtn);
+  height: var(--ibtn);
   display: grid;
   place-items: center;
-  border-radius: 12px;
+  border-radius: var(--ibtn-r);
   color: var(--text-2);
   transition: background 0.15s, color 0.15s;
 }
 .ic:hover {
-  background: var(--fill);
+  background: var(--ibtn-hover);
   color: var(--text);
 }
 .ic.liked {
@@ -725,21 +728,19 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 }
 /* 音量：图标 + 下面一行数字，常显（不再用细滑条，也就不会因为展开而挤动邻居） */
 .volbtn {
-  width: 40px;
-  height: 42px;
+  /* 数字删掉之后这里还是 40×42 的两行尺寸，hover 块比谁都大 */
+  width: var(--ibtn);
+  height: var(--ibtn);
   flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--ibtn-r);
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
   transition: background 0.15s, color 0.15s;
 }
 .volbtn:hover {
-  background: var(--fill);
+  background: var(--ibtn-hover);
   color: var(--text);
 }
 .vol {

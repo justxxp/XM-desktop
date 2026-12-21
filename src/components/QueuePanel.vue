@@ -141,7 +141,7 @@ const history = computed(() => library.recent.filter(s => s.id !== current.value
 .rm {
   width: 22px;
   height: 22px;
-  border-radius: 50%;
+  border-radius: 7px;
   display: grid;
   place-items: center;
   color: var(--t2);

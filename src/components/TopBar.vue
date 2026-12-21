@@ -164,15 +164,15 @@ onMounted(() => {
   flex: none;
 }
 .nav {
-  width: 30px;
-  height: 30px;
+  width: var(--ibtn);
+  height: var(--ibtn);
   display: grid;
   place-items: center;
-  border-radius: 999px;
+  border-radius: var(--ibtn-r);
   color: var(--text-2);
 }
 .nav:hover {
-  background: var(--fill);
+  background: var(--ibtn-hover);
   color: var(--text);
 }
 .vsep {
