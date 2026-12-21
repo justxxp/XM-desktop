@@ -660,12 +660,13 @@ pub fn run() {
         .setup(|app| {
             init_taskbar(app.handle());
             let dir = app.path().app_data_dir()?;
+            // 轻量模式的音频目录也从这里派生，所以先 clone 一份再交给 Service
+            let lite_dir = dir.join("lite-audio");
             let svc = Arc::new(Service::new(dir)?);
             svc.init_self();
             if let Err(e) = svc.start_audio_loopback() {
                 eprintln!("audio loopback: {e:#}");
             }
-            let lite_dir = dir.join("lite-audio");
             app.manage(audio::Lite::new(svc.clone(), lite_dir));
             app.manage(svc.clone());
             app.manage(AppFlags { quitting: AtomicBool::new(false) });
