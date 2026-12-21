@@ -87,6 +87,12 @@ const badgeText = computed(() => {
   if (!badgeWho.value) return q
   return q ? `${badgeWho.value}·${q}` : badgeWho.value
 })
+/* 平台徽标的 tooltip：模板属性里不能嵌套反引号，只能搬到脚本里拼 */
+const platformBadgeTitle = computed(() => {
+  const via = viaAlias.value ? `（音源：${viaAlias.value}）` : ''
+  return `平台：${platformName.value}${via} · 点击换音质`
+})
+
 const badgeTitle = computed(() => {
   const via = player.via ? `音源 ${player.via}` : ''
   return [via, qualityTitle.value, '点击换音质重取'].filter(Boolean).join(' · ')
@@ -115,6 +121,33 @@ function volWheel(e: WheelEvent) {
 const router = useRouter()
 function more(e: MouseEvent) {
   if (current.value) songMenu(e, [current.value], { router })
+}
+
+/* 封面的三种点击：单击/右键出歌单菜单，双击才打开播放页。
+   单击要等 220ms 再决定是不是双击 —— 否则双击会先弹一次菜单。 */
+let artTimer: number | null = null
+function artMenu(x: number, y: number) {
+  if (!current.value) return
+  more({ clientX: x, clientY: y } as MouseEvent)
+}
+function onArtClick(e: MouseEvent) {
+  if (!current.value) return
+  if (artTimer) return
+  const { clientX: x, clientY: y } = e
+  artTimer = window.setTimeout(() => {
+    artTimer = null
+    artMenu(x, y)
+  }, 220)
+}
+function onArtDbl() {
+  if (artTimer) {
+    clearTimeout(artTimer)
+    artTimer = null
+  }
+  ui.nowPlaying = true
+}
+function onArtMenu(e: MouseEvent) {
+  artMenu(e.clientX, e.clientY)
 }
 
 
@@ -210,7 +243,13 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
       />
 
     <div class="left">
-      <button class="art" :title="current ? '打开播放页' : ''" @click="current && (ui.nowPlaying = true)">
+      <button
+        class="art"
+        :title="current ? '单击出菜单 · 右键同 · 双击打开播放页' : ''"
+        @click="onArtClick"
+        @dblclick="onArtDbl"
+        @contextmenu.prevent="onArtMenu"
+      >
         <template v-if="current">
           <Cover :src="player.cover || current.meta.picUrl" :source="current.source" :px="120" :radius="10" eager />
           <span class="expand"><Icon name="maximize" :size="15" :stroke="2" /></span>
@@ -251,16 +290,23 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
     </div>
 
     <div class="right">
-      <button v-if="current" class="ic hover-only" title="更多" @click="more"><Icon name="ellipsis" :size="18" /></button>
-      <!-- 音源 + 音质合成一个小胶囊：「洛雪·无损」，前面挂平台图标，点它换音质重取链 -->
+      <!-- 平台徽标：只认「这首歌是从哪个平台取的」，图标单独一个胶囊 -->
       <button
-        v-if="current && badgeText"
-        class="badge hover-only"
-        :title="badgeTitle"
+        v-if="current && badgeWho"
+        class="badge src hover-only"
+        :title="platformBadgeTitle"
         @click="pickQuality"
       >
         <PlatformIcon :source="current.source as string" :size="14" />
-        <span class="btxt">{{ badgeWho }}<template v-if="badgeQ">·{{ badgeQ }}</template><i v-if="badgeEstimated" class="est" title="还没取到实际音质，显示的是设定值">*</i></span>
+      </button>
+      <!-- 音源 + 音质徽标：「洛雪·无损」，点它换音质重取链 -->
+      <button
+        v-if="current && badgeQ"
+        class="badge q hover-only"
+        :title="badgeTitle"
+        @click="pickQuality"
+      >
+        <span class="btxt">{{ badgeWho !== platformName ? `${badgeWho}·` : '' }}{{ badgeQ }}<i v-if="badgeEstimated" class="est" title="还没取到实际音质，显示的是设定值">*</i></span>
       </button>
       <button
         class="volbtn hover-only"
@@ -494,6 +540,16 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   color: var(--text-2);
 }
 /* 音源 + 音质合成的小胶囊：图标 +「洛雪·无损」 */
+.badge.src {
+  /* 只有一枚图标，靠底色和内描边撑成一个独立的小胶囊 */
+  padding: 0 5px;
+  background: var(--fill-strong);
+  box-shadow: inset 0 0 0 1px var(--card-border);
+}
+.badge.q {
+  /* 两个徽标各自独立：不再负 margin 贴在一起 */
+  margin-left: 0;
+}
 .badge {
   flex: none;
   display: flex;

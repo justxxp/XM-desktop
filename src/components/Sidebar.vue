@@ -249,8 +249,8 @@ onMounted(() => {
   flex-direction: column;
   background: var(--sidebar);
   border-right: 1px solid var(--sep);
-  backdrop-filter: saturate(1.6) blur(30px);
   -webkit-backdrop-filter: saturate(1.6) blur(30px);
+  backdrop-filter: saturate(1.6) blur(30px);
   transition: width 0.18s var(--ease-spring);
 }
 .sidebar.dragging {

@@ -85,8 +85,8 @@ onBeforeUnmount(() => {
   padding: 5px;
   border-radius: 9px;
   background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
-  backdrop-filter: blur(30px) saturate(1.8);
   -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
   box-shadow: var(--shadow-pop);
   animation: pop 0.12s ease-out;
 }

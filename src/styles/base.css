@@ -196,9 +196,22 @@
 :root[data-glass='1'] .bar,
 :root[data-glass='1'] .card,
 :root[data-glass='1'] .tile,
-:root[data-glass='1'] .side {
-  backdrop-filter: blur(24px) saturate(1.6);
+:root[data-glass='1'] .side,
+:root[data-glass='1'] .pill {
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+}
+
+/* 底部胶囊：.pill 的底原本是实色 --bg-elev，backdrop-filter 被自己这层不透明底
+   盖住，所以磨砂/液态玻璃在胶囊上一直看不出效果。玻璃模式换成半透明底
+   （QUE 的 blurSecondaryColor 就是 0.62 档），下面才吃得到 backdrop。 */
+:root[data-glass='1'] .pill {
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: 0 10px 30px rgba(16, 24, 40, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+:root[data-glass='1'][data-theme='dark'] .pill {
+  background: rgba(45, 44, 49, 0.62);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 /* ===== 液态玻璃（磨砂的第二档，可选）=====
@@ -211,8 +224,8 @@
 :root[data-glass='1'][data-glass-style='liquid'] .tile,
 :root[data-glass='1'][data-glass-style='liquid'] .side,
 :root[data-glass='1'][data-glass-style='liquid'] .pill {
-  backdrop-filter: url(#xm-liquid) blur(9px) saturate(1.5);
   -webkit-backdrop-filter: url(#xm-liquid) blur(9px) saturate(1.5);
+  backdrop-filter: url(#xm-liquid) blur(9px) saturate(1.5);
 }
 /* 玻璃的"边"：一道内高光 + 一圈更亮的描边，折射才有个落点 */
 :root[data-glass='1'][data-glass-style='liquid'] .card,

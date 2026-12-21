@@ -1,18 +1,57 @@
 <script setup lang="ts">
 // 歌词外观设置 —— 从「设置 → 歌词外观」整页搬过来，现在是播放页左侧浮窗的内容。
 // 只读同一份 settings，改动即时生效（歌词组件本身是 watch settings 的）。
+import { computed } from 'vue'
+import Icon from './Icon.vue'
 import { DL_COLORS } from '../lib/lyricColors'
 import { settings } from '../stores/settings'
+import { openMenu } from '../stores/ui'
+
+/* 原生 <select> 的展开列表是系统画的（Windows 上是一块灰白方块），跟这套深色玻璃
+   UI 完全不是一个路数。这里换成项目自己的浮层菜单 —— 跟胶囊右键菜单同一套样式。 */
+const colorLabel = computed(() =>
+  settings.lyricColor === 'theme'
+    ? '跟随主题'
+    : DL_COLORS.find(c => c.key === settings.lyricColor)?.name ?? '跟随主题',
+)
+const alignLabel = computed(
+  () => ({ left: '靠左', center: '居中', right: '靠右' })[settings.lyricAlign] ?? '居中',
+)
+
+function pickColor(e: MouseEvent) {
+  openMenu(e, [
+    { label: `${settings.lyricColor === 'theme' ? '✓ ' : ''}跟随主题`, action: () => (settings.lyricColor = 'theme') },
+    ...DL_COLORS.map(c => ({
+      label: `${settings.lyricColor === c.key ? '✓ ' : ''}${c.name}`,
+      action: () => (settings.lyricColor = c.key),
+    })),
+  ])
+}
+
+function pickAlign(e: MouseEvent) {
+  const items: { key: 'left' | 'center' | 'right'; name: string }[] = [
+    { key: 'left', name: '靠左' },
+    { key: 'center', name: '居中' },
+    { key: 'right', name: '靠右' },
+  ]
+  openMenu(
+    e,
+    items.map(it => ({
+      label: `${settings.lyricAlign === it.key ? '✓ ' : ''}${it.name}`,
+      action: () => (settings.lyricAlign = it.key),
+    })),
+  )
+}
 </script>
 
 <template>
   <div class="ls">
     <div class="r">
       <span class="k">颜色<span class="h"> · 全屏与侧栏歌词共用</span></span>
-      <select v-model="settings.lyricColor" class="sel">
-        <option value="theme">跟随主题</option>
-        <option v-for="c in DL_COLORS" :key="c.key" :value="c.key">{{ c.name }}</option>
-      </select>
+      <button class="sel" @click="pickColor">
+        <span class="ellipsis">{{ colorLabel }}</span>
+        <Icon name="chevronDown" :size="11" :stroke="2" />
+      </button>
     </div>
 
     <div class="r">
@@ -27,11 +66,10 @@ import { settings } from '../stores/settings'
 
     <div class="r">
       <span class="k">对齐</span>
-      <select v-model="settings.lyricAlign" class="sel">
-        <option value="left">靠左</option>
-        <option value="center">居中</option>
-        <option value="right">靠右</option>
-      </select>
+      <button class="sel" @click="pickAlign">
+        <span class="ellipsis">{{ alignLabel }}</span>
+        <Icon name="chevronDown" :size="11" :stroke="2" />
+      </button>
     </div>
 
     <div class="r">
@@ -82,15 +120,20 @@ import { settings } from '../stores/settings'
   flex: none;
   height: 30px;
   min-width: 96px;
-  padding: 0 26px 0 10px;
+  max-width: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 9px 0 10px;
   border-radius: 8px;
   font-size: 12.5px;
   color: var(--text);
-  background: var(--fill) no-repeat right 9px center /
-    9px 6px
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%238a8f9c' stroke-width='1.5' stroke-linecap='round'/></svg>");
-  appearance: none;
+  background: var(--fill);
   cursor: pointer;
+}
+.sel:hover {
+  background: var(--fill-strong);
 }
 .sel:focus-visible {
   outline: 2px solid var(--accent);
