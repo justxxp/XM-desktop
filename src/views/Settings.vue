@@ -23,6 +23,18 @@ import {
 import { confirmDialog, openMenu, toast } from '../stores/ui'
 import Icon from '../components/Icon.vue'
 import LyricSettings from '../components/LyricSettings.vue'
+import { getVersion } from '@tauri-apps/api/app'
+
+// 装在机器上的到底是哪一版：直接问 Tauri 要（预览网页里拿不到，显示「预览」）
+const appVer = ref('预览')
+onMounted(async () => {
+  try {
+    const v = await getVersion()
+    if (v) appVer.value = v
+  } catch {
+    /* 非 Tauri 环境（单文件预览） */
+  }
+})
 import Segmented from '../components/Segmented.vue'
 
 // 分节页签：只渲染当前分节（左侧导航，参照 QueMusic 设置页）
@@ -560,6 +572,7 @@ onMounted(() => {
         <button class="set-tab" :class="{ on: tab === 'look' }" @click="tab = 'look'">
           <Icon name="sparkle" :size="16" />外观
         </button>
+        <div class="set-ver">XM v{{ appVer }}</div>
       </nav>
 
       <div class="set-panes">
@@ -1042,6 +1055,15 @@ onMounted(() => {
   align-items: flex-start;
   gap: 36px;
 }
+.set-ver {
+  margin-top: auto;
+  padding: 10px 10px 2px;
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  color: var(--t3);
+  opacity: 0.75;
+}
+
 .set-nav {
   position: sticky;
   top: 0;
