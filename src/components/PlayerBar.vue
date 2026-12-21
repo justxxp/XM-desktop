@@ -180,6 +180,9 @@ function measure() {
   const el = pill.value
   if (!el) return
   box.value = { w: el.clientWidth, h: el.clientHeight }
+  // 弧和鼠标比例都按 border box 算；气泡是 pill 的绝对定位子元素，坐标原点在 padding box，
+  // 所以要把 padding-left 折回来（不写死 8，改 CSS 时不用记着改这里）。
+  padLeft.value = parseFloat(getComputedStyle(el).paddingLeft) || 0
 }
 
 onMounted(async () => {
@@ -230,33 +233,25 @@ const dash = computed(() => `${arc.value.len} ${arc.value.len}`)
 const offset = computed(() => arc.value.len * (1 - progress.value))
 
 /* 鼠标滑在胶囊上沿 = 弧进度刻度（照 CyShineMusic 的 DesktopCapsuleArcScrubber：
-   一个跟手的圆点 + 该点对应的时间气泡，填充同时变亮）。位置沿弧长参数化，
-   时间用横向比例算 —— 和 .seek 点击后真正跳到的位置是同一个数，不会对不上。 */
+   一个跟手的圆点 + 该点对应的时间气泡）。 */
 const hoverFrac = ref<number | null>(null)
-const arcLUT = computed(() => {
-  const g = geo.value
-  const pts: { x: number; y: number }[] = []
-  if (!g) return pts
-  const { r, x, y, w2 } = g
-  const right = x + w2
-  const N = 36
-  for (let i = 0; i <= N; i++) {
-    const t = Math.PI + (Math.PI / 2) * (i / N)
-    pts.push({ x: x + r + r * Math.cos(t), y: y + r + r * Math.sin(t) })
-  }
-  for (let i = 1; i < N; i++) pts.push({ x: x + r + ((w2 - 2 * r) * i) / N, y })
-  for (let i = 0; i <= N; i++) {
-    const t = 1.5 * Math.PI + (Math.PI / 2) * (i / N)
-    pts.push({ x: right - r + r * Math.cos(t), y: y + r + r * Math.sin(t) })
-  }
-  return pts
-})
+const padLeft = ref(0)
+/* 气泡必须「跟手」：横向就是鼠标的 x（时间也按同一个横向比例算，和 Slider 点下去的
+   落点完全一致），只有钻进左右圆角那一段时沿圆把点抬回上沿，不至于飘到玻璃外面。
+   上一版把 x 也按弧长参数化（107 个采样点里 72 个挤在两个圆角上），所以鼠标划过
+   中段时点几乎不动、进了圆角又乱跑 —— 这就是「数字不跟手」。 */
 const hoverHint = computed(() => {
   const f = hoverFrac.value
-  const pts = arcLUT.value
-  if (f == null || !pts.length) return null
-  const pt = pts[Math.min(pts.length - 1, Math.max(0, Math.round(f * (pts.length - 1))))]
-  return { x: pt.x, y: pt.y, time: player.duration * f }
+  const g = geo.value
+  if (f == null || !g) return null
+  const { r, x: ox, y: oy, w2 } = g
+  const px = ox + f * w2
+  const cxL = ox + r
+  const cxR = ox + w2 - r
+  let py = oy
+  const dx = px < cxL ? (px - cxL) / r : px > cxR ? (px - cxR) / r : 0
+  if (dx) py = oy + r - r * Math.sqrt(Math.max(0, 1 - dx * dx))
+  return { x: px - padLeft.value, y: py, time: player.duration * f }
 })
 function onSeekHover(e: PointerEvent) {
   if (settings.playerStyle === 'bottom') return
@@ -416,7 +411,9 @@ function onSeekHover(e: PointerEvent) {
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 0 18px 16px;
+  /* 胶囊下面这段空隙是刻意的：内容（歌曲行）能从那道缝里滚过去。
+     16px 时太贴底，视觉上像被窗口裁掉一截，加宽到 28。 */
+  padding: 0 18px 28px;
   /* 胶囊压过侧栏和它的拖拽手柄（原来 dock=6 < resizer=12，拖宽侧栏时那条线
      会画在胶囊上面）。仍低于右键菜单 300 / 队列 120 / 弹窗 400。 */
   z-index: 20;
@@ -431,14 +428,16 @@ function onSeekHover(e: PointerEvent) {
   padding: 0;
 }
 .dock.flat .pill {
-  height: 82px;
+  height: 76px;
   max-width: none;
   /* 贴底条必须通栏：内容区现在是全高的，条只要缺一角就会有内容从边上漏出来 */
   width: 100%;
   border-radius: 0;
   padding: 0 18px;
   gap: 16px;
-  background: var(--bg);
+  /* 跟胶囊同一个面（--bg-elev）。原来用 --bg 是窗口底色：深色下 #101011 对
+     #2d2c31 的胶囊，一条全宽的深带压在最底下，反差太硬。 */
+  background: var(--bg-elev);
   box-shadow: none;
   border-top: 1px solid var(--sep);
 }
@@ -471,9 +470,10 @@ function onSeekHover(e: PointerEvent) {
 }
 .pill {
   position: relative;
-  /* CY 的浮动胶囊是 64、封面 48（_kCapsuleHeight / _kCapsuleCoverSize）；
-     这边封面是 54，等比推到 82 才是同一档厚度（用户两次嫌 70 不够高）。 */
-  height: 82px;
+  /* CY 的浮动胶囊是 64、封面 48（_kCapsuleHeight / _kCapsuleCoverSize），
+     封面占 75%。这边封面 54，高度取 70 正好同一比例（上下各 8），
+     用户说的「拉高」其实是底部空隙，见 .dock 的 padding-bottom。 */
+  height: 70px;
   max-width: 1400px;
   margin: 0 auto;
   display: grid;
@@ -522,8 +522,10 @@ function onSeekHover(e: PointerEvent) {
 .seek-wrap {
   position: absolute;
   top: 0;
-  left: 0;
-  right: 0;
+  /* 抵消 pill 的 padding（0 16px 0 8px）：滑杆必须铺满整个胶囊宽度，
+     否则悬停比例是按内宽算的，和环/气泡的 border-box 坐标差一截（越靠右差越多） */
+  left: -8px;
+  right: -16px;
   height: 18px;
   z-index: 4;
   cursor: pointer;
@@ -784,14 +786,13 @@ function onSeekHover(e: PointerEvent) {
   height: 48px;
   margin: 0 2px;
   border-radius: 12px;
-  /* 浅色胶囊是近白面板，纯 --fill 的播放键会「消失」；压 5% 前景色让它高一级 */
-  background: color-mix(in srgb, var(--text) 5%, var(--fill));
+  /* 用户不要那个灰底：播放键和别的控件一样是「无底色 + 悬停才亮」 */
+  background: transparent;
   color: var(--text);
 }
 .ctl.play:hover {
-  /* CY 的悬停是 InkWell 叠一层前景色（0.04~0.07）；这里压在自身底色上叠 9% 前景，
-     浅色变深一档、深色变亮一档，两套主题都自洽，不会像 --fill-strong 那样整块跳色 */
-  background: color-mix(in srgb, var(--text) 11%, var(--fill));
+  /* 和其它圆角按钮一致：悬停浮一层 --hover */
+  background: var(--hover);
 }
 .right {
   display: flex;

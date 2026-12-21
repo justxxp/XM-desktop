@@ -110,17 +110,32 @@
   background-repeat: no-repeat;
 }
 
-/* 胶囊液态玻璃：低不透明度 + 大半径模糊 + 位移折射，边缘两圈高光当「厚度」。
-   之前 0.62 的白底压得太实，看着像磨砂塑料；苹果那套 Liquid Glass 的观感是
-   「玻璃够薄、背景要能看出形状」，所以底降到 0.30，模糊提到 20px 补掉杂色。
-   只在 data-pill-liquid=1 时开，其余界面一律实色浮起。 */
-:root[data-pill-liquid='1'] .pill {
-  /* 实测（预览里拿高对比棋盘垫底比对过）：Chromium 的 backdrop-filter
-     不认 url(#svg) 那一段，只留 blur/saturate/brightness 生效 —— 所以「折射」一直是
-     画了个寂寞。这里把生效的那几条拉满，靠 blur + 高饱和 + 亮边做出玻璃的观感。 */
-  -webkit-backdrop-filter: blur(26px) saturate(2.1) brightness(1.06);
-  backdrop-filter: blur(26px) saturate(2.1) brightness(1.06);
-  background: rgba(255, 255, 255, 0.2);
+/* 胶囊液态玻璃：三档强度，照 CY 的 LiquidGlassMode（none / standard / ultra）。
+   standard 就是原来那套数值；ultra 更薄更透（底 opacity 更低、模糊更狠），
+   玻璃越薄背景的形状越清楚，代价是字得自己带阴影。
+   只在 data-pill-liquid=standard|ultra 时开，none 与其他界面一律实色浮起。 */
+:root[data-pill-liquid='standard'] {
+  --lg-blur: 26px;
+  --lg-sat: 2.1;
+  --lg-bright: 1.06;
+  --lg-alpha: 0.2;
+  --lg-alpha-dark: 0.26;
+}
+:root[data-pill-liquid='ultra'] {
+  --lg-blur: 38px;
+  --lg-sat: 2.7;
+  --lg-bright: 1.1;
+  --lg-alpha: 0.1;
+  --lg-alpha-dark: 0.13;
+}
+/* 实测（预览里拿高对比棋盘垫底比对过）：Chromium 的 backdrop-filter
+   不认 url(#svg) 那一段，只留 blur/saturate/brightness 生效 —— 所以「折射」一直是
+   画了个寂寞。这里把生效的那几条按档位拉满，靠 blur + 高饱和 + 亮边做玻璃观感。 */
+:root[data-pill-liquid='standard'] .pill,
+:root[data-pill-liquid='ultra'] .pill {
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(var(--lg-bright));
+  background: rgba(255, 255, 255, var(--lg-alpha));
   box-shadow:
     /* 顶边一道实高光 + 一圈极细的亮环，当玻璃的厚度 */
     inset 0 1px 0 rgba(255, 255, 255, 1),
@@ -128,10 +143,11 @@
     inset 0 -1px 0 rgba(255, 255, 255, 0.35),
     0 14px 38px rgba(16, 24, 40, 0.18);
 }
-:root[data-pill-liquid='1'][data-theme='dark'] .pill {
-  -webkit-backdrop-filter: blur(26px) saturate(1.8) brightness(0.9);
-  backdrop-filter: blur(26px) saturate(1.8) brightness(0.9);
-  background: rgba(26, 26, 30, 0.26);
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill {
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(calc(var(--lg-sat) * 0.86)) brightness(0.9);
+  backdrop-filter: blur(var(--lg-blur)) saturate(calc(var(--lg-sat) * 0.86)) brightness(0.9);
+  background: rgba(26, 26, 30, var(--lg-alpha-dark));
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.26),
     inset 0 0 0 1.5px rgba(255, 255, 255, 0.12),
@@ -139,12 +155,16 @@
     0 14px 38px rgba(0, 0, 0, 0.55);
 }
 /* 玻璃一薄，字就必须自己带一点阴影，否则压在封面花背景上看不清 */
-:root[data-pill-liquid='1'] .pill .title,
-:root[data-pill-liquid='1'] .pill .artist {
+:root[data-pill-liquid='standard'] .pill .title,
+:root[data-pill-liquid='standard'] .pill .artist,
+:root[data-pill-liquid='ultra'] .pill .title,
+:root[data-pill-liquid='ultra'] .pill .artist {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
-:root[data-pill-liquid='1'][data-theme='dark'] .pill .title,
-:root[data-pill-liquid='1'][data-theme='dark'] .pill .artist {
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .title,
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .artist,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .title,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .artist {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 

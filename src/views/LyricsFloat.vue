@@ -5,7 +5,7 @@
 // player store；时间用本地插值时钟（clockNow）喂给 LyricsView——dl-time 只有
 // 250ms 一次，直接用它驱动逐字会一格一格跳。
 // 配置全量从 settings store 拉取（启动恢复 + 2.5s 轮询兜底）。
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { api } from '../lib/api'
@@ -20,6 +20,8 @@ interface DlSong {
   lines: LyricLine[]
   credits: string[]
   hasWords: boolean
+  /** 主窗口的歌词状态文案（"暂无歌词" / "纯音乐，请欣赏"），空字符串表示有词 */
+  error?: string
   title: string
   singer: string
 }
@@ -77,12 +79,15 @@ onMounted(async () => {
   offs.push(
     await listen<DlSong>('dl-song', e => {
       const p = e.payload
+      // 连歌名都没有的空包不覆盖：切歌瞬间/窗口刚开可能收到半成品，
+      // 覆盖掉就整窗变「暂无歌词」，而之后不会再有推送来救。
+      if (!p.title && !(p.lines?.length ?? 0) && !(p.credits?.length ?? 0)) return
       player.lyric = {
         lines: p.lines ?? [],
         hasWords: !!p.hasWords,
         credits: p.credits ?? [],
         loading: false,
-        error: '',
+        error: p.error ?? '',
       }
       // LyricsView 用 current 判断"没有在播放"：给一个最小歌曲占位
       player.queue = (p.title ? [{ name: p.title, singer: p.singer, meta: {} }] : []) as never
@@ -132,6 +137,11 @@ onMounted(async () => {
     api.storeGet<Record<string, unknown>>('settings')
       .then(s => s && Object.assign(settings, s))
       .catch(() => {})
+    // 顺带兜底：万一 dl-song 丢了（跨进程事件没有重传机制），这里再要一份，
+    // 只要当前还没有歌词行就请求，避免整窗一直空着。
+    if (!player.lyric.lines.length) {
+      void import('@tauri-apps/api/event').then(({ emit }) => emit('dl-request')).catch(() => {})
+    }
   }, 8000)
   offs.push(() => clearInterval(poll))
   // 挂载完成主动要一次状态：开窗比 dl-song 慢，不握手就空白
@@ -152,17 +162,13 @@ async function close() {
   await api.lyricsClose()
 }
 
-// 外观（颜色/字号/行距/对齐）由 LyricsView 自身从 settings 读取——主界面歌词与
-// 桌面歌词共用同一套设置，这里不再叠外层变量（组件自身声明会遮蔽外层）。
-// 透明度改成 CSS 变量：文字/底色各自按 alpha 压暗，整窗不设 opacity——
-// 透明置顶窗一旦根元素 opacity<1，每帧都要离屏合成，就是"一顿一顿"的主因。
-const rootStyle = computed(() => ({
-  '--dl-op': String(Math.min(1, Math.max(0.2, settings.dlOpacity))),
-}))
+// 外观（颜色/字号/行距/对齐/透明度）全部由 LyricsView 自身从 settings 读，
+// 外层不再叠任何变量或 filter：透明置顶窗里根元素一旦有 opacity/半透明底，
+// 每帧都要离屏合成（"一顿一顿"的来源），而且会露出那个大黑框。
 </script>
 
 <template>
-  <div class="float" :class="{ locked }" :style="rootStyle" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
+  <div class="float" :class="{ locked }" @mousedown="onDragStart" @mouseenter="hover = true" @mouseleave="hover = false">
     <div class="lyrics-wrap">
       <LyricsView compact no-seek scope="desktop" :clock="clockNow" />
     </div>
@@ -184,21 +190,15 @@ const rootStyle = computed(() => ({
   padding: 10px 14px;
   display: flex;
   flex-direction: column;
+  /* 整窗永远只有字，没有底色、没有描边、没有阴影 —— 鼠标进来也一样。
+     （之前给了 hover 一层 0.26 黑底「方便看清边界」，结果鼠标在歌词上时
+     整块就是个大黑框，正是用户反复说的那个「框」。边界感交给工具栏自己。） */
   background: transparent;
   cursor: default;
   user-select: none;
   overflow: hidden;
   position: relative;
-  border-radius: 12px;
-  /* 平时完全透明，只有字（用户要的是「歌词贴在桌面上」而不是一个卡片框）。
-     鼠标进来才给一层极淡底，方便拖位置时看清边界；移开就消失。
-     不用外阴影：外阴影会外扩重绘区，在逐帧变化的透明窗口里很贵。 */
-  background: transparent;
   box-shadow: none;
-  transition: background 0.16s ease;
-}
-.float:hover {
-  background: rgba(0, 0, 0, calc(0.26 * var(--dl-op, 1)));
 }
 .float.locked {
   cursor: not-allowed;

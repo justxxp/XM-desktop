@@ -14,7 +14,6 @@ import Icon from './Icon.vue'
 import LyricsView from './LyricsView.vue'
 import PlayerBar from './PlayerBar.vue'
 import PlayerPanel from './PlayerPanel.vue'
-import SpectrumBar from './SpectrumBar.vue'
 import TrafficLights from './TrafficLights.vue'
 import WindowControls from './WindowControls.vue'
 
@@ -193,11 +192,6 @@ onBeforeUnmount(() => {
       <!-- 左侧歌词设置浮窗（不挡右边的歌词） -->
       <PlayerPanel v-if="ui.lyricPanelOpen" />
 
-      <!-- 音波条：垫在胶囊下面、贴着窗口底，柱子往上跳时可以穿过胶囊那一条 -->
-      <div v-if="current" class="wave" :class="{ idle: !player.playing }">
-        <SpectrumBar />
-      </div>
-
       <!-- 底部：整条胶囊播放条（同一个组件，深色玻璃覆盖） -->
       <div class="dockwrap">
         <PlayerBar />
@@ -351,25 +345,6 @@ onBeforeUnmount(() => {
   color: rgba(255, 255, 255, 0.7);
 }
 /* 胶囊在深色页面上换一套变量：白字、白描边的环绕进度、深色玻璃底 */
-.wave {
-  position: absolute;
-  /* 拉长到与胶囊同宽（.pill 是 1400 - 两侧 18 padding），柱子只在胶囊这段里
-     往上穿，两端不会跑到胶囊外面去。原来是写死 520px。 */
-  left: 50%;
-  width: min(1400px, calc(100% - 36px));
-  transform: translateX(-50%);
-  /* 贴着窗口底，层级压在胶囊（.dockwrap z-index 2）下面：
-     柱子长高时从胶囊背后穿上去，胶囊始终是浮在最上面那一层 */
-  bottom: 0;
-  z-index: 1;
-  opacity: 0.92;
-  transition: opacity 0.35s ease;
-  pointer-events: none;
-}
-/* 暂停时柱子只剩 2px 基线，铺满宽度后会被看成一条虚线，索性整条淡出 */
-.wave.idle {
-  opacity: 0;
-}
 .dockwrap {
   position: relative;
   z-index: 2;

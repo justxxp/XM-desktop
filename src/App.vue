@@ -104,6 +104,13 @@ onMounted(() => {
     // 窗口能重建起来本身就说明已经不在轻量里了，设置页的开关要跟着弹回去。
     settings.liteMode = false
     void adoptLiteSession()
+    // 最小化 N 分钟后自动进轻量：分钟数交给 Rust 看门狗（0 = 关闭），
+    // 之后改设置要跟着推。看门狗到点只发 `tray-lite`，交接逻辑和托盘菜单完全共用。
+    void api.liteAuto(settings.liteAutoMin).catch(() => {})
+    watch(
+      () => settings.liteAutoMin,
+      m => void api.liteAuto(m).catch(() => {}),
+    )
   }
   // 鼠标侧键 = 后退/前进，对齐系统默认习惯（Windows WebView2 里是 XButton1/XButton2，
   // 在 DOM 里表现为 mouse 的 button 3 与 4）。

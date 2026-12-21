@@ -1,4 +1,4 @@
-<script setup lang="ts" generic="T extends string">
+<script setup lang="ts" generic="T extends string | number">
 // 分段胶囊。size: sm = 平台切换那排（小），md = 搜索页分类 tab（照 CY 的 SegmentedControl 放大一档）
 withDefaults(defineProps<{ options: { value: T; label: string }[]; size?: 'sm' | 'md' }>(), {
   size: 'sm',

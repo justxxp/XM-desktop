@@ -22,6 +22,12 @@ document.addEventListener('contextmenu', e => {
 // 否则它会 restoreQueue 加载自己的音频实例，出现双进程同时出声
 // （真机实录：任务栏 SMTC 控制的是悬浮窗进程，两边一起响）。
 const isFloatWin = typeof location !== 'undefined' && location.hash.startsWith('#/lyrics-float')
+// 悬浮窗要在第一帧之前就把页面底刷成透明：base.css 里 body 是 var(--bg)，
+// 等组件 onMounted 再改，透明窗口会先露出一整块深/浅色底（就是那个"框"闪一下）。
+if (isFloatWin) {
+  document.documentElement.style.background = 'transparent'
+  document.body.style.background = 'transparent'
+}
 
 /* 主窗口在 tauri.conf 里是 visible:false。挂载后等两帧，让 palette 把最终配色
    （深色 / 磨砂 / 图片背景）真正画进第一帧，再把窗口露出来 —— 之前是窗口先出、

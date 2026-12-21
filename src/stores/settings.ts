@@ -9,7 +9,10 @@ import { BACK_MODES, buildPalette, COLOR_SCHEMES, DEFAULT_COLORS, hexToHsv, hsva
 import type { BackMode, ColorScheme } from '../lib/palette'
 import { setWindowBackdrop, toCssUrl } from '../lib/backdrop'
 
-export const SETTINGS_SCHEMA_VERSION = 3
+export const SETTINGS_SCHEMA_VERSION = 4
+
+/** CY 的 LiquidGlassMode：none（关闭）/ standard（标准）/ ultra（增强） */
+export type LiquidGlass = 'none' | 'standard' | 'ultra'
 
 export interface Settings {
   source: Source
@@ -18,6 +21,9 @@ export interface Settings {
   quality: Quality
   /** 轻量模式：把主窗口（webview）关掉，播放交给 Rust 后端，内存省两三百兆 */
   liteMode: boolean
+  /** 最小化多久后自动进轻量模式（分钟，0 = 关闭）。照 Clash Verge 的
+   *  auto_light_weight_minutes，默认 3 分钟；计时在 Rust 看门狗里 */
+  liteAutoMin: number
   /** 下载默认音质：'best' = 取该源能给出的最高，取不到逐档降 */
   downloadQuality: Quality | 'best'
   /** 全局主题：light / dark / auto（跟随系统）—— 对齐 QUE 的「全局主题」三项 */
@@ -31,8 +37,8 @@ export interface Settings {
   background: BackMode
   /** 背景图片（background === 'image' 时用；本地文件路径） */
   backgroundImage: string
-  /** 胶囊液态玻璃（只作用于底部胶囊，来自 CY） */
-  pillLiquid: boolean
+  /** 胶囊液态玻璃强度（只作用于底部胶囊）：照 CY 的 LiquidGlassMode 三档 */
+  liquidGlass: LiquidGlass
   /** 播放页流光背景（只作用于沉浸播放页，来自 CY） */
   npFlow: boolean
   autoSkip: boolean
@@ -93,6 +99,7 @@ export const settings = reactive<Settings>({
   platformOrder: [...SOURCES],
   quality: '320k',
   liteMode: false,
+  liteAutoMin: 3,
   downloadQuality: 'best',
   theme: 'auto',
   themeColors: [...DEFAULT_COLORS],
@@ -100,7 +107,7 @@ export const settings = reactive<Settings>({
   colorScheme: 'default',
   background: 'default',
   backgroundImage: '',
-  pillLiquid: false,
+  liquidGlass: 'none',
   npFlow: false,
   autoSkip: true,
   showTranslation: true,
@@ -160,6 +167,12 @@ const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {
     if (s.animatedBackground === true && s.artVariant === 'flow') s.npFlow = true
     if (s.animatedBackground === false) s.npFlow = false
     for (const k of ['glass', 'glassStyle', 'glassTint', 'animatedBackground', 'artVariant']) delete s[k]
+  },
+  // v3 → v4：胶囊液态玻璃从开关变成三档强度（CY 的 none / standard / ultra），
+  // 老的开着的就当 standard，别让人升级后效果消失。
+  3: s => {
+    if (s.pillLiquid === true && s.liquidGlass == null) s.liquidGlass = 'standard'
+    delete s.pillLiquid
   },
 }
 
@@ -246,7 +259,7 @@ export function applyPalette() {
   void setWindowBackdrop(settings.background, dark)
 
   // 胶囊液态玻璃的位移图：只在真开到时才生成（一张 256² canvas + toDataURL）
-  if (settings.pillLiquid && LIQUID_OK) installLiquidGlassFilter()
+  if (settings.liquidGlass !== 'none' && LIQUID_OK) installLiquidGlassFilter()
 }
 
 /** 兼容旧调用点（App.vue / 设置页都在用 applyTheme） */
@@ -269,10 +282,11 @@ watch(
 )
 /** 胶囊液态玻璃只影响胶囊自己，用 data 属性切，不必整窗重算 */
 watch(
-  () => settings.pillLiquid,
+  () => settings.liquidGlass,
   v => {
-    document.documentElement.dataset.pillLiquid = v && LIQUID_OK ? '1' : '0'
-    if (v && LIQUID_OK) installLiquidGlassFilter()
+    const on = v !== 'none' && LIQUID_OK
+    document.documentElement.dataset.pillLiquid = on ? v : '0'
+    if (on) installLiquidGlassFilter()
   },
   { immediate: true },
 )

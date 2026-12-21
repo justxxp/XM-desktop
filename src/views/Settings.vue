@@ -120,6 +120,11 @@ async function pickBgImage() {
     toast(String(err))
   }
 }
+const liquidOpts = [
+  { value: 'none' as const, label: '关闭' },
+  { value: 'standard' as const, label: '标准' },
+  { value: 'ultra' as const, label: '增强' },
+]
 const dockOpts = [
   { value: 'pill' as const, label: '悬浮胶囊' },
   { value: 'bottom' as const, label: '贴底条' },
@@ -949,6 +954,15 @@ onMounted(() => {
           <input :checked="settings.liteMode" type="checkbox" class="switch" @change="toggleLite" />
         </div>
         <div class="row">
+          <!-- 照 Clash Verge 的 auto_light_weight_minutes：自己填分钟数，0 = 关闭。
+               计时在 Rust 看门狗里（最小化后满 N 秒 → 交队列给 Rust 播放器 → 销毁 webview） -->
+          <span class="label">
+            最小化后自动进入
+            <span class="muted"> · {{ settings.liteAutoMin ? `${settings.liteAutoMin} 分钟` : '关闭' }}</span>
+          </span>
+          <input v-model.number="settings.liteAutoMin" type="range" min="0" max="30" step="1" class="slider" />
+        </div>
+        <div class="row">
           <span class="label">音频缓存</span>
           <span class="muted">{{ cacheInfo.count ? `${cacheInfo.label} · ${cacheInfo.count} 首` : '空' }}</span>
           <button class="pill-btn small ghost" :disabled="!cacheInfo.count" @click="clearCache">清除</button>
@@ -1158,7 +1172,7 @@ onMounted(() => {
         </div>
         <div class="row">
           <span class="label">胶囊液态玻璃</span>
-          <input v-model="settings.pillLiquid" type="checkbox" class="switch" />
+          <Segmented v-model="settings.liquidGlass" :options="liquidOpts" />
         </div>
         <div class="row">
           <span class="label">播放页流光</span>

@@ -244,6 +244,8 @@ export const api = {
   liteQueue: <T>() => uiCall<T[]>('lite_queue'),
   /** 进入轻量模式：销毁主窗口（webview 进程随之退出） */
   liteEnter: () => uiCall<boolean>('lite_enter'),
+  /** 最小化后自动进轻量的分钟数（0 = 关闭）；Rust 侧看门狗按这个走 */
+  liteAuto: (minutes: number) => uiCall<boolean>('lite_auto_minutes', { minutes }),
   /** 退出轻量模式：重建主窗口 */
   liteExit: () => uiCall<boolean>('lite_exit'),
 }

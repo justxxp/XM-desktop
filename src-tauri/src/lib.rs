@@ -2,12 +2,63 @@ mod audio;
 
 use lx_service::Service;
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::http::{header, Response, StatusCode};
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
+
+/// 最小化后自动进轻量模式的等待秒数（0 = 关闭）。照 Clash Verge 的
+/// `auto_light_weight_minutes`：前端设置一变就推过来，看门狗每秒读一次。
+static AUTO_LITE_SECS: AtomicU64 = AtomicU64::new(3 * 60);
+
+/// 看门狗：主窗口最小化满 N 秒就自动进轻量。
+///
+/// 为什么用轮询 `is_minimized()` 而不是监听窗口事件：最小化在 Windows 上不保证
+/// 发 `Resized`，从最小化还原也可能没有事件；一次 Win32 查询每秒一次，代价可以忽略，
+/// 状态却是确定的。要进度、要队列都只有前端知道，所以到点只发 `tray-lite`，
+/// 由前端把队列/进度/音量交给 Rust 播放器后再销毁自己（和托盘菜单那条路完全一样）。
+fn spawn_lite_watchdog(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut armed: Option<std::time::Instant> = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let secs = AUTO_LITE_SECS.load(Ordering::Relaxed);
+            let Some(w) = app.get_webview_window("main") else {
+                armed = None;
+                continue;
+            };
+            if secs == 0 || !w.is_minimized().unwrap_or(false) {
+                armed = None;
+                continue;
+            }
+            let since = *armed.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed().as_secs() >= secs {
+                armed = None;
+                let _ = app.emit("tray-lite", true);
+                // 兜底：前端在最小化状态下可能被后台节流，交接拖太久。
+                // 等 6 秒窗口还在就自己拆掉 —— 宁可断声（用户已经把界面收起来了）
+                // 也要把两三百兆还回去，否则「自动轻量」形同虚设。
+                let h = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(6));
+                    let Some(w) = h.get_webview_window("main") else { return };
+                    if !w.is_minimized().unwrap_or(false) {
+                        return;
+                    }
+                    let hh = h.clone();
+                    let _ = h.run_on_main_thread(move || {
+                        if let Some(w) = hh.get_webview_window("main") {
+                            let _ = w.destroy();
+                        }
+                        refresh_tray_menu(&hh);
+                    });
+                });
+            }
+        }
+    });
+}
 
 struct AppFlags {
     quitting: AtomicBool,
@@ -208,6 +259,13 @@ fn lite_stop(app: tauri::AppHandle) -> bool {
     true
 }
 
+/// 前端设置里的「最小化 N 分钟后自动进轻量」（0 = 关闭）。
+#[tauri::command]
+fn lite_auto_minutes(minutes: u64) -> bool {
+    AUTO_LITE_SECS.store(minutes.saturating_mul(60), Ordering::Relaxed);
+    true
+}
+
 #[tauri::command]
 fn lite_status(app: tauri::AppHandle) -> audio::Status {
     app.state::<audio::Lite>().status()
@@ -220,22 +278,27 @@ fn lite_queue(app: tauri::AppHandle) -> Vec<lx_core::MusicInfo> {
 
 /// 进入轻量模式：把主窗口（连同 webview 进程）销毁，声音交给 Rust 线程。
 /// 用 destroy 而不是 close —— close 会走 CloseRequested，被「最小化到任务栏」拦下来。
+///
+/// 销毁动作必须投递到**主线程**执行（`run_on_main_thread` 只是排队，函数立即返回）：
+///  - 直接在这条 IPC 里同步销毁自己，响应会跟着 webview 一起没；
+///  - 之前退一步用「后台线程 sleep 260ms 再 destroy」，真机上窗口经常不消失、
+///    内存也不降 —— WebView2 的 controller 只在主线程能被正确释放，跨线程销毁
+///    会把窗口从列表里摘掉却留下个空壳。
+/// Clash Verge 的轻量模式（`core/lightweight.rs` → `WindowManager::destroy_main_window`）
+/// 就是直接 `window.destroy()`，区别只在它不需要先交队列 —— 声音本来就在内核进程里。
 #[tauri::command]
 fn lite_enter(app: tauri::AppHandle) -> Result<bool, String> {
-    // 关键：这条 IPC 是 webview 自己发出来的，在它里面同步 destroy 自己，
-    // 响应发不回去、销毁也常常不落地（真机表现：任务管理器里 webview 还在，
-    // 内存没降，声音两路叠加）。所以先返回，再在后台线程里延迟销毁。
     let handle = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(260));
+    app.run_on_main_thread(move || {
         if let Some(w) = handle.get_webview_window("main") {
             if let Err(e) = w.destroy() {
                 eprintln!("lite destroy: {e}");
             }
         }
-        // 托盘菜单里的「轻量模式」要跟着打勾 —— 它按「主窗口在不在」判断状态
+        // 托盘菜单里的「轻量模式」要跟着打勾 —— 状态按「主窗口在不在」判断
         refresh_tray_menu(&handle);
-    });
+    })
+    .map_err(|e| format!("投递销毁任务失败：{e}"))?;
     Ok(true)
 }
 
@@ -724,6 +787,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { svc.restore().await });
 
             app.manage(TrayStore::default());
+            spawn_lite_watchdog(app.handle().clone());
             let menu = tray_menu(app.handle(), &[] as &[(String, String)])?;
             let mut tray = TrayIconBuilder::with_id("menu-bar")
                 .menu(&menu)
@@ -856,6 +920,7 @@ pub fn run() {
             lite_seek,
             lite_stop,
             lite_status,
+            lite_auto_minutes,
             lite_queue,
             lite_enter,
             lite_exit

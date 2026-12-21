@@ -623,10 +623,15 @@ const isFloatWin = typeof location !== 'undefined' && location.hash.startsWith('
 function pushDesktopSong() {
   if (isFloatWin || !settings.desktopLyrics) return
   const song = current.value
+  // 歌词还在加载就先不推：loadLyric 是「先清空（loading）→ 再填」，若这一刻推过去，
+  // 悬浮窗就停在空列表上；而加载完成后没有任何事件再推它（只监听切歌和几个设置键），
+  // 于是「切一下翻译/罗马音开关，桌面歌词就变成没歌词」——就是撞上了这个中间态。
+  if (song && player.lyric.loading) return
   void emit('dl-song', {
     lines: song ? player.lyric.lines : [],
     credits: song ? player.lyric.credits : [],
     hasWords: song ? player.lyric.hasWords : false,
+    error: song ? player.lyric.error : '',
     title: song?.name ?? '',
     singer: song?.singer ?? '',
   }).catch(() => {})
@@ -664,6 +669,9 @@ watch(
     pushDesktopTime()
   },
 )
+// 歌词本身一变（加载完成 / 重解析 / 换到「暂无歌词」）立刻补推一份：
+// 只看 current 会漏掉「切歌时推在 loading 中、加载完却不再推」的那一半。
+watch(() => player.lyric, pushDesktopSong)
 watch(current, () => {
   lastDlTime = -1
   pushDesktopSong()
