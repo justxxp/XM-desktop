@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // QueMusic-style top bar: history arrows, a centred pill search, window controls.
 // Playback lives entirely in the bottom PlayerBar.
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { platform } from '../lib/api'
 import { tipSearchAll } from '../lib/aggregate'
@@ -42,6 +42,7 @@ function go(text = q.value) {
   tips.value = []
   pushHistory(text)
   input.value?.blur()
+  if (route.path === '/search' && String(route.query.q ?? '') === text) return
   router.push({ path: '/search', query: { q: text } })
 }
 function key(e: KeyboardEvent) {
@@ -73,6 +74,14 @@ function toggleSidebar() {
   }
 }
 
+// 搜索页的输入框就是这一颗：URL 上的 q 变了（后退/前进/侧栏历史）都要回填
+watch(
+  () => route.query.q,
+  v => {
+    if (route.path === '/search') q.value = String(v ?? '')
+  },
+)
+
 onMounted(() => {
   // Keep whatever is in the URL as the visible query.
   if (route.path === '/search') q.value = String(route.query.q ?? '')
@@ -97,8 +106,9 @@ onMounted(() => {
       <button class="nav" title="前进" @click="router.forward()"><Icon name="chevronRight" :size="16" :stroke="2.2" /></button>
     </div>
 
-    <!-- 搜索页自带页内搜索框（CY 那种），这里就不再重复一颗 -->
-    <div v-if="route.path !== '/search'" class="search-wrap" data-tauri-drag-region>
+    <!-- 全站共用这一颗搜索框：搜索页也用它的，页面里不再放第二颗
+         （页内那颗 520 宽加上 7 枚平台胶囊会把标题挤成竖排、把窗口键顶走） -->
+    <div class="search-wrap" data-tauri-drag-region>
       <div class="search" :class="{ focused }">
         <Icon name="search" :size="14" :stroke="2" />
         <input
@@ -129,7 +139,6 @@ onMounted(() => {
     </div>
 
     <!-- 设置入口在侧栏底部；这里只留窗口控件，不再挂音源状态点 -->
-    <div v-if="route.path === '/search'" class="spacer" />
     <WindowControls v-if="platform === 'windows'" class="wc" />
     <div v-else class="spacer" />
   </header>

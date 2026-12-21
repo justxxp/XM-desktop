@@ -32,16 +32,7 @@ const hot = ref<string[]>([])
 const sentinel = ref<HTMLElement>()
 let seq = 0
 
-/* ---------------- header：页内搜索框 + 平台 ---------------- */
-const kw = ref(q.value)
-watch(q, v => (kw.value = v))
-function submit() {
-  const t = kw.value.trim()
-  if (!t) return
-  if (t === q.value) void more(true)
-  else router.push({ path: '/search', query: { q: t } })
-}
-
+/* ---------------- header：平台筛选（搜索框在 TopBar，不在这里） ---------------- */
 const platform = ref<string>('all')
 const platformOptions = [
   { value: 'all', label: '全平台' },
@@ -172,18 +163,10 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
 
 <template>
   <div class="page s-page">
-    <!-- header：标题 + 搜索框 + 平台（贴最右） -->
+    <!-- header：只剩标题。搜索框用标题栏那颗（TopBar），平台胶囊挪到下面分类行，
+         免得这行左边一个标题、右端一坨胶囊，中间空掉一大片。 -->
     <div class="shead">
       <h1 class="stitle">搜索</h1>
-      <label class="field">
-        <Icon name="search" :size="17" />
-        <input v-model="kw" class="input" placeholder="搜索歌曲、歌手、专辑、歌单" spellcheck="false" @keydown.enter="submit" />
-        <button v-if="kw" class="clear" title="清空" @click.prevent="kw = ''">
-          <Icon name="x" :size="14" :stroke="2.2" />
-        </button>
-      </label>
-      <span class="spacer" />
-      <Segmented v-model="platform" :options="platformOptions" class="plats" />
     </div>
 
     <template v-if="q">
@@ -191,6 +174,7 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
       <div class="stoolbar">
         <Segmented v-model="cat" :options="tabs" size="md" />
         <span class="grow" />
+        <Segmented v-model="platform" :options="platformOptions" class="plats" />
         <span v-if="songs.length && (cat === 'all' || cat === 'songs')" class="count">
           {{ songs.length.toLocaleString() }} 首{{ onlySource ? ` · 仅 ${SOURCE_NAMES[onlySource]}` : '' }}
         </span>
@@ -421,47 +405,13 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
 }
 .stitle {
   margin: 0;
+  flex: none;
+  white-space: nowrap;
   font-size: 26px;
   line-height: 1.15;
   font-weight: 700;
   letter-spacing: -0.4px;
   color: var(--text);
-}
-.field {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 38px;
-  flex: 0 1 520px;
-  min-width: 150px;
-  padding: 0 12px;
-  border-radius: 10px;
-  background: var(--fill);
-  color: var(--text-3);
-  transition: box-shadow 0.16s, background 0.16s;
-}
-.field:focus-within {
-  background: var(--bg-elev);
-  box-shadow: 0 0 0 1.5px var(--accent), 0 4px 14px rgba(16, 24, 40, 0.06);
-}
-.input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font-size: 14px;
-  outline: none;
-}
-.clear {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--fill-strong);
-  color: var(--text-2);
 }
 .spacer {
   flex: 1;
@@ -498,6 +448,8 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
   margin-bottom: 26px;
 }
 .match {
+  /* 内容就一块封面 + 名字 + 按钮，撑满整行的话右半截全是空的 */
+  max-width: 560px;
   padding: 14px;
   border-radius: 14px;
   background: var(--card);
@@ -723,14 +675,15 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
   color: var(--accent);
 }
 /* 窄屏：平台不下沉、也不换行，只把搜索框收窄（宽度够时保持 520px） */
+/* 窄屏：平台胶囊自己横向滚动，标题和它都不换行 */
 @media (max-width: 1180px) {
-  .field {
-    flex-basis: auto;
-    flex-grow: 1;
-    flex-shrink: 1;
+  .plats {
+    max-width: 62%;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
-  .stitle {
-    flex: 0 0 auto;
+  .plats::-webkit-scrollbar {
+    display: none;
   }
 }
 </style>
