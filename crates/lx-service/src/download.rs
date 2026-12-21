@@ -901,10 +901,10 @@ where
     Ok(())
 }
 
-/// `%USERPROFILE%\Music\LX Music`, matching what Explorer calls 音乐.
+/// `%USERPROFILE%\Music\XM`, matching what Explorer calls 音乐.
 pub fn default_music_dir() -> PathBuf {
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join("Music").join("LX Music")
+    PathBuf::from(home).join("Music").join("XM")
 }
 
 pub fn dir_size(dir: &Path) -> u64 {

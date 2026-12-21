@@ -90,6 +90,40 @@ async function audioHttpBase(): Promise<string | null> {
  * `<audio>` in WKWebView cannot play custom schemes (`lxaudio://`), but plays
  * http://127.0.0.1 fine; Windows/Linux can use the scheme if the loopback is down.
  */
+/** 本地音乐：一个音频文件在列表里的样子（后端 localScan 的返回行） */
+export interface LocalTrack {
+  path: string
+  name: string
+  singer: string
+  album: string
+  ext: string
+  size: number
+  mtime: number
+  duration: number
+}
+export interface LocalScan {
+  tracks: LocalTrack[]
+  dirs: { path: string; exists: boolean; count: number }[]
+}
+export interface LocalDirs {
+  music: string
+  musicExists: boolean
+  download: string
+  downloadExists: boolean
+}
+
+/** 本地文件的播放地址：Windows/Android 的 WebView 只认 http:// 形式的自定义协议 */
+export function localFileUrl(path: string): string {
+  const q = '?p=' + encodeURIComponent(path)
+  return (httpSchemes ? 'http://lxfile.localhost/' : 'lxfile://localhost/') + q
+}
+
+/** 弹系统文件夹选择框（只有桌面端有），取消返回 null */
+export async function pickFolder(): Promise<string | null> {
+  if (!isTauri) return null
+  return invoke<string | null>('pick_folder')
+}
+
 export async function playSrc(hit: { key: string }): Promise<string | null> {
   const q = '?k=' + encodeURIComponent(hit.key)
   const base = await audioHttpBase()
@@ -121,6 +155,8 @@ export const api = {
   audioCacheInfo: () => call<{ bytes: number; count: number; label: string }>('audioCacheInfo'),
   audioCacheClear: () => call<boolean>('audioCacheClear'),
   audioLocalBase: () => call<string | null>('audioLocalBase'),
+  localDirs: () => call<LocalDirs>('localDirs'),
+  localScan: (dirs: string[]) => call<LocalScan>('localScan', { dirs }),
   downloadAdd: (songs: MusicInfo[], quality: Quality) =>
     call<{ ids: string[]; queued: number }>('downloadAdd', { songs, quality }),
   downloadList: () => call<DownloadList>('downloadList'),
@@ -137,6 +173,7 @@ export const api = {
   userApiImportUrl: (url: string) => call<UserApiInfo>('userApiImportUrl', { url }),
   userApiRemove: (id: string) => call<UserApiInfo[]>('userApiRemove', { id }),
   userApiActivate: (id: string | null) => call<UserApiStatus>('userApiActivate', { id }),
+  userApiSetEnabled: (id: string, enabled: boolean) => call<UserApiStatus>('userApiSetEnabled', { id, enabled }),
   storeGet: <T>(key: string) => call<T | null>('storeGet', { key }),
   storeSet: (key: string, value: unknown) => call<boolean>('storeSet', { key, value }),
   exportData: () => uiCall<string>('export_data'),
@@ -151,6 +188,9 @@ export const api = {
   lyricsRemember: (v: { x?: number; y?: number; width?: number; height?: number; locked?: boolean }) =>
     call<boolean>('storeSet', { key: 'lyricsWindow', value: v }),
   lyricsShow: (visible: boolean) => uiCall<boolean>('lyrics_window_show', { visible }),
+  /** Windows 任务栏缩略图按钮（上一首/播放暂停/下一首）的状态同步 */
+  taskbarSync: (playing: boolean, hasTrack: boolean) =>
+    uiCall<boolean>('taskbar_sync', { playing, hasTrack }),
 }
 
 /** Tiny in-memory cache for browse pages so going back is instant. */

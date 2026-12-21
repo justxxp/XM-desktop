@@ -66,7 +66,8 @@ export function songMenu(
   }
   if (one && opts.router) {
     items.push({ divider: true, label: '' })
-    items.push({ label: `搜索「${one.singer.split('、')[0]}」`, action: () => opts.router!.push({ path: '/search', query: { q: one.singer.split('、')[0] } }) })
+    items.push({ label: `搜索歌手「${one.singer.split('、')[0]}」`, action: () => opts.router!.push({ path: '/search', query: { q: one.singer.split('、')[0] } }) })
+    items.push({ label: `搜索歌名「${one.name}」`, action: () => opts.router!.push({ path: '/search', query: { q: one.name } }) })
     if (one.meta.albumName) items.push({ label: `搜索专辑「${one.meta.albumName}」`, action: () => opts.router!.push({ path: '/search', query: { q: one.meta.albumName } }) })
   }
   if (one) {

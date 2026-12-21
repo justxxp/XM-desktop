@@ -1,7 +1,9 @@
 //! Imported custom sources: stored like LX (`gz_` + zlib/base64).
 //!
-//! One script is the user's preferred ("active") source; the others stay loaded
-//! as a fallback pool that `Service::music_url` turns to when it fails.
+//! One script is the user's preferred ("active") source; the enabled ones stay
+//! loaded as a fallback pool that `Service::music_url` turns to when it fails.
+//! Disabled sources keep their script on disk but hold no runtime, so switching
+//! them off gives the memory back (each one is a QuickJS context).
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use lx_core::{anyhow, bail, MusicInfo, Result};
@@ -31,6 +33,8 @@ pub struct ScriptStatus {
     pub id: String,
     /// none | ok | error
     pub status: String,
+    /// Switched on: its runtime is loaded and it takes part in playback.
+    pub enabled: bool,
     pub message: Option<String>,
     pub ok: u32,
     pub fail: u32,
@@ -118,6 +122,9 @@ pub struct UserApis {
     status: Mutex<UserApiStatus>,
     logs: Mutex<Vec<LogLine>>,
     stats: Stats,
+    /// Ids the user switched off. Absent file = everything enabled, which is
+    /// what earlier versions did, so old configs keep loading every source.
+    disabled: Mutex<Vec<String>>,
 }
 
 fn deflate(script: &str) -> String {
@@ -164,6 +171,7 @@ impl UserApis {
     pub fn new(dir: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(&dir)?;
         let list: Vec<UserApiInfo> = std::fs::read(dir.join("list.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let disabled: Vec<String> = std::fs::read(dir.join("disabled.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Ok(Self {
             stats: Stats::load(dir.join("stats.json")),
             dir,
@@ -172,6 +180,7 @@ impl UserApis {
             errors: Mutex::new(HashMap::new()),
             status: Mutex::new(UserApiStatus { status: "none".into(), ..Default::default() }),
             logs: Mutex::new(Vec::new()),
+            disabled: Mutex::new(disabled),
         })
     }
 
@@ -185,6 +194,68 @@ impl UserApis {
 
     fn saved_active(&self) -> Option<String> {
         std::fs::read_to_string(self.dir.join("active")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn is_enabled(&self, id: &str) -> bool {
+        !self.disabled.lock().unwrap().iter().any(|x| x == id)
+    }
+
+    fn save_disabled(&self) -> Result<()> {
+        let ids = self.disabled.lock().unwrap().clone();
+        let tmp = self.dir.join(".disabled.json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec(&ids)?)?;
+        std::fs::rename(tmp, self.dir.join("disabled.json"))?;
+        Ok(())
+    }
+
+    /// Enabled source with the best success rate, used when the preferred one
+    /// gets switched off and nothing else is picked.
+    fn best_enabled(&self) -> Option<String> {
+        let ids: Vec<String> = self.list.lock().unwrap().iter().map(|a| a.id.clone()).collect();
+        let mut best: Option<(f64, String)> = None;
+        for id in ids {
+            if !self.is_enabled(&id) {
+                continue;
+            }
+            let s = stat_score(&self.stats.get(&id));
+            if best.as_ref().map_or(true, |(b, _)| s > *b) {
+                best = Some((s, id));
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
+    /// Switches a source on (loads its runtime into the fallback pool) or off
+    /// (drops the runtime, keeps the script on disk). Turning the preferred one
+    /// off hands the preference to the best remaining source.
+    pub async fn set_enabled(&self, id: &str, on: bool) -> Result<()> {
+        if self.list.lock().unwrap().iter().all(|a| a.id != id) {
+            bail!("找不到这个自定义源");
+        }
+        if on {
+            self.disabled.lock().unwrap().retain(|x| x != id);
+            self.save_disabled()?;
+            if self.status.lock().unwrap().active_id.is_none() {
+                self.activate(Some(id)).await;
+            } else {
+                let _ = self.start_id(id).await;
+            }
+            return Ok(());
+        }
+        {
+            let mut d = self.disabled.lock().unwrap();
+            if !d.iter().any(|x| x == id) {
+                d.push(id.to_string());
+            }
+        }
+        self.save_disabled()?;
+        self.runtimes.lock().unwrap().remove(id);
+        self.errors.lock().unwrap().remove(id);
+        if self.status.lock().unwrap().active_id.as_deref() == Some(id) {
+            let next = self.best_enabled();
+            self.activate(next.as_deref()).await;
+        }
+        Ok(())
     }
 
     pub(crate) fn runtime_of(&self, id: &str) -> Option<Arc<UserApiRuntime>> {
@@ -242,6 +313,7 @@ impl UserApis {
     }
 
     fn script_snapshot(&self) -> Vec<ScriptStatus> {
+        let disabled = self.disabled.lock().unwrap().clone();
         let list = self.list.lock().unwrap();
         let runtimes = self.runtimes.lock().unwrap();
         let errors = self.errors.lock().unwrap();
@@ -255,7 +327,14 @@ impl UserApis {
                 } else {
                     ("none".into(), None)
                 };
-                ScriptStatus { id: a.id.clone(), status, message, ok: st.ok, fail: st.fail }
+                ScriptStatus {
+                    id: a.id.clone(),
+                    status,
+                    enabled: !disabled.iter().any(|x| x == &a.id),
+                    message,
+                    ok: st.ok,
+                    fail: st.fail,
+                }
             })
             .collect()
     }
@@ -267,7 +346,13 @@ impl UserApis {
 
     pub async fn import(&self, script: &str) -> Result<UserApiInfo> {
         let info = self.import_sync(script)?;
-        let _ = self.start_id(&info.id).await;
+        // A freshly imported source is enabled; it becomes the preferred one only
+        // when nothing is preferred yet, so re-importing never steals playback.
+        if self.status.lock().unwrap().active_id.is_some() {
+            let _ = self.start_id(&info.id).await;
+        } else {
+            self.activate(Some(&info.id)).await;
+        }
         Ok(UserApiInfo { script: String::new(), ..info })
     }
 
@@ -322,6 +407,8 @@ impl UserApis {
         self.runtimes.lock().unwrap().remove(id);
         self.errors.lock().unwrap().remove(id);
         self.stats.remove(id);
+        self.disabled.lock().unwrap().retain(|x| x != id);
+        let _ = self.save_disabled();
         self.save()
     }
 
@@ -354,10 +441,15 @@ impl UserApis {
     }
 
     pub async fn restore(&self) {
-        let ids: Vec<String> = self.list.lock().unwrap().iter().map(|a| a.id.clone()).collect();
-        let primary = self.saved_active();
-        if let Some(ref id) = primary {
-            self.activate(Some(id)).await;
+        let ids: Vec<String> = self.list.lock().unwrap().iter().map(|a| a.id.clone()).filter(|id| self.is_enabled(id)).collect();
+        let saved = self.saved_active().filter(|id| ids.iter().any(|x| x == id));
+        let primary = saved.or_else(|| self.best_enabled());
+        match primary {
+            Some(ref id) => self.activate(Some(id.as_str())).await,
+            None => {
+                *self.status.lock().unwrap() = UserApiStatus { status: "none".into(), ..Default::default() };
+                return;
+            }
         }
         let others: Vec<String> = ids.into_iter().filter(|id| Some(id.as_str()) != primary.as_deref()).collect();
         let futs: Vec<_> = others.iter().map(|id| self.start_id(id)).collect();

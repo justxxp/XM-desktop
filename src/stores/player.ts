@@ -1,6 +1,6 @@
 import { computed, reactive, watch } from 'vue'
 import { emit, listen } from '@tauri-apps/api/event'
-import { api, img, isTauri, playSrc } from '../lib/api'
+import { api, img, isTauri, localFileUrl, playSrc } from '../lib/api'
 import { byPlayable, notePlayable, pickAlts, searchAll } from '../lib/aggregate'
 import { buildLyric, type LyricLine } from '../lib/lyric'
 import { debounce, parseInterval } from '../lib/format'
@@ -227,6 +227,19 @@ async function load(index: number, autoplay = true) {
   audio.pause()
   try {
     const pick = altOf(song).pick ?? song
+    // 本地文件不用问后端要链接，也不参与缓存 / 换源：直接给它一个 lxfile 地址
+    if (pick.meta.localPath) {
+      cacheKeyFor = ''
+      player.quality = settings.quality
+      player.via = ''
+      player.fallback = false
+      loadedUrlFor = song.id
+      audio.src = localFileUrl(pick.meta.localPath)
+      await audio.play()
+      addRecent(song)
+      player.loading = false
+      return
+    }
     const hit = skipCacheFor === song.id ? null : await api.audioCached(pick.id, settings.quality).catch(() => null)
     if (seq !== loadSeq) return
     let src = hit ? await playSrc(hit) : null

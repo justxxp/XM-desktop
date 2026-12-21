@@ -10,7 +10,7 @@ export interface Library {
 }
 
 export const library = reactive<Library>({
-  liked: { id: 'love', name: '我喜欢的音乐', createdAt: Date.now(), list: [] },
+  liked: { id: 'love', name: '喜欢', createdAt: Date.now(), list: [] },
   playlists: [],
   recent: [],
 })
@@ -23,6 +23,8 @@ export async function loadLibrary() {
   } catch (e) {
     console.warn('library', e)
   }
+  // 老存档里这一项还叫「我喜欢的音乐」，统一成短名，避免界面上两种叫法
+  library.liked.name = '喜欢'
   loaded = true
 }
 const save = debounce(() => {

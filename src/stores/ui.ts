@@ -7,6 +7,9 @@ export interface MenuItem { label: string; action?: () => void; danger?: boolean
 export const ui = reactive({
   nowPlaying: false,
   sidePanel: null as null | 'queue' | 'lyrics',
+  queueOpen: false,
+  /** 播放页左侧的歌词设置浮窗 */
+  lyricPanelOpen: false,
   toasts: [] as Toast[],
   menu: null as null | { x: number; y: number; items: MenuItem[] },
   newPlaylist: null as null | { songs: MusicInfo[] },

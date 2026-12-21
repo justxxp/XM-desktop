@@ -1,30 +1,36 @@
-/* Design tokens in the spirit of macOS Music: quiet greys, one red accent,
-   tight type, rounded artwork, translucent bars. */
+/* Design tokens following QueMusic's light, airy desktop language:
+   one blue accent (#3481fa), near-black type on white, soft 16px cards,
+   pill-shaped actions, hairline separators instead of heavy borders. */
 :root {
-  --accent: #fa2d48;
-  --accent-hover: #e8263f;
-  --accent-soft: rgba(250, 45, 72, 0.12);
+  --accent: #3481fa;
+  --accent-hover: #2569e0;
+  --accent-soft: rgba(52, 129, 250, 0.12);
+  --accent-wash: #eaf2fe;
 
   --bg: #ffffff;
   --bg-elev: #ffffff;
-  --sidebar: rgba(243, 242, 245, 0.92);
-  --toolbar: rgba(250, 250, 252, 0.86);
-  --lcd: rgba(0, 0, 0, 0.035);
-  --lcd-border: rgba(0, 0, 0, 0.07);
-  --fill: rgba(0, 0, 0, 0.05);
-  --fill-strong: rgba(0, 0, 0, 0.09);
-  --row-alt: rgba(0, 0, 0, 0.025);
-  --row-hover: rgba(0, 0, 0, 0.05);
-  --sep: rgba(0, 0, 0, 0.08);
-  --text: rgba(0, 0, 0, 0.87);
-  --text-2: rgba(0, 0, 0, 0.54);
-  --text-3: rgba(0, 0, 0, 0.34);
-  --shadow-art: 0 6px 18px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
-  --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.12);
-  --placeholder: linear-gradient(135deg, #ececef, #dcdce1);
+  --sidebar: #fbfbfc;
+  --toolbar: rgba(255, 255, 255, 0.82);
+  --card: #ffffff;
+  --card-border: #f1f3f6;
+  --lcd: #f6f7f9;
+  --lcd-border: #eef0f3;
+  --fill: #f3f5f8;
+  --fill-strong: #e8eaef;
+  --row-alt: #fafbfc;
+  --row-hover: #f4f6f9;
+  --sep: #f0f1f4;
+  --text: #1d1d1f;
+  --text-2: #6e6e73;
+  --text-3: #a3a3a8;
+  --shadow-art: 0 6px 18px rgba(16, 24, 40, 0.1), 0 1px 3px rgba(16, 24, 40, 0.06);
+  --shadow-card: 0 4px 18px rgba(16, 24, 40, 0.05), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-pop: 0 12px 40px rgba(16, 24, 40, 0.14), 0 0 0 0.5px rgba(16, 24, 40, 0.06);
+  --placeholder: linear-gradient(135deg, #eef1f5, #e3e7ee);
 
-  --radius-art: 8px;
-  --radius-ctl: 7px;
+  --radius-art: 12px;
+  --radius-card: 16px;
+  --radius-ctl: 10px;
   --sidebar-w: 236px;
   --toolbar-h: 56px;
 
@@ -37,27 +43,164 @@
 }
 
 :root[data-theme='dark'] {
-  --accent: #fa3e56;
-  --accent-hover: #ff5a6e;
-  --accent-soft: rgba(250, 62, 86, 0.18);
-  --bg: #1e1e20;
-  --bg-elev: #2a2a2d;
-  --sidebar: rgba(38, 38, 41, 0.94);
-  --toolbar: rgba(32, 32, 35, 0.86);
-  --lcd: rgba(255, 255, 255, 0.05);
-  --lcd-border: rgba(255, 255, 255, 0.08);
-  --fill: rgba(255, 255, 255, 0.07);
-  --fill-strong: rgba(255, 255, 255, 0.12);
-  --row-alt: rgba(255, 255, 255, 0.03);
-  --row-hover: rgba(255, 255, 255, 0.07);
-  --sep: rgba(255, 255, 255, 0.09);
-  --text: rgba(255, 255, 255, 0.92);
-  --text-2: rgba(255, 255, 255, 0.56);
-  --text-3: rgba(255, 255, 255, 0.34);
+  --accent: #5b9dff;
+  --accent-hover: #7cb2ff;
+  --accent-soft: rgba(91, 157, 255, 0.16);
+  --accent-wash: rgba(52, 129, 250, 0.16);
+  --bg: #17181c;
+  --bg-elev: #1e1f24;
+  --sidebar: #1a1b20;
+  --toolbar: rgba(23, 24, 28, 0.84);
+  --card: #1e1f24;
+  --card-border: #26272d;
+  --lcd: #212228;
+  --lcd-border: #2b2c33;
+  --fill: #26272d;
+  --fill-strong: #313239;
+  --row-alt: #1b1c21;
+  --row-hover: #23242a;
+  --sep: #26272d;
+  --text: #f2f3f5;
+  --text-2: #9a9ba1;
+  --text-3: #6e6f76;
   --shadow-art: 0 6px 20px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-card: 0 4px 18px rgba(0, 0, 0, 0.28);
   --shadow-pop: 0 14px 44px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
-  --placeholder: linear-gradient(135deg, #333338, #27272b);
+  --placeholder: linear-gradient(135deg, #26272d, #1e1f24);
   color-scheme: dark;
+}
+
+/* ===== 磨砂玻璃外观（可选，默认关闭）=====
+   参照 QueMusic 的 blurOverlayColor #88fdfdff / primaryBlurColor #c4fdfdff：
+   底层是一层柔和的彩色晕染，面板改成半透明白 + backdrop 虚化。
+   只在 <html data-glass="1"> 时生效，关掉就完全回到原来的纯白观感。 */
+:root[data-glass='1'] {
+  --bg: transparent;
+  --bg-elev: rgba(255, 255, 255, 0.9);
+  --sidebar: rgba(251, 251, 252, 0.62);
+  --toolbar: rgba(255, 255, 255, 0.58);
+  --card: rgba(255, 255, 255, 0.72);
+  --card-border: rgba(255, 255, 255, 0.8);
+  --lcd: rgba(246, 247, 249, 0.7);
+  --lcd-border: rgba(238, 240, 243, 0.8);
+  --fill: rgba(241, 244, 249, 0.72);
+  --fill-strong: rgba(226, 231, 240, 0.9);
+  --row-alt: rgba(250, 251, 252, 0.5);
+  --row-hover: rgba(244, 246, 249, 0.82);
+  --sep: rgba(226, 230, 237, 0.8);
+  --shadow-card: 0 6px 24px rgba(16, 24, 40, 0.07), 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+:root[data-glass='1'] body {
+  background:
+    radial-gradient(1100px 720px at 6% -14%, #c9ddff 0%, rgba(201, 221, 255, 0) 64%),
+    radial-gradient(900px 640px at 94% 2%, #d7dcff 0%, rgba(215, 220, 255, 0) 62%),
+    radial-gradient(880px 780px at 62% 112%, #c6e6ff 0%, rgba(198, 230, 255, 0) 64%),
+    radial-gradient(700px 520px at 40% 60%, #eef4ff 0%, rgba(238, 244, 255, 0) 70%),
+    linear-gradient(180deg, #f4f8ff 0%, #e8eefb 100%);
+  background-attachment: fixed;
+}
+:root[data-glass='1'][data-theme='dark'] {
+  --bg: transparent;
+  --bg-elev: rgba(32, 33, 39, 0.9);
+  --sidebar: rgba(26, 27, 32, 0.6);
+  --toolbar: rgba(24, 25, 30, 0.58);
+  --card: rgba(32, 33, 39, 0.72);
+  --card-border: rgba(255, 255, 255, 0.07);
+  --lcd: rgba(33, 34, 40, 0.7);
+  --lcd-border: rgba(43, 44, 51, 0.8);
+  --fill: rgba(42, 43, 50, 0.72);
+  --fill-strong: rgba(56, 58, 66, 0.9);
+  --row-alt: rgba(28, 29, 34, 0.5);
+  --row-hover: rgba(38, 39, 45, 0.82);
+  --sep: rgba(255, 255, 255, 0.08);
+}
+:root[data-glass='1'][data-theme='dark'] body {
+  background:
+    radial-gradient(1100px 720px at 10% -10%, #1d2a45 0%, rgba(29, 42, 69, 0) 62%),
+    radial-gradient(900px 640px at 90% 6%, #2a2244 0%, rgba(42, 34, 68, 0) 60%),
+    radial-gradient(820px 760px at 60% 106%, #16303f 0%, rgba(22, 48, 63, 0) 62%),
+    linear-gradient(180deg, #14161b 0%, #101116 100%);
+  background-attachment: fixed;
+}
+/* 磨砂玻璃动态取色（外观 → 玻璃取色 = 跟随封面）：背景与面板都由封面主色派生。
+   变量由 src/lib/tint.ts 写在 <html> 上，换封面时算一次，不常驻。 */
+:root[data-glass='1'][data-tint='1'] body {
+  background:
+    radial-gradient(1100px 720px at 6% -14%, hsl(var(--tint-h) var(--tint-s) 86%) 0%, hsl(var(--tint-h) var(--tint-s) 86% / 0) 64%),
+    radial-gradient(900px 640px at 94% 2%, hsl(var(--tint-h2) var(--tint-s) 88%) 0%, hsl(var(--tint-h2) var(--tint-s) 88% / 0) 62%),
+    radial-gradient(880px 780px at 62% 112%, hsl(var(--tint-h) var(--tint-s) 88%) 0%, hsl(var(--tint-h) var(--tint-s) 88% / 0) 64%),
+    linear-gradient(180deg, hsl(var(--tint-h) 52% 97%) 0%, hsl(var(--tint-h) 48% 92%) 100%);
+  background-attachment: fixed;
+}
+:root[data-glass='1'][data-tint='1'] {
+  --sidebar: hsl(var(--tint-h) 40% 98% / 0.6);
+  --toolbar: hsl(var(--tint-h) 40% 99% / 0.56);
+  --card: hsl(var(--tint-h) 55% 99% / 0.7);
+  --lcd: hsl(var(--tint-h) 40% 97% / 0.68);
+  --fill: hsl(var(--tint-h) 40% 96% / 0.7);
+  --fill-strong: hsl(var(--tint-h) 45% 92% / 0.88);
+  --row-hover: hsl(var(--tint-h) 45% 97% / 0.8);
+}
+:root[data-glass='1'][data-tint='1'][data-theme='dark'] body {
+  background:
+    radial-gradient(1100px 720px at 10% -10%, hsl(var(--tint-h) 42% 20%) 0%, hsl(var(--tint-h) 42% 20% / 0) 62%),
+    radial-gradient(900px 640px at 90% 6%, hsl(var(--tint-h2) 40% 22%) 0%, hsl(var(--tint-h2) 40% 22% / 0) 60%),
+    radial-gradient(820px 760px at 60% 106%, hsl(var(--tint-h) 46% 18%) 0%, hsl(var(--tint-h) 46% 18% / 0) 62%),
+    linear-gradient(180deg, hsl(var(--tint-h) 24% 10%) 0%, hsl(var(--tint-h) 22% 7%) 100%);
+  background-attachment: fixed;
+}
+:root[data-glass='1'][data-tint='1'][data-theme='dark'] {
+  --sidebar: hsl(var(--tint-h) 22% 12% / 0.6);
+  --toolbar: hsl(var(--tint-h) 22% 11% / 0.58);
+  --card: hsl(var(--tint-h) 22% 14% / 0.7);
+  --lcd: hsl(var(--tint-h) 22% 15% / 0.68);
+  --fill: hsl(var(--tint-h) 20% 18% / 0.7);
+  --fill-strong: hsl(var(--tint-h) 20% 24% / 0.88);
+  --row-hover: hsl(var(--tint-h) 20% 17% / 0.8);
+}
+/* 顶栏与播放栏给一块半透明玻璃底，中间内容让底部渐变透出来 */
+:root[data-glass='1'] .bar {
+  background: var(--toolbar);
+}
+/* 面板虚化：侧栏、顶栏、播放栏、卡片统一吃同一层 backdrop（不支持的场合自动退化为半透明） */
+:root[data-glass='1'] .sidebar,
+:root[data-glass='1'] .bar,
+:root[data-glass='1'] .card,
+:root[data-glass='1'] .tile,
+:root[data-glass='1'] .side {
+  backdrop-filter: blur(24px) saturate(1.6);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+}
+
+/* ===== 液态玻璃（磨砂的第二档，可选）=====
+   和磨砂同一层半透明底，区别在于 backdrop 里多了一个 feDisplacementMap：
+   位移图按"到边框的距离"生成，于是背景在面板边缘被推开，像真的透镜。
+   位移图由 src/lib/liquidGlass.ts 注入成 #xm-liquid。 */
+:root[data-glass='1'][data-glass-style='liquid'] .sidebar,
+:root[data-glass='1'][data-glass-style='liquid'] .bar,
+:root[data-glass='1'][data-glass-style='liquid'] .card,
+:root[data-glass='1'][data-glass-style='liquid'] .tile,
+:root[data-glass='1'][data-glass-style='liquid'] .side,
+:root[data-glass='1'][data-glass-style='liquid'] .pill {
+  backdrop-filter: url(#xm-liquid) blur(9px) saturate(1.5);
+  -webkit-backdrop-filter: url(#xm-liquid) blur(9px) saturate(1.5);
+}
+/* 玻璃的"边"：一道内高光 + 一圈更亮的描边，折射才有个落点 */
+:root[data-glass='1'][data-glass-style='liquid'] .card,
+:root[data-glass='1'][data-glass-style='liquid'] .tile,
+:root[data-glass='1'][data-glass-style='liquid'] .pill {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.35),
+    var(--shadow-card, 0 6px 24px rgba(16, 24, 40, 0.07));
+}
+:root[data-glass='1'][data-glass-style='liquid'][data-theme='dark'] .card,
+:root[data-glass='1'][data-glass-style='liquid'][data-theme='dark'] .tile,
+:root[data-glass='1'][data-glass-style='liquid'][data-theme='dark'] .pill {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    var(--shadow-card, 0 6px 24px rgba(0, 0, 0, 0.4));
 }
 
 * {
@@ -72,10 +215,10 @@
   background: transparent !important;
 }
 :root.vibrancy {
-  --sidebar: rgba(246, 246, 248, 0.42);
+  --sidebar: rgba(250, 250, 252, 0.55);
 }
 :root.vibrancy[data-theme='dark'] {
-  --sidebar: rgba(30, 30, 32, 0.45);
+  --sidebar: rgba(26, 27, 32, 0.55);
 }
 html,
 body,
@@ -123,7 +266,7 @@ img {
   background: var(--accent-soft);
 }
 
-/* Thin overlay scrollbars like macOS. */
+/* Thin overlay scrollbars. */
 ::-webkit-scrollbar {
   width: 11px;
   height: 11px;
@@ -147,25 +290,34 @@ img {
   text-overflow: ellipsis;
 }
 .page {
-  padding: 22px 34px 60px;
+  padding: 24px 34px 64px;
   max-width: 1500px;
 }
 .page-title {
   font-family: var(--font-display);
-  font-size: 30px;
+  font-size: 28px;
   font-weight: 700;
   letter-spacing: -0.02em;
   margin: 8px 0 18px;
 }
+/* QueMusic marks a section with a short blue bar on the left. */
 .section-title {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 700;
   letter-spacing: -0.012em;
-  margin: 30px 0 12px;
+  margin: 30px 0 14px;
+}
+.section-title::before {
+  content: '';
+  width: 3.5px;
+  height: 17px;
+  border-radius: 2px;
+  background: var(--accent);
+  flex: none;
 }
 .section-title .more {
   color: var(--text-3);
@@ -180,66 +332,82 @@ img {
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 26px 20px;
 }
+/* Pill actions, QueMusic style: fully rounded, blue fill, medium weight. */
 .pill-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 16px;
-  border-radius: 7px;
+  height: 34px;
+  padding: 0 20px;
+  border-radius: 999px;
   background: var(--accent);
   color: #fff;
   font-weight: 600;
   font-size: 13px;
-  transition: background 0.15s;
+  transition: background 0.15s, transform 0.15s var(--ease-spring);
 }
 .pill-btn:hover {
   background: var(--accent-hover);
 }
 .pill-btn:active {
-  filter: brightness(0.92);
+  transform: scale(0.97);
 }
 .pill-btn.ghost {
   background: var(--fill);
   color: var(--accent);
 }
 .pill-btn.ghost:hover {
-  background: var(--fill-strong);
+  background: var(--accent-soft);
 }
 .pill-btn.small {
-  height: 26px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 14px;
   font-size: 12px;
 }
+/* Light-weight secondary button with a hairline border (筛选/排序 chips). */
 .chip {
-  height: 26px;
-  padding: 0 12px;
-  border-radius: 13px;
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 999px;
   background: var(--fill);
-  color: var(--text);
+  color: var(--text-2);
   font-size: 12.5px;
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
 }
 .chip:hover {
   background: var(--fill-strong);
+  color: var(--text);
 }
 .chip.on {
-  background: var(--text);
-  color: var(--bg);
+  background: var(--accent);
+  color: #fff;
+}
+.chip.on:hover {
+  background: var(--accent-hover);
+  color: #fff;
+}
+.card {
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
 }
 .text-input {
-  height: 30px;
-  border-radius: 7px;
+  height: 32px;
+  border-radius: 999px;
   border: 0;
   outline: none;
-  padding: 0 10px;
+  padding: 0 14px;
   background: var(--fill);
   user-select: text;
 }
 .text-input:focus {
+  background: var(--bg-elev);
   box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent);
 }
 .empty {
@@ -277,6 +445,43 @@ img {
     transform: rotate(360deg);
   }
 }
+/* Slim range control, matching QueMusic's hairline sliders. */
+input[type='range'].slider {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 168px;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+input[type='range'].slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--fill-strong);
+}
+input[type='range'].slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 1px 4px rgba(16, 24, 40, 0.3);
+}
+input[type='range'].slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--fill-strong);
+}
+input[type='range'].slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -285,3 +490,7 @@ img {
     transition-duration: 0.001ms !important;
   }
 }
+
+
+
+

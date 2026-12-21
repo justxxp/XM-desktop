@@ -2,6 +2,7 @@
 
 pub mod audiocache;
 pub mod download;
+pub mod local;
 mod tag;
 mod store;
 mod userapi;
@@ -20,11 +21,11 @@ pub use store::Store;
 pub use userapi::UserApis;
 
 pub const SOURCES: [&str; 5] = ["kw", "kg", "tx", "wy", "mg"];
-/// Per quality on the preferred source (unchanged from the single-source days;
-/// some scripts take ~15 s to answer for QQ).
-const PRIMARY_TIMEOUT: Duration = Duration::from_secs(30);
+/// Per quality on the preferred source. Some scripts take ~15 s to answer for QQ,
+/// so 20 s leaves room without letting a dead source hold playback for long.
+const PRIMARY_TIMEOUT: Duration = Duration::from_secs(20);
 /// For each other source, all qualities and the link check together.
-const FALLBACK_BUDGET: Duration = Duration::from_secs(20);
+const FALLBACK_BUDGET: Duration = Duration::from_secs(15);
 
 struct Pick {
     url: String,
@@ -332,6 +333,12 @@ impl Service {
                 self.userapis.activate(id.as_deref()).await;
                 to_json(self.userapis.status())
             }
+            "userApiSetEnabled" => {
+                let id: String = arg(&args, "id")?;
+                let enabled: bool = arg(&args, "enabled")?;
+                self.userapis.set_enabled(&id, enabled).await?;
+                to_json(self.userapis.status())
+            }
             "audioCached" => {
                 let song_id: String = arg(&args, "songId")?;
                 let quality: String = arg_or(&args, "quality", "320k".to_string());
@@ -423,6 +430,23 @@ impl Service {
                 Ok(json!({ "ok": self.downloads.remove(&id) }))
             }
             "downloadClear" => Ok(json!({ "removed": self.downloads.clear_finished() })),
+            "localDirs" => {
+                let music = local::music_dir();
+                let dl = self.downloads.dir();
+                Ok(json!({
+                    "music": music.to_string_lossy(),
+                    "musicExists": music.is_dir(),
+                    "download": dl.to_string_lossy(),
+                    "downloadExists": dl.is_dir(),
+                }))
+            }
+            "localScan" => {
+                let dirs: Vec<String> = arg_or(&args, "dirs", Vec::new());
+                if dirs.is_empty() {
+                    bail!("还没有选择文件夹");
+                }
+                Ok(local::scan(&dirs))
+            }
             "downloadOpenDir" => {
                 let dir = self.downloads.dir();
                 std::fs::create_dir_all(&dir)?;
@@ -524,7 +548,7 @@ impl Service {
         let ids = self.userapis.ranked_ids(&info.source);
         let Some((first, rest)) = ids.split_first() else {
             if self.userapis.loaded() == 0 {
-                bail!("还没有可用的自定义源。到「设置 → 自定义源」导入一个洛雪音乐自定义源脚本后再播放。");
+                bail!("还没有启用中的自定义源。到「设置 → 自定义源」导入并启用一个洛雪音乐自定义源脚本后再播放。");
             }
             bail!("已导入的自定义源都不支持这个平台");
         };
@@ -619,6 +643,12 @@ impl Service {
     /// Serves a cached audio file (Range requests supported so the player can seek).
     pub async fn audio_http(&self, key: &str, range: Option<&str>, head: bool) -> Result<AudioBody> {
         self.audio.serve(key, range, head).await
+    }
+
+    /// Serves a local audio file (the `lxfile` scheme), with byte ranges so the
+    /// player can seek inside long FLACs without reading them whole.
+    pub async fn file_http(&self, path: &str, range: Option<&str>, head: bool) -> Result<AudioBody> {
+        local::file_http(path, range, head).await
     }
 
     /// Rewrites a cover URL to about `px` when its platform's CDN can size it.

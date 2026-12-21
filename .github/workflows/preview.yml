@@ -1,0 +1,61 @@
+# 预览版构建：只出 Windows x64 的 NSIS 安装包，发布成 pre-release。
+#
+# 推到 preview/** 分支即触发；也可以在 Actions 页面手动跑。
+# 和 build.yml 的区别：那个只在打 v* tag 时发正式版（releaseDraft），
+# 这个每次都发一个 prerelease，tag 固定为 preview-<版本号>，
+# 同版本重复构建会更新同一个 release 的安装包，不会堆一堆 tag。
+name: Preview build (Windows x64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['preview/**']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend build
+        run: npm run build
+
+      # 类型错误先挡一道，别把红叉留到打包阶段
+      - name: Typecheck
+        run: npm run typecheck
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: preview-__VERSION__
+          releaseName: 'XM 预览版 v__VERSION__'
+          releaseBody: |
+            UI 改版的预览版，**不是**正式版，只提供 Windows x64 的 NSIS 安装包（未签名）。
+
+            安装时 SmartScreen 会提示，点「更多信息 → 仍要运行」。需要 WebView2（Windows 10/11 一般自带）。
+
+            本软件不提供音乐资源，播放需在「设置 → 自定义源」导入洛雪音乐自定义源脚本。
+          releaseDraft: false
+          prerelease: true
+          args: '--bundles nsis'

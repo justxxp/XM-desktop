@@ -8,7 +8,9 @@ import { SOURCE_NAMES } from '../lib/types'
 import { createPlaylist, deletePlaylist, findList, library, renamePlaylist } from '../stores/library'
 import { playList, shufflePlay, addToQueue } from '../stores/player'
 import { confirmDialog, openMenu, toast } from '../stores/ui'
+import type { MenuItem } from '../stores/ui'
 import { addDownloads } from '../stores/download'
+import { exportPlaylist } from '../lib/lxmc'
 import { settings } from '../stores/settings'
 import Cover from '../components/Cover.vue'
 import Icon from '../components/Icon.vue'
@@ -135,8 +137,18 @@ function finishRename() {
   if (props.id) renamePlaylist(props.id, newName.value)
   renaming.value = false
 }
+async function doExport() {
+  if (!songs.value.length) return
+  try {
+    const ext = await exportPlaylist(title.value, songs.value, local.value?.id)
+    toast(`已导出「${title.value}」· ${songs.value.length} 首（.${ext}）`)
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), 'error', 4000)
+  }
+}
+
 function more(e: MouseEvent) {
-  const items = [{ label: '全部添加到待播清单', action: () => addToQueue(songs.value) }]
+  const items: MenuItem[] = [{ label: '全部添加到待播清单', action: () => addToQueue(songs.value) }]
   if (!local.value) items.push({ label: '收藏为我的播放列表', action: saveToLibrary })
   if (props.kind === 'list') {
     items.push({ label: '重命名', action: () => void startRename() })
@@ -150,6 +162,8 @@ function more(e: MouseEvent) {
     })
   }
   if (props.kind === 'recent') items.push({ label: '清空最近播放', action: () => (library.recent = []) })
+  items.push({ divider: true, label: '' })
+  items.push({ label: '导出歌单（.lxmc）', action: () => void doExport(), disabled: !songs.value.length })
   openMenu(e, items)
 }
 
@@ -229,13 +243,13 @@ onBeforeUnmount(() => io?.disconnect())
   color: #fff;
 }
 .special.liked {
-  background: linear-gradient(140deg, #ff7a8a, #fa2d48 55%, #b9145a);
+  background: linear-gradient(140deg, #6ba4ff, var(--accent) 55%, #1b4bb8);
 }
 .special.recent {
-  background: linear-gradient(140deg, #7aa7ff, #4c5cf0 60%, #3a2fb0);
+  background: linear-gradient(140deg, #8ec5ff, #3f7bea 60%, #21458f);
 }
 .special.list {
-  background: linear-gradient(140deg, #b7b7c2, #6f6f7d);
+  background: linear-gradient(140deg, #cfd6e2, #8b93a5);
 }
 .mosaic {
   display: grid;

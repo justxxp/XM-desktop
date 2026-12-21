@@ -19,4 +19,10 @@ lx-core.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 rfd = "0.15"
+# 单实例：第二次点快捷方式时不再开新进程，而是把已有窗口拉到前台
+tauri-plugin-single-instance = "2"
+
+# 任务栏缩略图上的上一首 / 播放暂停 / 下一首（仅 Windows）
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-thumbar = "0.3"
 

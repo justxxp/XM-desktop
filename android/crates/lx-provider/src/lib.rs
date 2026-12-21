@@ -961,7 +961,7 @@ impl MusicProvider for LxProvider {
             }
             None => Album {
                 id: String::new(),
-                title: "LXAM".to_owned(),
+                title: "XM".to_owned(),
                 artist: ArtistSummary { id: String::new(), name: "洛雪音源".to_owned() },
                 artwork: Artwork { src: String::new(), alt: String::new(), dominant_color: String::new(), variants: Vec::new() },
                 release_year: 0,

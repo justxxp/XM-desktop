@@ -20,6 +20,8 @@ export interface MusicMeta {
   lrcUrl?: string
   mrcUrl?: string
   trcUrl?: string
+  /** 本地文件：绝对路径（仅 source === 'local' 的曲目会有） */
+  localPath?: string
 }
 
 export interface MusicInfo {
@@ -54,6 +56,8 @@ export interface UserApiInfo { id: string; name: string; description: string; ve
 export interface ScriptStatus {
   id: string
   status: 'none' | 'ok' | 'error' | string
+  /** 开关状态：关掉的源不加载 runtime，也不参与取链 */
+  enabled?: boolean
   message: string | null
   ok: number
   fail: number

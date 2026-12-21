@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_FILE: u64 = 300 * 1024 * 1024;
 const MIN_FILE: u64 = 8 * 1024;
-const RANGE_SLICE: u64 = 2 * 1024 * 1024;
+pub(crate) const RANGE_SLICE: u64 = 2 * 1024 * 1024;
 const QUALITY_ORDER: [&str; 4] = ["flac24bit", "flac", "320k", "128k"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

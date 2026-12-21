@@ -16,6 +16,7 @@ const P: Record<string, string> = {
   lyrics: '<path d="M6 4.8h12a2.6 2.6 0 0 1 2.6 2.6v7.2a2.6 2.6 0 0 1-2.6 2.6h-6.3l-4.4 3.3v-3.3H6a2.6 2.6 0 0 1-2.6-2.6V7.4A2.6 2.6 0 0 1 6 4.8z"/><path fill="currentColor" stroke="none" d="M8.2 9.2h2.4v2.5c0 1.3-.6 2.2-1.8 2.6l-.4-.8c.6-.3.9-.7 1-1.3H8.2zm5.2 0h2.4v2.5c0 1.3-.6 2.2-1.8 2.6l-.4-.8c.6-.3.9-.7 1-1.3h-1.2z"/>',
   queue: '<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle fill="currentColor" stroke="none" cx="4.6" cy="6.5" r="1.3"/><circle fill="currentColor" stroke="none" cx="4.6" cy="12" r="1.3"/><circle fill="currentColor" stroke="none" cx="4.6" cy="17.5" r="1.3"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.3"/><path d="m15.2 15.2 5 5"/>',
+  sidebar: '<rect x="3.2" y="4.4" width="17.6" height="15.2" rx="3.2"/><path d="M9.4 4.9v14.2" />',
   home: '<path d="M4 10.6 12 4.2l8 6.4v8.2a1.2 1.2 0 0 1-1.2 1.2H15v-5.6H9v5.6H5.2A1.2 1.2 0 0 1 4 18.8z"/>',
   grid: '<rect x="4" y="4" width="6.8" height="6.8" rx="1.8"/><rect x="13.2" y="4" width="6.8" height="6.8" rx="1.8"/><rect x="4" y="13.2" width="6.8" height="6.8" rx="1.8"/><rect x="13.2" y="13.2" width="6.8" height="6.8" rx="1.8"/>',
   chart: '<path d="M5 20v-7M10 20V5M15 20v-9.5M20 20v-5"/>',
@@ -24,6 +25,8 @@ const P: Record<string, string> = {
   heartFill: '<path fill="currentColor" d="M12 19.6s-7.6-4.5-7.6-10a4.3 4.3 0 0 1 7.6-2.8 4.3 4.3 0 0 1 7.6 2.8c0 5.5-7.6 10-7.6 10z"/>',
   playlist: '<path d="M4 6.5h11M4 11h11M4 15.5h6"/><path d="M18.5 9v7.6"/><circle cx="16.4" cy="17" r="2.1"/><path d="M18.5 9c1 .2 1.8.8 2.3 1.6"/>',
   gear: '<circle cx="12" cy="12" r="7" stroke-width="3" stroke-dasharray="2.6 2.9"/><circle cx="12" cy="12" r="5.4"/><circle cx="12" cy="12" r="2"/>',
+  /* 方框 + 笔：播放页的「歌词设置」 */
+  edit: '<rect x="3.2" y="3.6" width="10.4" height="10.4" rx="2.2"/><path d="m13.6 19.2 5.6-5.6 1.9 1.9-5.6 5.6-2.4.5z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   check: '<path d="m5 12.5 4.2 4.2L19 7"/>',

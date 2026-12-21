@@ -1,153 +1,166 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { nativeLights, platform } from '../lib/api'
-import { tipSearchAll } from '../lib/aggregate'
-import { debounce } from '../lib/format'
 import { createPlaylist, library } from '../stores/library'
-import { settings, pushHistory } from '../stores/settings'
-import { userApiLabel, userApiState } from '../stores/userapi'
-import { activeCount, dl, refreshDownloads, startPolling } from '../stores/download'
+import { importPlaylist } from '../lib/lxmc'
+import { openMenu, toast } from '../stores/ui'
+import { settings } from '../stores/settings'
+import { activeCount, refreshDownloads, startPolling } from '../stores/download'
 import Icon from './Icon.vue'
 import TrafficLights from './TrafficLights.vue'
 
 const router = useRouter()
 const route = useRoute()
-const q = ref('')
-const tips = ref<string[]>([])
-const focused = ref(false)
-const tipIdx = ref(-1)
-const input = ref<HTMLInputElement>()
 // macOS draws native lights here; Windows gets a wordmark and caption buttons on the right.
 const showLights = !nativeLights && platform !== 'windows'
 
-const loadTips = debounce(async (text: string) => {
-  if (!text.trim()) return (tips.value = [])
-  try {
-    const list = await tipSearchAll(text)
-    if (q.value === text) tips.value = list.slice(0, 8)
-  } catch {
-    tips.value = []
-  }
-}, 180)
-
-function onInput() {
-  tipIdx.value = -1
-  loadTips(q.value)
-}
-function onBlur() {
-  setTimeout(() => (focused.value = false), 120)
-}
-function go(text = q.value) {
-  text = text.trim()
-  if (!text) return
-  q.value = text
-  tips.value = []
-  pushHistory(text)
-  input.value?.blur()
-  router.push({ path: '/search', query: { q: text } })
-}
-function key(e: KeyboardEvent) {
-  if (e.key === 'ArrowDown') {
-    tipIdx.value = Math.min(tips.value.length - 1, tipIdx.value + 1)
-    e.preventDefault()
-  } else if (e.key === 'ArrowUp') {
-    tipIdx.value = Math.max(-1, tipIdx.value - 1)
-    e.preventDefault()
-  } else if (e.key === 'Enter') {
-    go(tipIdx.value >= 0 ? tips.value[tipIdx.value] : q.value)
-  } else if (e.key === 'Escape') {
-    input.value?.blur()
-  }
-}
 function newList() {
   const l = createPlaylist(`新建播放列表 ${library.playlists.length + 1}`)
   router.push(`/library/list/${l.id}?rename=1`)
 }
+
+// 「+」不再直接建空列表：先给个菜单，可以新建，也可以从洛雪 .lxmc / .json 导入
+const fileInput = ref<HTMLInputElement>()
+function addMenu(e: MouseEvent) {
+  openMenu(e, [
+    { label: '新建播放列表', action: newList },
+    { label: '导入歌单…', action: () => fileInput.value?.click() },
+  ])
+}
+async function onPickFile(e: Event) {
+  const el = e.target as HTMLInputElement
+  const f = el.files?.[0]
+  if (!f) return
+  try {
+    const { name, list } = await importPlaylist(f)
+    const l = createPlaylist(name, list)
+    toast(`已导入「${l.name}」· ${list.length} 首`)
+    router.push(`/library/list/${l.id}`)
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error', 4000)
+  } finally {
+    el.value = ''
+  }
+}
 const active = (p: string) => computed(() => route.path === p)
 const isHome = active('/')
+
+// 侧栏宽度：拖右侧手柄实时改，窄到阈值以下自动收成只剩图标
+const MIN_W = 72
+const EXPANDED_W = 208
+const MAX_W = 320
+// 参考 QueMusic（Options.barWidth: isSmall ? 74 : 210，动画 120ms OutCubic）：
+// 只有真拖到很窄才切成图标态，别"还没想收就被收掉"。
+const COLLAPSE_AT = 120
+const SNAP_OPEN_AT = 150
+const width = ref(settings.sidebarWidth || 236)
+const dragging = ref(false)
+const lastExpanded = ref(width.value >= COLLAPSE_AT ? width.value : EXPANDED_W)
+const collapsed = computed(() => width.value < COLLAPSE_AT)
+
+watch(width, w => {
+  if (w >= COLLAPSE_AT) lastExpanded.value = w
+  settings.sidebarWidth = w
+})
+// 外部（比如设置里恢复默认）改了宽度也要跟上
+watch(
+  () => settings.sidebarWidth,
+  w => {
+    if (w && w !== width.value) width.value = w
+  },
+)
+
+function setWidth(w: number) {
+  width.value = Math.round(Math.min(MAX_W, Math.max(MIN_W, w)))
+}
+
+function startDrag(e: PointerEvent) {
+  e.preventDefault()
+  const el = e.currentTarget as HTMLElement
+  const startX = e.clientX
+  const startW = width.value
+  dragging.value = true
+  el.setPointerCapture(e.pointerId)
+  const move = (ev: PointerEvent) => setWidth(startW + ev.clientX - startX)
+  const up = () => {
+    dragging.value = false
+    // 松手吸附：比收起阈值还窄才真的收；卡在中间这段（放不下完整文字）弹回展开宽度
+    if (width.value < COLLAPSE_AT) setWidth(MIN_W)
+    else if (width.value < SNAP_OPEN_AT) setWidth(EXPANDED_W)
+    el.removeEventListener('pointermove', move)
+    el.removeEventListener('pointerup', up)
+    el.removeEventListener('pointercancel', up)
+  }
+  el.addEventListener('pointermove', move)
+  el.addEventListener('pointerup', up)
+  el.addEventListener('pointercancel', up)
+}
+
+/** 双击手柄也走同一条路：改 settings.sidebarWidth，顶栏那颗按钮读的是同一个值 */
+function toggleCollapse() {
+  setWidth(collapsed.value ? lastExpanded.value : MIN_W)
+}
 
 onMounted(() => {
   // The sidebar is always mounted, so it hosts the download poll.
   void refreshDownloads()
   startPolling()
-  window.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-      e.preventDefault()
-      input.value?.focus()
-      input.value?.select()
-    }
-  })
 })
-defineExpose({ focus: () => input.value?.focus() })
 </script>
 
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" :class="{ collapsed, dragging }" :style="{ width: width + 'px' }">
     <div class="top" data-tauri-drag-region>
-      <TrafficLights v-if="showLights" />
-      <div v-else-if="platform === 'windows'" class="brand" data-tauri-drag-region>
-        <img src="/app-icon.png" alt="" data-tauri-drag-region />洛雪音乐
-      </div>
-    </div>
-
-    <div class="search" :class="{ focused }">
-      <Icon name="search" :size="14" :stroke="2" />
-      <input
-        ref="input"
-        v-model="q"
-        placeholder="搜索"
-        spellcheck="false"
-        @input="onInput"
-        @keydown="key"
-        @focus="focused = true"
-        @blur="onBlur"
-      />
-      <button v-if="q" class="clear" @mousedown.prevent="q = ''; tips = []"><Icon name="x" :size="10" :stroke="2.6" /></button>
-      <div v-if="focused && (tips.length || (!q && settings.searchHistory.length))" class="tips">
-        <template v-if="tips.length">
-          <button v-for="(t, i) in tips" :key="t" :class="{ on: i === tipIdx }" @mousedown.prevent="go(t)">
-            <Icon name="search" :size="12" /> <span class="ellipsis">{{ t }}</span>
-          </button>
-        </template>
-        <template v-else>
-          <div class="tips-head">最近搜索</div>
-          <button v-for="t in settings.searchHistory.slice(0, 6)" :key="t" @mousedown.prevent="go(t)">
-            <Icon name="clock" :size="12" /> <span class="ellipsis">{{ t }}</span>
-          </button>
-        </template>
+      <TrafficLights v-if="showLights && !collapsed" />
+      <div class="brand" data-tauri-drag-region>
+        <img src="/app-icon.png" alt="" data-tauri-drag-region />
+        <span class="brand-name" data-tauri-drag-region>XM</span>
       </div>
     </div>
 
     <nav class="nav">
-      <RouterLink to="/" class="item" :class="{ on: isHome }"><Icon name="home" />主页</RouterLink>
-      <RouterLink to="/browse" class="item" active-class="on"><Icon name="grid" />歌单广场</RouterLink>
-      <RouterLink to="/charts" class="item" active-class="on"><Icon name="chart" />排行榜</RouterLink>
+      <RouterLink to="/" class="item" :class="{ on: isHome }"><Icon name="home" /><span class="txt">主页</span></RouterLink>
+      <RouterLink
+        :to="{ path: '/browse' }"
+        class="item"
+        :class="{ on: route.path === '/browse' || route.path === '/charts' }"
+      >
+        <Icon name="grid" /><span class="txt">分类</span>
+      </RouterLink>
+      <RouterLink to="/settings" class="item" :class="{ on: route.path === '/settings' }" title="设置">
+        <Icon name="gear" /><span class="txt">设置</span>
+      </RouterLink>
+      <div class="group"><span>资料库</span></div>
+      <RouterLink to="/library/liked" class="item" active-class="on"><Icon name="heart" /><span class="txt">喜欢</span></RouterLink>
+      <RouterLink to="/library/local" class="item" active-class="on"><Icon name="folder" /><span class="txt">本地</span></RouterLink>
       <RouterLink to="/downloads" class="item" active-class="on">
-        <Icon name="download" />下载
+        <Icon name="download" /><span class="txt">下载</span>
         <span v-if="activeCount()" class="badge">{{ activeCount() }}</span>
       </RouterLink>
 
-      <div class="group">资料库</div>
-      <RouterLink to="/library/recent" class="item" active-class="on"><Icon name="clock" />最近播放</RouterLink>
-      <RouterLink to="/library/liked" class="item" active-class="on"><Icon name="heart" />我喜欢的音乐</RouterLink>
-
       <div class="group">
-        播放列表
-        <button class="add" title="新建播放列表" @click="newList"><Icon name="plus" :size="13" :stroke="2" /></button>
+        <span>播放列表</span>
+        <button class="add" title="新建或导入歌单" @click="addMenu"><Icon name="plus" :size="13" :stroke="2" /></button>
       </div>
-      <RouterLink v-for="l in library.playlists" :key="l.id" :to="`/library/list/${l.id}`" class="item" active-class="on">
-        <Icon name="playlist" /><span class="ellipsis">{{ l.name }}</span>
+      <RouterLink to="/library/recent" class="item" active-class="on"><Icon name="clock" /><span class="txt">最近播放</span></RouterLink>
+      <RouterLink
+        v-for="l in library.playlists"
+        :key="l.id"
+        :to="`/library/list/${l.id}`"
+        class="item"
+        active-class="on"
+        :title="l.name"
+      >
+        <Icon name="playlist" /><span class="txt ellipsis">{{ l.name }}</span>
       </RouterLink>
-      <button v-if="!library.playlists.length" class="item ghost" @click="newList"><Icon name="plus" />新建播放列表</button>
+      <button v-if="!library.playlists.length" class="item ghost" title="新建播放列表" @click="newList">
+        <Icon name="plus" /><span class="txt">新建播放列表</span>
+      </button>
     </nav>
-
-    <div class="bottom">
-      <RouterLink to="/settings" class="item" active-class="on">
-        <Icon name="gear" />设置
-        <span class="dot" :class="userApiState.status.status" :title="userApiLabel" />
-      </RouterLink>
-    </div>
+    <input ref="fileInput" class="pick" type="file" accept=".lxmc,.json,application/gzip,application/json" @change="onPickFile" />
+    <!-- 右侧拖拽手柄：左右拖改宽度，双击展开/收起 -->
+    <div class="resizer" title="拖动调整宽度，双击收起" @pointerdown="startDrag" @dblclick="toggleCollapse" />
   </aside>
 </template>
 
@@ -165,8 +178,12 @@ defineExpose({ focus: () => input.value?.focus() })
   display: grid;
   place-items: center;
 }
+.item.on .badge {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
 .sidebar {
-  width: var(--sidebar-w);
+  position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -174,130 +191,167 @@ defineExpose({ focus: () => input.value?.focus() })
   border-right: 1px solid var(--sep);
   backdrop-filter: saturate(1.6) blur(30px);
   -webkit-backdrop-filter: saturate(1.6) blur(30px);
+  transition: width 0.18s var(--ease-spring);
+}
+.sidebar.dragging {
+  transition: none;
+}
+/* 右边缘的拖拽手柄：平时只有一条分隔线，悬停时亮成主色 */
+.resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 7px;
+  height: 100%;
+  z-index: 12;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: transparent;
+  transition: background 0.15s, width 0.15s;
+}
+.sidebar:hover .resizer::after {
+  background: var(--fill-strong);
+}
+.resizer:hover::after,
+.sidebar.dragging .resizer::after {
+  background: var(--accent);
+  width: 2px;
+}
+/* 收窄态：只剩图标，文字与分组标题让位给一条细分隔线 */
+.sidebar.collapsed .top {
+  padding: 0;
+  justify-content: center;
+}
+.sidebar.collapsed .brand {
+  justify-content: center;
+}
+.sidebar.collapsed .brand-name {
+  display: none;
+}
+.sidebar.collapsed .nav {
+  padding: 2px 9px 12px;
+}
+.sidebar.collapsed .item {
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+  position: relative;
+}
+.sidebar.collapsed .item .txt {
+  display: none;
+}
+/* 收起后图标单独占位，放大 1/3 才不至于在选中色块里显得空 */
+.sidebar.collapsed .item :deep(.icon) {
+  width: 26px;
+  height: 26px;
+  stroke-width: 2;
+}
+.sidebar.collapsed .item.ghost span {
+  display: none;
+}
+.sidebar.collapsed .group {
+  justify-content: center;
+  padding: 0;
+  margin: 14px 0 8px;
+}
+.sidebar.collapsed .group span,
+.sidebar.collapsed .group .add {
+  display: none;
+}
+.sidebar.collapsed .group::before {
+  content: '';
+  width: 18px;
+  height: 1px;
+  border-radius: 1px;
+  background: var(--sep);
+}
+.sidebar.collapsed .badge {
+  position: absolute;
+  top: 1px;
+  right: 5px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  font-size: 9px;
+  box-shadow: 0 0 0 1.5px var(--sidebar);
 }
 .top {
-  height: 52px;
+  height: 56px;
   flex: none;
   display: flex;
   align-items: center;
-  padding: 0 18px;
+  gap: 10px;
+  padding: 0 16px;
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  min-width: 0;
+  font-size: 14px;
   font-weight: 700;
-  color: var(--text-2);
+  color: var(--text);
+  letter-spacing: -0.01em;
 }
 .brand img {
-  width: 20px;
-  height: 20px;
-}
-.search {
-  position: relative;
-  margin: 0 12px 10px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  border-radius: 8px;
-  background: var(--fill);
-  color: var(--text-2);
-  transition: box-shadow 0.15s;
-}
-.search.focused {
-  box-shadow: 0 0 0 3.5px var(--accent-soft), 0 0 0 1px var(--accent);
-  background: var(--bg-elev);
-}
-.search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: none;
-  font-size: 13px;
-  color: var(--text);
-  user-select: text;
-}
-.search input::placeholder {
-  color: var(--text-3);
-}
-.clear {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--text-3);
-  color: var(--bg);
-}
-.tips {
-  position: absolute;
-  top: 36px;
-  left: 0;
-  right: 0;
-  z-index: 50;
-  padding: 5px;
-  border-radius: 10px;
-  background: var(--bg-elev);
-  box-shadow: var(--shadow-pop);
-}
-.tips-head {
-  padding: 4px 8px 2px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-3);
-}
-.tips button {
-  width: 100%;
-  height: 28px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
+  width: 22px;
+  height: 22px;
   border-radius: 6px;
-  color: var(--text);
-  text-align: left;
 }
-.tips button :deep(.icon) {
-  color: var(--text-3);
+.brand-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.tips button:hover,
-.tips button.on {
-  background: var(--accent);
-  color: #fff;
-}
-.tips button:hover :deep(.icon),
-.tips button.on :deep(.icon) {
-  color: #fff;
-}
+/* 设置和「主页」「分类」同级，排在它们下面 */
+
 .nav {
   flex: 1;
   overflow-y: auto;
-  padding: 0 10px 12px;
+  padding: 2px 12px 12px;
 }
 .item {
-  height: 30px;
+  height: 34px;
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 0 9px;
-  border-radius: 7px;
-  font-size: 13px;
+  gap: 10px;
+  padding: 0 11px;
+  border-radius: 10px;
+  font-size: 13.5px;
   color: var(--text);
   text-align: left;
+  margin-bottom: 1px;
+  transition: background 0.14s, color 0.14s;
 }
 .item :deep(.icon) {
-  color: var(--accent);
+  color: var(--text-2);
+  flex: none;
+  transition: color 0.14s;
 }
 .item:hover {
   background: var(--fill);
 }
+/* Selected = solid accent pill, white label (QueMusic's nav signature). */
 .item.on {
-  background: var(--fill-strong);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.item.on :deep(.icon) {
+  color: #fff;
+}
+.item.on:hover {
+  background: var(--accent-hover);
 }
 .item.ghost {
   color: var(--text-2);
@@ -306,16 +360,17 @@ defineExpose({ focus: () => input.value?.focus() })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 18px 0 4px;
-  padding: 0 9px;
-  font-size: 11px;
+  margin: 18px 0 6px;
+  padding: 0 11px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--text-3);
+  letter-spacing: 0.01em;
 }
 .add {
   width: 20px;
   height: 20px;
-  border-radius: 5px;
+  border-radius: 6px;
   display: grid;
   place-items: center;
   color: var(--text-2);
@@ -327,24 +382,7 @@ defineExpose({ focus: () => input.value?.focus() })
 .add:hover {
   background: var(--fill);
 }
-.bottom {
-  padding: 8px 10px 12px;
-  border-top: 1px solid var(--sep);
-}
-.dot {
-  margin-left: auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-3);
-}
-.dot.ok {
-  background: #30d158;
-}
-.dot.loading {
-  background: #ffd60a;
-}
-.dot.error {
-  background: #ff453a;
+.pick {
+  display: none;
 }
 </style>

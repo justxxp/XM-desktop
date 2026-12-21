@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, cached, img } from '../lib/api'
 import type { BoardItem, BoardListResult, SongListItem, Source } from '../lib/types'
-import { SOURCE_NAMES } from '../lib/types'
+import { SOURCES, SOURCE_NAMES } from '../lib/types'
 import { settings } from '../stores/settings'
 import { library } from '../stores/library'
 import { playList, playSong } from '../stores/player'
@@ -11,8 +11,11 @@ import { toast } from '../stores/ui'
 import Tile from '../components/Tile.vue'
 import Icon from '../components/Icon.vue'
 import Cover from '../components/Cover.vue'
+import Segmented from '../components/Segmented.vue'
 
 const router = useRouter()
+// 平台选择：与「分类」页同一套平铺灰胶囊
+const sourceOptions = SOURCES.map(s => ({ value: s, label: SOURCE_NAMES[s] }))
 const boards = ref<BoardItem[]>([])
 const heroes = ref<{ board: BoardItem; data: BoardListResult | null }[]>([])
 const lists = ref<SongListItem[]>([])
@@ -72,15 +75,16 @@ async function playSongList(l: SongListItem) {
 
 <template>
   <div class="page">
-    <div class="hello">{{ greeting }}</div>
-    <h1 class="page-title">主页</h1>
+    <div class="head-row">
+      <h1 class="page-title">{{ greeting }}</h1>
+      <Segmented :model-value="settings.source" :options="sourceOptions" @update:model-value="v => (settings.source = v)" />
+    </div>
 
     <div v-if="error" class="empty"><b>暂时连不上{{ SOURCE_NAMES[settings.source] }}</b>{{ error }}</div>
 
     <section class="heroes">
       <template v-if="heroes.length">
         <div v-for="h in heroes" :key="h.board.id" class="hero" @click="router.push(`/chart/${settings.source}/${h.board.bangid}`)">
-          <div class="hero-bg" :style="heroCover(h) ? { backgroundImage: `url(${img(heroCover(h), settings.source, 300)})` } : {}" />
           <div class="hero-in">
             <div class="kicker">排行榜 · {{ SOURCE_NAMES[settings.source] }}</div>
             <div class="hero-title">{{ h.board.name }}</div>
@@ -88,9 +92,9 @@ async function playSongList(l: SongListItem) {
               <li v-for="(s, k) in h.data.list.slice(0, 3)" :key="s.id"><b>{{ k + 1 }}</b><span class="ellipsis">{{ s.name }} <i>— {{ s.singer }}</i></span></li>
             </ol>
             <div v-else class="top3 ph"><span class="skeleton" /><span class="skeleton" /><span class="skeleton" /></div>
+            <button class="hero-play" title="播放" @click.stop="playBoard(h.board)"><Icon name="play" :size="14" />去听歌</button>
           </div>
-          <Cover class="hero-art" :src="heroCover(h)" :source="settings.source" :px="300" :radius="8" />
-          <button class="hero-play" title="播放" @click.stop="playBoard(h.board)"><Icon name="play" :size="18" /></button>
+          <Cover class="hero-art" :src="heroCover(h)" :source="settings.source" :px="300" :radius="14" />
         </div>
       </template>
       <template v-else-if="loading">
@@ -158,61 +162,59 @@ async function playSongList(l: SongListItem) {
 </template>
 
 <style scoped>
-.hello {
+.head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin-top: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-2);
 }
-.page-title {
-  margin-top: 0;
+.head-row .page-title {
+  margin: 0;
 }
 .heroes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
+  gap: 18px;
+  margin-top: 18px;
 }
+/* QueMusic's "每日推荐" card: pale blue gradient, dark type, floating artwork. */
 .hero {
   position: relative;
   aspect-ratio: 16 / 10;
-  border-radius: 12px;
+  border-radius: 18px;
   overflow: hidden;
-  color: #fff;
-  box-shadow: var(--shadow-art);
+  color: var(--text);
+  background: linear-gradient(118deg, var(--accent-wash) 0%, var(--bg) 62%, var(--accent-wash) 100%);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--shadow-card);
   isolation: isolate;
-  transition: transform 0.4s var(--ease-spring);
+  transition: transform 0.4s var(--ease-spring), box-shadow 0.3s;
 }
 .hero:hover {
-  transform: translateY(-2px);
-}
-.hero-bg {
-  position: absolute;
-  inset: -40px;
-  z-index: -1;
-  background: linear-gradient(135deg, #7a3e5a, #2b2d4f) center / cover;
-  filter: blur(28px) saturate(1.7) brightness(0.72);
-  transform: scale(1.2);
+  transform: translateY(-3px);
+  box-shadow: 0 12px 30px rgba(16, 24, 40, 0.1);
 }
 .hero-in {
   position: absolute;
-  inset: 18px 18px 18px 18px;
-  right: 42%;
+  inset: 18px;
+  right: 40%;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
 }
 .kicker {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  opacity: 0.75;
+  letter-spacing: 0.02em;
+  color: var(--accent);
 }
 .hero-title {
   font-family: var(--font-display);
-  font-size: clamp(18px, 1.8vw, 26px);
+  font-size: clamp(17px, 1.7vw, 24px);
   font-weight: 800;
   letter-spacing: -0.02em;
-  line-height: 1.12;
+  line-height: 1.15;
   margin: 4px 0 auto;
 }
 .top3 {
@@ -220,7 +222,8 @@ async function playSongList(l: SongListItem) {
   padding: 0;
   list-style: none;
   font-size: 12px;
-  line-height: 1.65;
+  line-height: 1.7;
+  color: var(--text-2);
 }
 .top3 li {
   display: flex;
@@ -231,11 +234,11 @@ async function playSongList(l: SongListItem) {
   width: 10px;
   flex: none;
   font-weight: 800;
-  opacity: 0.9;
+  color: var(--accent);
 }
 .top3 i {
   font-style: normal;
-  opacity: 0.7;
+  color: var(--text-3);
 }
 .top3.ph {
   display: grid;
@@ -245,40 +248,39 @@ async function playSongList(l: SongListItem) {
 .top3.ph .skeleton {
   height: 10px;
   border-radius: 4px;
-  opacity: 0.4;
+  opacity: 0.6;
 }
 .hero-art {
   position: absolute;
-  right: 18px;
+  right: 16px;
   top: 50%;
-  width: 34%;
-  transform: translateY(-50%) rotate(3deg);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  width: 33%;
+  aspect-ratio: 1;
+  transform: translateY(-50%) rotate(2deg);
+  border: 4px solid var(--bg-elev);
+  border-radius: 16px;
+  box-shadow: 0 12px 26px rgba(16, 24, 40, 0.18);
 }
 .hero-play {
-  position: absolute;
-  left: 16px;
-  bottom: 14px;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: rgba(255, 255, 255, 0.95);
-  color: #111;
-  opacity: 0;
-  transform: scale(0.9);
-  transition: all 0.25s var(--ease-spring);
+  position: relative;
+  margin-top: 10px;
+  height: 31px;
+  padding: 0 15px 0 12px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: background 0.15s, transform 0.2s var(--ease-spring);
 }
-.hero:hover .hero-play {
-  opacity: 1;
-  transform: scale(1);
+.hero-play:hover {
+  background: var(--accent-hover);
 }
-.hero:hover .top3 {
-  opacity: 0;
-}
-.top3 {
-  transition: opacity 0.2s;
+.hero-play:active {
+  transform: scale(0.96);
 }
 .shelf {
   display: grid;

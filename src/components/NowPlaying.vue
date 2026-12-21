@@ -1,112 +1,187 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
+// 播放页（全面参照 CyShineMusic 的 DesktopPlayerView / DesktopVinylStage）：
+// 左边一张大封面 + 它的倒影（底下渐隐），下面是极小的一行字；
+// 播放控制不在这页里重造，直接用底部那条胶囊播放条（和主界面同一个组件）。
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { img, nativeLights, platform } from '../lib/api'
-import { fmtTime } from '../lib/format'
-import { isLiked, toggleLike } from '../stores/library'
-import { current, cycleRepeat, next, player, prev, seek, toggle, toggleShuffle } from '../stores/player'
-import { settings } from '../stores/settings'
-import { songMenu } from '../stores/songMenu'
+import { current, player } from '../stores/player'
 import { ui } from '../stores/ui'
-import { QUALITY_NAMES, SOURCE_NAMES } from '../lib/types'
 import ArtBackground from './ArtBackground.vue'
 import Cover from './Cover.vue'
 import Icon from './Icon.vue'
 import LyricsView from './LyricsView.vue'
-import QueuePanel from './QueuePanel.vue'
-import Slider from './Slider.vue'
+import PlayerBar from './PlayerBar.vue'
+import PlayerPanel from './PlayerPanel.vue'
 import TrafficLights from './TrafficLights.vue'
 import WindowControls from './WindowControls.vue'
 
-const router = useRouter()
-const tab = ref<'lyrics' | 'queue'>('lyrics')
-const scrub = ref<number | null>(null)
-const shown = computed(() => scrub.value ?? player.time)
 const cover = computed(() => player.cover || current.value?.meta.picUrl || '')
 const bgSrc = computed(() => (cover.value && current.value ? img(cover.value, current.value.source, 300) : ''))
 const hasLyrics = computed(() => player.lyric.loading || player.lyric.lines.length > 0)
 const showLights = !nativeLights && platform !== 'windows'
 
-function searchArtist() {
-  if (!current.value) return
-  ui.nowPlaying = false
-  router.push({ path: '/search', query: { q: current.value.singer.split('、')[0] } })
+// ---- 舞台：封面可点（居中 / 回左侧），指针移动时轻微 3D 倾斜 ----
+// 参数照 CyShineMusic 的 desktop_interactive_disc.dart：
+// 最大倾斜 0.135rad(≈7.74°)、视深 0.0011、视差 6px、按下缩放 0.025，
+// 跟踪速率 26（这里换算成"每帧向目标靠 18%"，60fps 下非常接近）。
+const TILT_DEG = (0.135 * 180) / Math.PI
+const PARALLAX = 6
+const PRESS_SCALE = 0.025
+const EASE = 0.18
+const EPS = 0.0004
+
+const centered = ref(false)
+/** 没有歌词时没必要分左右，直接居中。 */
+const stageCentered = computed(() => centered.value || !hasLyrics.value)
+
+const tiltEl = ref<HTMLElement>()
+let raf = 0
+let cur = { x: 0, y: 0, press: 0, scale: 1 }
+let goal = { x: 0, y: 0, press: 0 }
+
+function paint() {
+  const el = tiltEl.value
+  raf = 0
+  if (!el) return
+  const scaleGoal = (player.playing ? 1 : 0.94) * (1 - goal.press * PRESS_SCALE)
+  cur.x += (goal.x - cur.x) * EASE
+  cur.y += (goal.y - cur.y) * EASE
+  cur.press += (goal.press - cur.press) * EASE
+  cur.scale += (scaleGoal - cur.scale) * EASE
+  const near =
+    Math.abs(goal.x - cur.x) < EPS &&
+    Math.abs(goal.y - cur.y) < EPS &&
+    Math.abs(scaleGoal - cur.scale) < EPS
+  if (near) {
+    cur.x = goal.x
+    cur.y = goal.y
+    cur.press = goal.press
+    cur.scale = scaleGoal
+  }
+  el.style.transform =
+    `perspective(900px) translate3d(${(-cur.x * PARALLAX).toFixed(2)}px, ${(-cur.y * PARALLAX).toFixed(2)}px, 0) ` +
+    `rotateX(${(cur.y * TILT_DEG).toFixed(3)}deg) rotateY(${(-cur.x * TILT_DEG).toFixed(3)}deg) ` +
+    `scale(${cur.scale.toFixed(4)})`
+  if (!near) raf = requestAnimationFrame(paint)
 }
+
+function kick() {
+  if (!raf) raf = requestAnimationFrame(paint)
+}
+
+function onMove(e: PointerEvent) {
+  const el = tiltEl.value
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  const nx = (e.clientX - (r.left + r.width / 2)) / (r.width / 2)
+  const ny = (e.clientY - (r.top + r.height / 2)) / (r.height / 2)
+  const d = Math.max(1, Math.hypot(nx, ny))
+  goal.x = nx / d
+  goal.y = ny / d
+  kick()
+}
+
+function onLeave() {
+  goal.x = 0
+  goal.y = 0
+  goal.press = 0
+  kick()
+}
+
+// 点一下封面：居中并藏起歌词；再点回左侧显示歌词
+let down: { x: number; y: number; t: number } | null = null
+function onDown(e: PointerEvent) {
+  goal.press = 1
+  down = { x: e.clientX, y: e.clientY, t: performance.now() }
+  kick()
+}
+function onUp(e: PointerEvent) {
+  goal.press = 0
+  kick()
+  if (!down) return
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y)
+  const quick = performance.now() - down.t < 600
+  down = null
+  if (moved < 8 && quick) centered.value = !centered.value
+}
+function onCancel() {
+  goal.press = 0
+  down = null
+  kick()
+}
+
+watch(
+  () => player.playing,
+  () => kick(),
+)
+
+onBeforeUnmount(() => {
+  if (raf) cancelAnimationFrame(raf)
+  raf = 0
+})
 </script>
 
 <template>
   <Transition name="np">
     <div v-if="ui.nowPlaying" class="np">
       <ArtBackground :src="bgSrc" />
+
       <div class="top" :class="{ 'native-lights': nativeLights, win: platform === 'windows' }" data-tauri-drag-region>
         <TrafficLights v-if="showLights" class="lights" />
-        <button class="round" title="收起" @click="ui.nowPlaying = false"><Icon name="chevronDown" :size="18" :stroke="2.2" /></button>
+        <button class="round" title="收起" @click="ui.nowPlaying = false">
+          <Icon name="chevronDown" :size="18" :stroke="2.2" />
+        </button>
+        <!-- 第三颗：歌词设置（样式照第一颗那颗圆形按钮） -->
+        <button
+          class="round"
+          data-panel-toggle
+          :class="{ on: ui.lyricPanelOpen }"
+          title="歌词设置"
+          @click="ui.lyricPanelOpen = !ui.lyricPanelOpen"
+        >
+          <Icon name="edit" :size="17" :stroke="2" />
+        </button>
         <div class="spacer" data-tauri-drag-region />
-        <div class="tabs">
-          <button :class="{ on: tab === 'lyrics' }" @click="tab = 'lyrics'"><Icon name="lyrics" :size="16" /> 歌词</button>
-          <button :class="{ on: tab === 'queue' }" @click="tab = 'queue'"><Icon name="queue" :size="16" /> 待播清单</button>
-        </div>
         <WindowControls v-if="platform === 'windows'" light class="wc" />
       </div>
 
-      <div v-if="current" class="body" :class="{ single: tab === 'lyrics' && !hasLyrics }">
-        <section class="left">
-          <div class="art" :class="{ paused: !player.playing }">
-            <Cover :src="cover" :source="current.source" :px="800" :radius="12" eager />
-          </div>
-          <div class="info">
-            <div class="txt">
-              <div class="name ellipsis" :title="current.name">{{ current.name }}</div>
-              <button class="artist ellipsis" @click="searchArtist">{{ current.singer }}</button>
+      <div v-if="current" class="body" :class="{ centered: stageCentered }">
+        <!-- 封面舞台：默认在左 25%，点一下滑到正中并藏起歌词，再点回来 -->
+        <div class="stagewrap" :class="{ centered: stageCentered }">
+          <div
+            ref="tiltEl"
+            class="tilt"
+            @pointermove="onMove"
+            @pointerleave="onLeave"
+            @pointerdown="onDown"
+            @pointerup="onUp"
+            @pointercancel="onCancel"
+          >
+            <div class="disc">
+              <Cover :src="cover" :source="current.source" :px="640" :radius="10" eager />
             </div>
-            <button class="round small" :class="{ liked: isLiked(current) }" title="喜欢" @click="toggleLike(current)">
-              <Icon :name="isLiked(current) ? 'heartFill' : 'heart'" :size="16" />
-            </button>
-            <button class="round small" title="更多" @click="songMenu($event, [current], { router })">
-              <Icon name="ellipsis" :size="18" />
-            </button>
+            <div class="mirror" aria-hidden="true">
+              <div class="flip">
+                <Cover :src="cover" :source="current.source" :px="640" :radius="10" eager />
+              </div>
+            </div>
           </div>
-          <Slider
-            light
-            :thick="5"
-            :value="shown"
-            :max="player.duration"
-            :buffered="player.buffered"
-            @input="v => (scrub = v)"
-            @change="v => { seek(v); scrub = null }"
-          />
-          <div class="times">
-            <span>{{ fmtTime(shown) }}</span>
-            <span class="badge">
-              {{ SOURCE_NAMES[current.source] }}<template v-if="player.quality"> · {{ QUALITY_NAMES[player.quality] }}</template><template v-if="player.fallback && player.via"> · {{ player.via }}</template>
-            </span>
-            <span>-{{ fmtTime(Math.max(0, player.duration - shown)) }}</span>
-          </div>
-          <div class="ctrls">
-            <button class="c sm" :class="{ on: settings.shuffle }" title="随机播放" @click="toggleShuffle"><Icon name="shuffle" :size="20" /></button>
-            <button class="c" title="上一首" @click="prev"><Icon name="prev" :size="34" /></button>
-            <button class="c big" @click="toggle">
-              <span v-if="player.loading && !player.playing" class="spin light" />
-              <Icon v-else :name="player.playing ? 'pause' : 'play'" :size="44" />
-            </button>
-            <button class="c" title="下一首" @click="next()"><Icon name="next" :size="34" /></button>
-            <button class="c sm" :class="{ on: settings.repeat !== 'off' }" title="循环" @click="cycleRepeat">
-              <Icon :name="settings.repeat === 'one' ? 'repeat1' : 'repeat'" :size="20" />
-            </button>
-          </div>
-          <div class="vol">
-            <Icon name="volumeLow" :size="16" />
-            <Slider light :thick="5" :value="settings.volume" :max="1" @input="v => (settings.volume = v)" />
-            <Icon name="volume" :size="18" />
-          </div>
-          <div v-if="player.error" class="err">{{ player.error }}</div>
-        </section>
-        <section class="right">
-          <LyricsView v-if="tab === 'lyrics'" light />
-          <QueuePanel v-else light />
+        </div>
+
+        <section class="right" :class="{ off: stageCentered }">
+          <!-- 播放页只放歌词；待播清单走胶囊上的播放列表按钮（半屏浮窗） -->
+          <LyricsView light />
         </section>
       </div>
       <div v-else class="nothing">没有在播放的歌曲</div>
+
+      <!-- 左侧歌词设置浮窗（不挡右边的歌词） -->
+      <PlayerPanel v-if="ui.lyricPanelOpen" />
+
+      <!-- 底部：整条胶囊播放条（同一个组件，深色玻璃覆盖） -->
+      <div class="dockwrap">
+        <PlayerBar />
+      </div>
     </div>
   </Transition>
 </template>
@@ -120,7 +195,7 @@ function searchArtist() {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #222;
+  background: #1c1a20;
 }
 .top {
   position: relative;
@@ -135,7 +210,6 @@ function searchArtist() {
 .lights {
   margin-right: 4px;
 }
-/* Leave room for the native macOS traffic lights. */
 .top.native-lights {
   padding-left: 84px;
 }
@@ -151,6 +225,7 @@ function searchArtist() {
   align-self: stretch;
 }
 .round {
+  flex: none;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -158,188 +233,127 @@ function searchArtist() {
   place-items: center;
   color: rgba(255, 255, 255, 0.9);
   background: rgba(255, 255, 255, 0.12);
+  transition: background 0.12s;
 }
 .round:hover {
   background: rgba(255, 255, 255, 0.2);
 }
-.round.small {
-  width: 30px;
-  height: 30px;
-  flex: none;
-}
-.round.liked {
-  color: #fff;
+.round.on {
   background: rgba(255, 255, 255, 0.28);
-}
-.tabs {
-  display: flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.16);
-}
-.tabs button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 7px;
-  color: rgba(255, 255, 255, 0.75);
-  font-weight: 600;
-}
-.tabs button.on {
-  background: rgba(255, 255, 255, 0.2);
-  color: #fff;
 }
 .body {
   position: relative;
   z-index: 1;
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(300px, 0.9fr) minmax(0, 1.25fr);
-  gap: 5vw;
-  padding: 0 6vw 0 7vw;
 }
-.body.single {
-  grid-template-columns: 1fr;
-  justify-items: center;
+/* 舞台定位：CY 里封面中心在水平 25%，点开歌词后在 50% */
+.stagewrap {
+  position: absolute;
+  top: 50%;
+  left: 25%;
+  width: min(460px, 40vh);
+  transform: translate(-50%, -50%);
+  transition: left 0.55s var(--ease-spring);
+  will-change: left;
 }
-.body.single .right {
-  display: none;
+.stagewrap.centered {
+  left: 50%;
 }
-.left {
-  align-self: center;
-  width: 100%;
-  max-width: min(440px, 56vh);
-  justify-self: center;
-  padding-bottom: 4vh;
+.tilt {
+  transform-style: preserve-3d;
+  transform-origin: 50% 42%;
+  cursor: pointer;
+  touch-action: none;
+  will-change: transform;
 }
-.art {
-  width: 100%;
-  border-radius: 12px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.38), 0 4px 12px rgba(0, 0, 0, 0.2);
-  transition: transform 0.6s var(--ease-spring), box-shadow 0.6s;
+.disc {
+  border-radius: 10px;
+  box-shadow: 0 26px 60px rgba(0, 0, 0, 0.4), 0 4px 14px rgba(0, 0, 0, 0.22);
 }
-.art.paused {
-  transform: scale(0.86);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
-}
-.art :deep(.cover) {
+.disc :deep(.cover) {
   width: 100%;
 }
-.info {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 28px 0 14px;
+/* 倒影：同一张封面绕自身水平中轴翻转，露出 62%（CY reflectionHeight = disc*0.62），
+   间隔 2px，靠渐变淡出；CY 不用模糊，之前的 blur 反而糊了边缘。 */
+.mirror {
+  position: relative;
+  height: 0;
+  padding-bottom: 62%;
+  margin-top: 2px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.62) 0%,
+    rgba(0, 0, 0, 0.34) 28%,
+    rgba(0, 0, 0, 0.12) 62%,
+    rgba(0, 0, 0, 0) 88%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.62) 0%,
+    rgba(0, 0, 0, 0.34) 28%,
+    rgba(0, 0, 0, 0.12) 62%,
+    rgba(0, 0, 0, 0) 88%
+  );
 }
-.txt {
-  flex: 1;
-  min-width: 0;
+.flip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  transform: scaleY(-1);
+  pointer-events: none;
 }
-.name {
-  font-family: var(--font-display);
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+.flip :deep(.cover) {
+  width: 100%;
 }
-.artist {
-  display: block;
-  max-width: 100%;
-  font-size: 18px;
-  color: rgba(255, 255, 255, 0.66);
-  text-align: left;
-}
-.artist:hover {
-  color: #fff;
-  text-decoration: underline;
-}
-.times {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.56);
-}
-.badge {
-  font-size: 10.5px;
-  padding: 1px 7px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.12);
-}
-.ctrls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 18px 4px 22px;
-}
-.c {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  color: #fff;
-  transition: transform 0.15s, background 0.15s;
-}
-.c:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-.c:active {
-  transform: scale(0.9);
-}
-.c.big {
-  width: 72px;
-  height: 72px;
-}
-.c.sm {
-  width: 40px;
-  height: 40px;
-  color: rgba(255, 255, 255, 0.6);
-}
-.c.sm.on {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.18);
-}
-.spin.light {
-  width: 34px;
-  height: 34px;
-  border-width: 3px;
-  border-color: rgba(255, 255, 255, 0.25);
-  border-top-color: #fff;
-}
-.vol {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: rgba(255, 255, 255, 0.7);
-}
-.vol :deep(.slider) {
-  flex: 1;
-}
-.err {
-  margin-top: 14px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  font-size: 12.5px;
-  background: rgba(0, 0, 0, 0.25);
-}
+/* 歌词占右半（CY 是右半），封面居中时淡出 */
 .right {
+  position: absolute;
+  top: 8px;
+  right: 4vw;
+  bottom: 8px;
+  width: 46%;
   min-height: 0;
-  height: 100%;
+  transition: opacity 0.22s ease;
+}
+.right.off {
+  opacity: 0;
+  pointer-events: none;
 }
 .nothing {
   position: relative;
   flex: 1;
   display: grid;
   place-items: center;
-  font-size: 17px;
+  font-size: 15px;
   color: rgba(255, 255, 255, 0.7);
+}
+/* 胶囊在深色页面上换一套变量：白字、白描边的环绕进度、深色玻璃底 */
+.dockwrap {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  --text: #ffffff;
+  --text-2: rgba(255, 255, 255, 0.62);
+  --text-3: rgba(255, 255, 255, 0.5);
+  --sep: rgba(255, 255, 255, 0.16);
+  --fill: rgba(255, 255, 255, 0.12);
+  --fill-strong: rgba(255, 255, 255, 0.2);
+  --accent: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.16);
+  --bg-elev: rgba(26, 26, 31, 0.52);
+  --card: rgba(255, 255, 255, 0.1);
+}
+.dockwrap :deep(.pill) {
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42), inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+}
+/* 深色底上环绕进度用白描边，比蓝色干净 */
+.dockwrap :deep(.ring-fill) {
+  stroke: #fff;
 }
 .np-enter-active,
 .np-leave-active {
@@ -350,9 +364,10 @@ function searchArtist() {
   transform: translateY(100%);
   opacity: 0.6;
 }
-@media (max-width: 860px) {
-  .body {
-    grid-template-columns: 1fr;
+@media (max-width: 900px) {
+  .stagewrap {
+    left: 50%;
+    width: min(60vw, 44vh);
   }
   .right {
     display: none;

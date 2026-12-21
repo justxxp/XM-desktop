@@ -35,6 +35,70 @@ fn hide_to_menu_bar(app: &tauri::AppHandle) {
     }
 }
 
+// ---------- Windows 任务栏缩略图按钮（上一首 / 播放暂停 / 下一首） ----------
+// 走 tauri-plugin-thumbar：它负责 ITaskbarList3 + TaskbarButtonCreated 时机 + WndProc 子类化，
+// 我们只提供 4 个 .ico（src-tauri/icons/thumbar/）和状态同步。非 Windows 平台装一个空插件，
+// 保持插件列表一致。
+
+#[cfg(target_os = "windows")]
+fn thumbar_init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri_plugin_thumbar::init()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn thumbar_init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::<R>::new("thumbar").build()
+}
+
+/// 首次挂上三个按钮。必须在 setup（主线程）里调用。
+#[cfg(target_os = "windows")]
+fn init_taskbar(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    use tauri_plugin_thumbar::{Button, ThumbarExt};
+    let Some(win) = app.get_webview_window("main") else { return };
+    let buttons = vec![
+        Button::new(1, "icons/thumbar/previous.ico")
+            .tooltip("上一首")
+            .event("thumbar:prev"),
+        Button::new(2, "icons/thumbar/play.ico")
+            .tooltip("播放 / 暂停")
+            .event("thumbar:toggle"),
+        Button::new(3, "icons/thumbar/next.ico")
+            .tooltip("下一首")
+            .event("thumbar:next"),
+    ];
+    if let Err(e) = app.thumbar().initialize(&win, buttons, None) {
+        eprintln!("thumbar init: {e}");
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn init_taskbar(_app: &tauri::AppHandle) {}
+
+/// 前端在播放状态变化时推一次：换播放/暂停图标，没歌时禁掉上一首/下一首。
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn taskbar_sync(app: tauri::AppHandle, playing: bool, has_track: bool) {
+    use tauri::Manager;
+    use tauri_plugin_thumbar::{ButtonUpdate, ThumbarExt};
+    let Some(win) = app.get_webview_window("main") else { return };
+    let bar = app.thumbar();
+    let (icon, tip) = if playing {
+        ("icons/thumbar/pause.ico", "暂停")
+    } else {
+        ("icons/thumbar/play.ico", "播放")
+    };
+    if let Err(e) = bar.update(&win, ButtonUpdate::new(2).icon(icon).tooltip(tip)) {
+        eprintln!("thumbar update(2): {e}");
+    }
+    let _ = bar.update(&win, ButtonUpdate::new(1).enabled(has_track));
+    let _ = bar.update(&win, ButtonUpdate::new(3).enabled(has_track));
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn taskbar_sync(_playing: bool, _has_track: bool) {}
+
 /// Single entry point for the UI; see `lx_service::Service::call` for commands.
 #[tauri::command]
 async fn call(cmd: String, args: Option<Value>, svc: tauri::State<'_, Arc<Service>>) -> Result<Value, String> {
@@ -105,6 +169,23 @@ async fn import_data(svc: tauri::State<'_, Arc<Service>>) -> Result<Value, Strin
     let raw = std::fs::read(&path).map_err(|e| format!("读取失败：{e}"))?;
     let payload: Value = serde_json::from_slice(&raw).map_err(|e| format!("不是有效的备份 JSON：{e}"))?;
     svc.import_payload(&payload).await.map_err(|e| format!("{e:#}"))
+}
+
+/// 选一个文件夹（本地音乐页的「添加文件夹」）。取消返回 null。
+#[tauri::command]
+async fn pick_folder(svc: tauri::State<'_, Arc<Service>>) -> Result<Option<String>, String> {
+    let start = svc.call("localDirs", serde_json::Value::Null).await.ok()
+        .and_then(|v| v.get("music").and_then(|x| x.as_str()).map(|s| s.to_string()));
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let mut d = rfd::FileDialog::new().set_title("选择音乐文件夹");
+        if let Some(p) = start.filter(|p| std::path::Path::new(p).is_dir()) {
+            d = d.set_directory(p);
+        }
+        d.pick_folder()
+    })
+    .await
+    .map_err(|e| format!("任务失败：{e}"))?;
+    Ok(picked.map(|p| p.to_string_lossy().into_owned()))
 }
 
 /// 打开桌面歌词悬浮窗（透明、置顶、不进任务栏）。已存在则显示。
@@ -237,6 +318,13 @@ fn query_param(query: &str, key: &str) -> Option<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // 单实例必须第一个注册（官方要求：早于其它插件），否则第二个实例可能在
+        // 拿到锁之前就跑去初始化别的插件了。
+        // 行为：已经有进程时，直接 show + unminimize + set_focus 把旧窗口拉起来。
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            show_main(app);
+        }))
+        .plugin(thumbar_init())
         // lximg://localhost/?u=<cover url>[&s=<source>&px=<size>]  — covers through the Rust cache, with CORS so
         // the UI can sample colours from them.
         .register_asynchronous_uri_scheme_protocol("lxaudio", |ctx, request, responder| {
@@ -272,6 +360,39 @@ pub fn run() {
                 responder.respond(resp.unwrap_or_else(|_| Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Vec::new()).expect("resp")));
             });
         })
+        // lxfile://localhost/?p=<绝对路径>  — 本地音乐页的音频，走和缓存同一套 Range 逻辑
+        .register_asynchronous_uri_scheme_protocol("lxfile", |ctx, request, responder| {
+            let svc = ctx.app_handle().state::<Arc<Service>>().inner().clone();
+            let q = request.uri().query().unwrap_or_default().to_string();
+            let path = query_param(&q, "p").unwrap_or_default();
+            let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+            let head = request.method() == tauri::http::Method::HEAD;
+            tauri::async_runtime::spawn(async move {
+                let resp = match svc.file_http(&path, range.as_deref(), head).await {
+                    Ok(body) => {
+                        let cl = if head { body.end.saturating_sub(body.start).saturating_add(1) } else { body.bytes.len() as u64 };
+                        let mut b = Response::builder()
+                            .status(StatusCode::from_u16(body.status).unwrap_or(StatusCode::OK))
+                            .header(header::CONTENT_TYPE, body.mime.as_str())
+                            .header(header::ACCEPT_RANGES, "bytes")
+                            .header(header::CONTENT_LENGTH, cl)
+                            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+                        if body.status == 206 {
+                            b = b.header(
+                                header::CONTENT_RANGE,
+                                format!("bytes {}-{}/{}", body.start, body.end, body.total),
+                            );
+                        }
+                        b.body(body.bytes)
+                    }
+                    Err(e) => Response::builder()
+                        .status(StatusCode::NOT_FOUND)
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .body(e.to_string().into_bytes()),
+                };
+                responder.respond(resp.unwrap_or_else(|_| Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Vec::new()).expect("resp")));
+            });
+        })
         .register_asynchronous_uri_scheme_protocol("lximg", |ctx, request, responder| {
             let svc = ctx.app_handle().state::<Arc<Service>>().inner().clone();
             let q = request.uri().query().unwrap_or_default().to_string();
@@ -294,6 +415,7 @@ pub fn run() {
             });
         })
         .setup(|app| {
+            init_taskbar(app.handle());
             let dir = app.path().app_data_dir()?;
             let svc = Arc::new(Service::new(dir)?);
             svc.init_self();
@@ -364,12 +486,14 @@ pub fn run() {
             open_url,
             export_data,
             import_data,
+            pick_folder,
             lyrics_window_open,
             lyrics_window_close,
             lyrics_window_lock,
             lyrics_window_save_pos,
             lyrics_window_resize,
-            lyrics_window_show
+            lyrics_window_show,
+            taskbar_sync
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

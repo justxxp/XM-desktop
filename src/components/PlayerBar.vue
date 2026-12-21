@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { fmtTime } from '../lib/format'
+import { SOURCE_NAMES } from '../lib/types'
 import { isLiked, toggleLike } from '../stores/library'
-import { current, cycleRepeat, next, player, prev, seek, toggle, toggleShuffle } from '../stores/player'
+import { current, next, player, prev, seek, toggle } from '../stores/player'
 import { settings } from '../stores/settings'
+import { songMenu } from '../stores/songMenu'
 import { ui } from '../stores/ui'
-import { QUALITY_NAMES } from '../lib/types'
 import Cover from './Cover.vue'
 import Icon from './Icon.vue'
 import Slider from './Slider.vue'
@@ -20,145 +22,361 @@ function toggleMute() {
     settings.volume = 0
   } else settings.volume = lastVolume.value || 0.6
 }
-function side(p: 'queue' | 'lyrics') {
-  ui.sidePanel = ui.sidePanel === p ? null : p
+
+// 播放模式：参考 CyShineMusic 的 PlayerPlaybackMode（player_models.dart:17）
+// 三态循环 —— 随机 → 单曲循环 → 列表循环（cyclePlaybackMode 就是单击往下推一格）
+type Mode = 'shuffle' | 'repeatOne' | 'repeatAll'
+const mode = computed<Mode>(() =>
+  settings.shuffle ? 'shuffle' : settings.repeat === 'one' ? 'repeatOne' : 'repeatAll',
+)
+const MODE_ICON: Record<Mode, string> = { shuffle: 'shuffle', repeatOne: 'repeat1', repeatAll: 'repeat' }
+const MODE_LABEL: Record<Mode, string> = { shuffle: '随机播放', repeatOne: '单曲循环', repeatAll: '列表循环' }
+function cycleMode() {
+  if (settings.shuffle) {
+    settings.shuffle = false
+    settings.repeat = 'one'
+  } else if (settings.repeat === 'one') {
+    settings.repeat = 'all'
+  } else {
+    settings.shuffle = true
+    settings.repeat = 'off'
+  }
 }
+
+// 音质/平台：胶囊右区一个两排徽标（上排平台、下排音质），只在鼠标进胶囊时出现
+const QUALITY_SHORT: Record<string, string> = {
+  '128k': '标准',
+  '320k': 'HQ',
+  flac: '无损',
+  flac24bit: 'Hi-Res',
+}
+const qualityLabel = computed(() => {
+  const q = player.quality || settings.quality
+  return q ? QUALITY_SHORT[q] || q.toUpperCase() : ''
+})
+const platformName = computed(() => {
+  const src = current.value?.source as string | undefined
+  if (!src) return ''
+  if (src === 'local') return '本地'
+  return (SOURCE_NAMES as Record<string, string>)[src] || src.toUpperCase()
+})
+const qualityTitle = computed(() => {
+  const bits = [platformName.value, qualityLabel.value].filter(Boolean)
+  return bits.length ? `当前音源 ${bits.join(' · ')}` : ''
+})
+
+const volPercent = computed(() => Math.round(settings.volume * 100))
+
+// 鼠标在音量按钮上滚轮直接调音量（每次 5%，和播放条其余交互一致）
+function volWheel(e: WheelEvent) {
+  const step = e.deltaY > 0 ? -0.05 : 0.05
+  settings.volume = Math.min(1, Math.max(0, Math.round((settings.volume + step) * 100) / 100))
+  if (settings.volume > 0) lastVolume.value = settings.volume
+}
+
+const router = useRouter()
+function more(e: MouseEvent) {
+  if (current.value) songMenu(e, [current.value], { router })
+}
+
+
+/* 环绕进度：参照 CyShineMusic 的 toolbar_capsule —— 不画一条直线，
+   而是把胶囊轮廓本身当路径，按播放比例描出前一段（半围绕）。
+   轮廓长度用矩形解析算：两条直边 + 一个整圆（两端半圆合成）。
+   它和最右那条数字进度条是同一份播放时间，只是表达方式不同。 */
+const pill = ref<HTMLElement>()
+const box = ref({ w: 0, h: 0 })
+let ro: ResizeObserver | null = null
+
+function measure() {
+  const el = pill.value
+  if (!el) return
+  box.value = { w: el.clientWidth, h: el.clientHeight }
+}
+
+onMounted(async () => {
+  await nextTick()
+  measure()
+  if (typeof ResizeObserver !== 'undefined' && pill.value) {
+    ro = new ResizeObserver(measure)
+    ro.observe(pill.value)
+  }
+})
+onBeforeUnmount(() => ro?.disconnect())
+
+const stroke = 2.2
+const geo = computed(() => {
+  const w = box.value.w
+  const h = box.value.h
+  if (!w || !h) return null
+  const w2 = Math.max(w - stroke * 2, stroke)
+  const h2 = Math.max(h - stroke * 2, stroke)
+  const r = h2 / 2
+  return {
+    w, h, w2, h2, r,
+    len: 2 * (w2 - h2) + Math.PI * h2,
+    x: stroke,
+    y: stroke,
+  }
+})
+const progress = computed(() => {
+  const d = player.duration
+  if (!d) return 0
+  return Math.min(1, Math.max(0, shownTime.value / d))
+})
+/* 只走胶囊上半圈（照 CyShineMusic 的 desktop_capsule_progress_arc.dart：左右两个圆弧中心之间）：
+   起点在左侧中点（9 点方向），沿顶边走到右侧中点（3 点方向）算满进度，不进下半圈。 */
+const arc = computed(() => {
+  const g = geo.value
+  if (!g) return { d: '', len: 0 }
+  const r = g.r
+  const x = g.x
+  const y = g.y
+  const right = g.x + g.w2
+  return {
+    d: `M ${x} ${y + r} A ${r} ${r} 0 0 1 ${x + r} ${y} L ${right - r} ${y} A ${r} ${r} 0 0 1 ${right} ${y + r}`,
+    len: Math.PI * r + Math.max(0, g.w2 - 2 * r),
+  }
+})
+const dash = computed(() => `${arc.value.len} ${arc.value.len}`)
+const offset = computed(() => arc.value.len * (1 - progress.value))
 </script>
 
 <template>
-  <header class="bar" >
-    <div class="controls">
-      <button class="ctl small" :class="{ on: settings.shuffle }" title="随机播放" @click="toggleShuffle">
-        <Icon name="shuffle" :size="17" />
+  <div class="dock" :class="{ flat: settings.playerStyle === 'bottom' }">
+    <header
+      ref="pill"
+      class="pill"
+      :style="settings.playerStyle === 'pill' ? { width: settings.playerWidth + '%' } : null"
+    >
+      <!-- 环绕进度：沿胶囊轮廓描边，进度越长绕得越远（CyShineMusic 的做法） -->
+      <svg v-if="geo && settings.playerStyle !== 'bottom'" class="ring" :viewBox="`0 0 ${geo.w} ${geo.h}`" aria-hidden="true">
+        <path class="ring-track" :d="arc.d" :stroke-width="stroke" />
+        <path
+          class="ring-fill"
+          :d="arc.d"
+          :stroke-width="stroke"
+          :stroke-dasharray="dash"
+          :stroke-dashoffset="offset"
+        />
+      </svg>
+      <!-- 贴着上沿的透明拖动带：点胶囊上沿就能跳进度（和环共用同一份时间） -->
+      <Slider
+        class="seek"
+        :value="shownTime"
+        :max="player.duration"
+        :buffered="player.buffered"
+        :thick="2"
+        @input="v => (scrub = v)"
+        @change="v => { seek(v); scrub = null }"
+      />
+
+    <div class="left">
+      <button class="art" :title="current ? '打开播放页' : ''" @click="current && (ui.nowPlaying = true)">
+        <template v-if="current">
+          <Cover :src="player.cover || current.meta.picUrl" :source="current.source" :px="120" :radius="10" eager />
+          <span class="expand"><Icon name="maximize" :size="15" :stroke="2" /></span>
+        </template>
+        <span v-else class="art-idle"><Icon name="snow" :size="20" :stroke="1.6" /></span>
       </button>
-      <button class="ctl" title="上一首" @click="prev"><Icon name="prev" :size="21" /></button>
-      <button class="ctl play" :title="player.playing ? '暂停' : '播放'" @click="toggle">
-        <Icon :name="player.playing ? 'pause' : 'play'" :size="25" />
+      <div class="meta">
+        <div class="line1">
+          <span class="title ellipsis">{{ current?.name ?? '暂无播放' }}</span>
+          <span v-if="player.loading" class="spin" />
+        </div>
+        <div class="line2 ellipsis">
+          <template v-if="current">{{ current.singer }}<template v-if="current.meta.albumName"> · {{ current.meta.albumName }}</template></template>
+          <template v-else>选一首歌开始</template>
+        </div>
+      </div>
+      <button
+        v-if="current"
+        class="ic hover-only"
+        :class="{ liked: isLiked(current) }"
+        title="喜欢"
+        @click="toggleLike(current)"
+      >
+        <Icon :name="isLiked(current) ? 'heartFill' : 'heart'" :size="17" />
       </button>
-      <button class="ctl" title="下一首" @click="next()"><Icon name="next" :size="21" /></button>
-      <button class="ctl small" :class="{ on: settings.repeat !== 'off' }" :title="settings.repeat === 'one' ? '单曲循环' : settings.repeat === 'all' ? '列表循环' : '不循环'" @click="cycleRepeat">
-        <Icon :name="settings.repeat === 'one' ? 'repeat1' : 'repeat'" :size="17" />
-      </button>
+      <span v-if="player.error" class="err ellipsis" :title="player.error">{{ player.error }}</span>
     </div>
 
-    <div class="lcd">
-      <template v-if="current">
-        <button class="art" title="打开播放页" @click="ui.nowPlaying = true">
-          <Cover :src="player.cover || current.meta.picUrl" :source="current.source" :px="120" :radius="0" eager />
-          <span class="expand"><Icon name="maximize" :size="16" :stroke="2" /></span>
-        </button>
-        <div class="meta">
-          <div class="line1">
-            <span class="title ellipsis">{{ current.name }}</span>
-            <span v-if="player.loading" class="spin" />
-          </div>
-          <div class="line2 ellipsis">
-            {{ current.singer }}<template v-if="current.meta.albumName"> — {{ current.meta.albumName }}</template>
-          </div>
-          <div class="prog">
-            <span class="tm">{{ fmtTime(shownTime) }}</span>
-            <Slider
-              class="pslider"
-              :value="shownTime"
-              :max="player.duration"
-              :buffered="player.buffered"
-              :thick="2"
-              @input="v => (scrub = v)"
-              @change="v => { seek(v); scrub = null }"
-            />
-            <span class="tm">-{{ fmtTime(Math.max(0, player.duration - shownTime)) }}</span>
-          </div>
-        </div>
-        <div class="lcd-right">
-          <span v-if="player.quality" class="q" :title="QUALITY_NAMES[player.quality]">{{ player.quality.toUpperCase() }}</span>
-          <button class="ic" :class="{ liked: isLiked(current) }" title="喜欢" @click="toggleLike(current)">
-            <Icon :name="isLiked(current) ? 'heartFill' : 'heart'" :size="15" />
-          </button>
-        </div>
-        <div v-if="player.error" class="err ellipsis" :title="player.error">{{ player.error }}</div>
-      </template>
-      <div v-else class="idle"><Icon name="snow" :size="22" :stroke="1.6" /></div>
+    <div class="center">
+      <button class="ctl small hover-only" :class="{ on: mode !== 'repeatAll' }" :title="MODE_LABEL[mode]" @click="cycleMode">
+        <Icon :name="MODE_ICON[mode]" :size="17" />
+      </button>
+      <button class="ctl" title="上一首" @click="prev"><Icon name="prev" :size="20" /></button>
+      <button class="ctl play" :title="player.playing ? '暂停' : '播放'" @click="toggle">
+        <Icon :name="player.playing ? 'pause' : 'play'" :size="22" />
+      </button>
+      <button class="ctl" title="下一首" @click="next()"><Icon name="next" :size="20" /></button>
     </div>
 
     <div class="right">
-      <button class="ic" title="静音" @click="toggleMute"><Icon :name="volIcon" :size="17" /></button>
-      <Slider class="vol" :value="settings.volume" :max="1" @input="v => (settings.volume = v)" />
-      <button class="ic tog" :class="{ on: ui.sidePanel === 'lyrics' }" title="歌词" @click="side('lyrics')">
-        <Icon name="lyrics" :size="18" />
+      <button v-if="current" class="ic hover-only" title="更多" @click="more"><Icon name="ellipsis" :size="18" /></button>
+      <span v-if="platformName || qualityLabel" class="q hover-only" :title="qualityTitle">
+        <span class="qp">{{ platformName }}</span>
+        <span class="qq">{{ qualityLabel }}</span>
+      </span>
+      <button
+        class="volbtn hover-only"
+        :title="`音量 ${volPercent}%（在按钮上滚轮调节）`"
+        @click="toggleMute"
+        @wheel.prevent="volWheel"
+      >
+        <Icon :name="volIcon" :size="17" />
+        <span class="volnum">{{ volPercent }}</span>
       </button>
-      <button class="ic tog" :class="{ on: ui.sidePanel === 'queue' }" title="待播清单" @click="side('queue')">
+      <button
+        class="ic tog hover-only"
+        :class="{ on: ui.queueOpen }"
+        title="播放列表"
+        @click.stop="ui.queueOpen = !ui.queueOpen"
+      >
         <Icon name="queue" :size="18" />
       </button>
+      <!-- 进度时间：胶囊最右，唯一常显的一项（进度本身画在胶囊上半圈的描边上） -->
+      <div class="prog" :title="`${fmtTime(shownTime)} / ${fmtTime(player.duration)}`">
+        <span class="ptime">{{ fmtTime(shownTime) }}<i>/</i>{{ fmtTime(player.duration) }}</span>
+      </div>
     </div>
-  </header>
+    </header>
+  </div>
 </template>
 
 <style scoped>
-.bar {
-  height: var(--toolbar-h);
+/* 底部悬浮胶囊（参照 CyShineMusic 的 ToolbarCapsule）：不贴边，浮在内容之上 */
+.dock {
   flex: none;
-  display: grid;
-  /* Side columns never shrink below their content, so the LCD gives way instead. */
-  grid-template-columns: minmax(max-content, 1fr) minmax(220px, 560px) minmax(max-content, 1fr);
-  align-items: center;
-  gap: 16px;
+  padding: 0 18px 16px;
+  position: relative;
+  z-index: 6;
+}
+/* 原版贴底条：不浮起、不吃 padding、通栏白底 + 顶部细线 */
+.dock.flat {
+  padding: 0;
+}
+.dock.flat .pill {
+  height: 76px;
+  max-width: none;
+  border-radius: 0;
   padding: 0 18px;
-  background: var(--toolbar);
+  gap: 16px;
+  background: var(--bg);
+  box-shadow: none;
   border-top: 1px solid var(--sep);
-  backdrop-filter: saturate(1.8) blur(24px);
-  -webkit-backdrop-filter: saturate(1.8) blur(24px);
-  position: relative;
-  z-index: 5;
 }
-.controls {
+.dock.flat .seek {
+  opacity: 1;
+  top: -1px;
+  height: 6px;
+}
+.dock.flat .seek :deep(.track) {
+  border-radius: 0;
+  background: transparent;
+  height: 3px;
+}
+.dock.flat .seek :deep(.fill) {
+  background: var(--accent);
+}
+.dock.flat .seek :deep(.knob) {
+  width: 10px;
+  height: 10px;
+}
+.dock.flat .art {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+}
+.dock.flat .art :deep(.cover) {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+}
+.pill {
+  position: relative;
+  height: 64px;
+  max-width: 1400px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px 0 8px;
+  border-radius: 999px;
+  background: var(--bg-elev);
+  box-shadow: 0 8px 26px rgba(16, 24, 40, 0.1), 0 1px 3px rgba(16, 24, 40, 0.05);
+  isolation: isolate;
+}
+/* 次要控件只在鼠标进胶囊后淡入，宽高与占位始终不变 —— 所以移过去不会看到任何跳动 */
+.pill .hover-only {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+.pill:hover .hover-only,
+.pill:focus-within .hover-only {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* 胶囊轮廓即进度条：轨道用极淡的线，进度用主色描边 */
+.ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.ring path {
+  fill: none;
+  stroke-linecap: round;
+}
+.ring-track {
+  stroke: var(--sep);
+}
+.ring-fill {
+  stroke: var(--accent);
+  transition: stroke-dashoffset 0.26s var(--ease-spring);
+}
+/* 命中区：透明的滑杆铺在胶囊上沿，拖动位置和环的起点一致 */
+.seek {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 12px;
+  padding: 0;
+  opacity: 0;
+}
+.left {
   display: flex;
   align-items: center;
-  gap: 6px;
-  justify-self: start;
-}
-.ctl {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  color: var(--text);
-  opacity: 0.86;
-}
-.ctl:hover {
-  opacity: 1;
-  background: var(--fill);
-}
-.ctl:active {
-  transform: scale(0.94);
-}
-.ctl.small {
-  color: var(--text-2);
-  width: 30px;
-}
-.ctl.small.on {
-  color: var(--accent);
-}
-.ctl.play {
-  width: 40px;
-}
-.lcd {
-  position: relative;
-  height: 44px;
-  display: flex;
-  align-items: stretch;
-  border-radius: 7px;
-  background: var(--lcd);
-  box-shadow: inset 0 0 0 1px var(--lcd-border);
-  overflow: hidden;
+  gap: 12px;
+  min-width: 0;
 }
 .art {
   position: relative;
   width: 44px;
+  height: 44px;
   flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  overflow: hidden;
+  box-shadow: var(--shadow-art);
 }
 .art :deep(.cover) {
   width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+.art-idle {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: var(--fill);
+  color: var(--text-3);
 }
 .expand {
   position: absolute;
@@ -174,104 +392,139 @@ function side(p: 'queue' | 'lyrics') {
   opacity: 1;
 }
 .meta {
-  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 3px 12px 0;
-  position: relative;
+  gap: 3px;
 }
 .line1 {
   display: flex;
   align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  font-size: 12.5px;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13.5px;
   font-weight: 600;
-  line-height: 15px;
+  line-height: 16px;
+}
+.line1 .title {
+  min-width: 0;
 }
 .line1 .spin {
   width: 11px;
   height: 11px;
   border-width: 1.5px;
+  flex: none;
 }
 .line2 {
-  max-width: 100%;
-  font-size: 11.5px;
-  line-height: 14px;
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--text-2);
+  min-width: 0;
+}
+/* 音源徽标：上排平台、下排音质（CY 的 LabeledGlyph 式上下堆叠） */
+.q {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 46px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--fill);
+  color: var(--text-2);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.q .qp {
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-3);
+}
+.q .qq {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   color: var(--text-2);
 }
-.prog {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -5px;
+.center {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 4px;
+  gap: 8px;
+  justify-self: center;
 }
-.tm {
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-2);
-  opacity: 0;
-  width: 0;
-  overflow: hidden;
-  transition: opacity 0.15s;
+.ctl {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  color: var(--text);
+  transition: background 0.15s, color 0.15s, transform 0.15s var(--ease-spring);
 }
-.lcd:hover .tm {
-  opacity: 1;
-  width: auto;
-}
-.lcd:hover .line1,
-.lcd:hover .line2 {
-  transform: translateY(-3px);
-}
-.line1,
-.line2 {
-  transition: transform 0.2s;
-}
-.pslider {
-  flex: 1;
-}
-.pslider :deep(.track) {
-  border-radius: 0;
+.ctl:hover {
   background: var(--fill);
 }
-.pslider :deep(.buf) {
-  background: transparent;
+.ctl:active {
+  transform: scale(0.95);
 }
-.pslider :deep(.fill) {
-  background: var(--text-3);
+.ctl.small {
+  width: 32px;
+  color: var(--text-2);
 }
-.lcd:hover .pslider :deep(.fill) {
-  background: var(--text-2);
+.ctl.small.on {
+  color: var(--accent);
 }
-.lcd-right {
+.ctl.small:hover {
+  color: var(--text);
+}
+/* 播放键：CY 的 44 方形圆角按钮（kDesktopCapsulePlayButtonExtent/Radius） */
+.ctl.play {
+  width: 44px;
+  height: 44px;
+  margin: 0 2px;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--text);
+}
+.ctl.play:hover {
+  background: var(--fill-strong);
+}
+.right {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding-right: 8px;
+  justify-self: end;
+  min-width: 0;
 }
-.q {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  padding: 1px 4px;
-  border-radius: 3px;
-  border: 1px solid var(--text-3);
+/* 进度时间：胶囊最右，只有数字 */
+.prog {
+  flex: none;
+  padding: 0 2px 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+.ptime {
+  font-size: 11px;
+  line-height: 1;
   color: var(--text-2);
+  white-space: nowrap;
 }
+.ptime i {
+  font-style: normal;
+  color: var(--text-3);
+  margin: 0 2px;
+}
+
 .ic {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
-  border-radius: 7px;
+  border-radius: 12px;
   color: var(--text-2);
+  transition: background 0.15s, color 0.15s;
 }
 .ic:hover {
   background: var(--fill);
@@ -284,40 +537,41 @@ function side(p: 'queue' | 'lyrics') {
   color: var(--accent);
   background: var(--accent-soft);
 }
-.err {
-  position: absolute;
-  left: 44px;
-  right: 0;
-  bottom: 0;
-  padding: 0 10px;
-  font-size: 10.5px;
-  line-height: 14px;
-  color: #fff;
-  background: rgba(220, 40, 60, 0.92);
-}
-.idle {
-  flex: 1;
-  display: grid;
-  place-items: center;
-  color: var(--text-3);
-}
-.right {
+/* 音量：图标 + 下面一行数字，常显（不再用细滑条，也就不会因为展开而挤动邻居） */
+.volbtn {
+  width: 40px;
+  height: 42px;
+  flex: none;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
-  justify-self: end;
+  justify-content: center;
+  gap: 1px;
+  border-radius: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  transition: background 0.15s, color 0.15s;
 }
-.vol {
-  width: 96px;
-  margin-right: 8px;
+.volbtn:hover {
+  background: var(--fill);
+  color: var(--text);
 }
-@media (max-width: 1180px) {
-  .vol {
-    width: 64px;
-  }
+.volnum {
+  font-size: 9.5px;
+  line-height: 10px;
+  font-weight: 600;
+  color: var(--text-3);
+  transition: color 0.15s;
+}
+.volbtn:hover .volnum {
+  color: var(--text-2);
+}
+.err {
+  max-width: 30vw;
+  font-size: 11px;
+  color: #d6382e;
 }
 @media (max-width: 1020px) {
-  .vol,
   .ctl.small {
     display: none;
   }

@@ -1,21 +1,24 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Sidebar from './components/Sidebar.vue'
 import TopBar from './components/TopBar.vue'
 import PlayerBar from './components/PlayerBar.vue'
 import NowPlaying from './components/NowPlaying.vue'
 import LyricsView from './components/LyricsView.vue'
-import QueuePanel from './components/QueuePanel.vue'
+import QueuePopup from './components/QueuePopup.vue'
 import ContextMenu from './components/ContextMenu.vue'
 import Toasts from './components/Toasts.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import Icon from './components/Icon.vue'
-import { next, prev, seek, player, toggle } from './stores/player'
+import { current, next, prev, seek, player, toggle } from './stores/player'
+import { api, img, isTauri } from './lib/api'
+import { applyCoverTint } from './lib/tint'
 import { settings } from './stores/settings'
 import { ui } from './stores/ui'
 
 const route = useRoute()
+const router = useRouter()
 const content = ref<HTMLElement>()
 const scrollMemo = new Map<string, number>()
 let lastPath = route.fullPath
@@ -32,11 +35,67 @@ watch(
   },
 )
 
+// 玻璃取色 = 跟随时，换一次封面算一次主色（只在开启磨砂 + 跟随封面时才发图请求）
+watch(
+  () => [player.cover, current.value?.meta.picUrl, settings.glass, settings.glassTint] as const,
+  () => {
+    if (!settings.glass || settings.glassTint !== 'cover') return
+    const u = player.cover || current.value?.meta.picUrl
+    if (u) applyCoverTint(img(u, current.value?.source, 64))
+  },
+  { immediate: true },
+)
+
 function typing(e: KeyboardEvent) {
   const t = e.target as HTMLElement
   return t.closest('input, textarea, select, [contenteditable]')
 }
+/**
+ * Windows 任务栏缩略图上的三个按钮：由 Rust 侧 tauri-plugin-thumbar 挂上，
+ * 点击发 `thumbar:prev|toggle|next` 事件过来；这边的播放状态再推回去换图标 / 置灰。
+ */
+async function setupTaskbar() {
+  try {
+    const { listen } = await import('@tauri-apps/api/event')
+    await listen('thumbar:prev', () => prev())
+    await listen('thumbar:toggle', () => toggle())
+    await listen('thumbar:next', () => next())
+  } catch {
+    /* 非 Windows 或旧版运行时：静默跳过 */
+  }
+}
+
+// 播放状态变化 → 推给任务栏（换播放/暂停图标、没歌时置灰）
+if (isTauri) {
+  watch(
+    [() => player.playing, () => current.value?.id ?? ''],
+    () => {
+      api.taskbarSync(player.playing, !!current.value).catch(() => {})
+    },
+    { immediate: true },
+  )
+}
+
 onMounted(() => {
+  if (isTauri) setupTaskbar()
+  // 鼠标侧键 = 后退/前进，对齐系统默认习惯（Windows WebView2 里是 XButton1/XButton2，
+  // 在 DOM 里表现为 pointer/mouse 的 button 3 与 4）。只在 mouseup 处理一次，避免双触发。
+  window.addEventListener('mouseup', e => {
+    if (e.button === 3) {
+      e.preventDefault()
+      router.back()
+    } else if (e.button === 4) {
+      e.preventDefault()
+      router.forward()
+    }
+  })
+  // 部分环境下侧键走 auxclick，同样接住
+  window.addEventListener('auxclick', e => {
+    if (e.button !== 3 && e.button !== 4) return
+    e.preventDefault()
+    if (e.button === 3) router.back()
+    else router.forward()
+  })
   window.addEventListener('keydown', e => {
     if (typing(e)) return
     const mod = e.ctrlKey || e.metaKey
@@ -60,36 +119,38 @@ onMounted(() => {
   <!-- 桌面歌词悬浮窗：无侧栏无顶栏的裸布局，窗口本身透明 -->
   <RouterView v-if="route.path.startsWith('/lyrics-float')" />
   <div v-else class="app">
-    <Sidebar />
-    <div class="main">
-      <TopBar />
-      <div class="main-row">
-        <main ref="content" class="content">
-          <RouterView v-slot="{ Component, route: r }">
-            <KeepAlive :max="10">
-              <component :is="Component" :key="r.fullPath" />
-            </KeepAlive>
-          </RouterView>
-        </main>
-        <Transition name="side">
-          <aside v-if="ui.sidePanel" class="side">
-            <div class="side-head">
-              <span>{{ ui.sidePanel === 'lyrics' ? '歌词' : '待播清单' }}</span>
-              <button v-if="ui.sidePanel === 'lyrics'" class="expand" title="全屏" @click="ui.nowPlaying = true">
-                <Icon name="maximize" :size="14" />
-              </button>
-            </div>
-            <LyricsView v-if="ui.sidePanel === 'lyrics'" compact />
-            <QueuePanel v-else />
-          </aside>
-        </Transition>
+    <div class="body">
+      <Sidebar />
+      <div class="main">
+        <TopBar />
+        <div class="main-row">
+          <main ref="content" class="content">
+            <RouterView v-slot="{ Component, route: r }">
+              <KeepAlive :max="10">
+                <component :is="Component" :key="r.fullPath" />
+              </KeepAlive>
+            </RouterView>
+          </main>
+          <Transition name="side">
+            <aside v-if="ui.sidePanel" class="side">
+              <div class="side-head">
+                <span>歌词</span>
+                <button class="expand" title="全屏" @click="ui.nowPlaying = true">
+                  <Icon name="maximize" :size="14" />
+                </button>
+              </div>
+              <LyricsView v-if="ui.sidePanel === 'lyrics'" compact />
+            </aside>
+          </Transition>
+        </div>
       </div>
-      <PlayerBar />
     </div>
+    <PlayerBar />
     <NowPlaying />
     <ContextMenu />
     <Toasts />
     <ConfirmDialog />
+    <QueuePopup v-if="ui.queueOpen" :dark="ui.nowPlaying" />
   </div>
 </template>
 
@@ -97,7 +158,14 @@ onMounted(() => {
 .app {
   height: 100%;
   display: flex;
+  flex-direction: column;
   background: var(--bg);
+}
+/* Sidebar + content share the row above the full-width player bar. */
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 .main {
   flex: 1;

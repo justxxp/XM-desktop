@@ -112,11 +112,6 @@ onBeforeUnmount(stopPolling)
       <span>队列已暂停：正在下载的那一首会先下完，其余任务停在这里等你点「继续全部」。</span>
     </div>
 
-    <div v-if="!dl.ffmpeg" class="card notice">
-      <Icon name="radio" :size="15" />
-      <span>没找到 FFmpeg：只提供流式链接（m3u8/mpd）的音源无法下载，直链不受影响。可在设置里填路径。</span>
-    </div>
-
     <template v-if="active.length">
       <h2 class="group-title">进行中 · {{ active.length }}</h2>
       <div class="card">
@@ -316,6 +311,10 @@ onBeforeUnmount(stopPolling)
   margin-top: 60px;
   text-align: center;
   color: var(--text-3);
+}
+.empty :deep(.icon) {
+  display: block;
+  margin: 0 auto;
 }
 .empty p {
   margin: 12px 0 4px;

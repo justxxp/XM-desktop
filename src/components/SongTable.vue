@@ -102,27 +102,24 @@ function menu(e: MouseEvent, s: MusicInfo) {
   grid-template-columns: var(--cols);
   align-items: center;
   column-gap: 14px;
-  height: 50px;
+  height: 52px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: 10px;
   content-visibility: auto;
   contain-intrinsic-size: auto 50px;
 }
-.row:nth-child(odd):not(.head) {
-  background: var(--row-alt);
-}
+/* QueMusic lists are flat white: no zebra, a light hover tint, and a pale blue selection. */
 .row:not(.head):hover {
   background: var(--row-hover);
 }
 .row.sel,
 .row.sel:hover {
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-wash);
 }
-.row.sel .sub,
-.row.sel .src,
-.row.sel .num {
-  color: rgba(255, 255, 255, 0.85);
+.row.sel .name,
+.row.sel .num,
+.row.sel .rank {
+  color: var(--accent);
 }
 .head {
   height: 30px;
@@ -162,7 +159,7 @@ function menu(e: MouseEvent, s: MusicInfo) {
   color: var(--text);
 }
 .row.sel .over.plain {
-  color: #fff;
+  color: var(--accent);
 }
 .row:hover .over {
   opacity: 1;
@@ -183,7 +180,7 @@ function menu(e: MouseEvent, s: MusicInfo) {
   font-weight: 600;
 }
 .row.sel.now .name {
-  color: #fff;
+  color: var(--accent);
 }
 .c-name {
   display: flex;

@@ -3,6 +3,7 @@ import { isTauri } from '../lib/api'
 import { api } from '../lib/api'
 import type { Quality, Source } from '../lib/types'
 import { debounce } from '../lib/format'
+import { installLiquidGlassFilter } from '../lib/liquidGlass'
 
 export const SETTINGS_SCHEMA_VERSION = 2
 
@@ -15,6 +16,22 @@ export interface Settings {
   showRoma: boolean
   lyricBlur: boolean
   animatedBackground: boolean
+  /** 磨砂玻璃背景：半透明面板 + 背景虚化（新增可选项，关闭时保持原来的纯白观感） */
+  glass: boolean
+  /** 玻璃样式：frost = 原来的高斯磨砂；liquid = 液态玻璃（边缘折射） */
+  glassStyle: 'frost' | 'liquid'
+  /** 磨砂玻璃底色：fixed = 固定冷灰；cover = 跟着当前封面取色 */
+  glassTint: 'fixed' | 'cover'
+  /** 播放页动态背景：soft = 原来的柔和色块；flow = 流光（保留更多封面色彩细节） */
+  artVariant: 'soft' | 'flow'
+  /** 本地音乐扫描目录（默认包含系统音乐文件夹与下载目录） */
+  localDirs: string[]
+  /** 侧栏宽度（px）：<150 时自动收成只剩图标的窄栏 */
+  sidebarWidth: number
+  /** 播放条形态：悬浮胶囊 / 原来的贴底全宽条 */
+  playerStyle: 'pill' | 'bottom'
+  /** 胶囊宽度占窗口的百分比（60–100），默认 4/5 */
+  playerWidth: number
   volume: number
   shuffle: boolean
   repeat: 'off' | 'all' | 'one'
@@ -65,6 +82,14 @@ export const settings = reactive<Settings>({
   showRoma: false,
   lyricBlur: true,
   animatedBackground: true,
+  glass: false,
+  glassStyle: 'frost',
+  glassTint: 'fixed',
+  artVariant: 'soft',
+  localDirs: [],
+  sidebarWidth: 236,
+  playerStyle: 'pill',
+  playerWidth: 80,
   volume: 0.8,
   shuffle: false,
   repeat: 'all',
@@ -136,6 +161,7 @@ export async function loadSettings() {
   }
   loaded = true
   applyTheme()
+  applyGlass()
 }
 
 const save = debounce(() => {
@@ -154,6 +180,23 @@ export function applyTheme() {
 }
 media.addEventListener('change', applyTheme)
 watch(() => settings.theme, applyTheme)
+
+/** 磨砂玻璃：只切一个 data 属性，样式全部在 base.css 里，关掉即恢复原样 */
+/** 内核能不能吃 url() 形式的 backdrop-filter（Chromium 系可以，别的内核退回磨砂） */
+const LIQUID_OK =
+  typeof CSS === 'undefined' || typeof CSS.supports !== 'function'
+    ? false
+    : CSS.supports('backdrop-filter', 'url(#xm-liquid)') || CSS.supports('-webkit-backdrop-filter', 'url(#xm-liquid)')
+
+export function applyGlass() {
+  document.documentElement.dataset.glass = settings.glass ? '1' : '0'
+  const liquid = settings.glassStyle === 'liquid' && LIQUID_OK
+  document.documentElement.dataset.glassStyle = liquid ? 'liquid' : 'frost'
+  document.documentElement.dataset.tint = settings.glass && settings.glassTint === 'cover' ? '1' : '0'
+  // 位移图只在真的开到液态玻璃时才生成（一张 256² 的 canvas + 一次 toDataURL）
+  if (settings.glass && liquid) installLiquidGlassFilter()
+}
+watch(() => [settings.glass, settings.glassStyle, settings.glassTint], applyGlass)
 
 export function pushHistory(q: string) {
   q = q.trim()

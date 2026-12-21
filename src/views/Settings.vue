@@ -1,21 +1,44 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { emit } from '@tauri-apps/api/event'
 import { api, isWebUrl, openExternal } from '../lib/api'
 import { DL_COLORS } from '../lib/lyricColors'
 import type { Quality, Source } from '../lib/types'
 import { QUALITY_NAMES, SOURCES, SOURCE_NAMES } from '../lib/types'
 import { settings } from '../stores/settings'
-import { refreshUserApi, userApiLabel, userApiState } from '../stores/userapi'
+import { enabledOf, orderedSources, saveOrder, successText, successTitle, refreshUserApi, userApiLabel, userApiState, userApiOrder } from '../stores/userapi'
 import { confirmDialog, toast } from '../stores/ui'
 import Icon from '../components/Icon.vue'
 import Segmented from '../components/Segmented.vue'
 
+// 分节页签：只渲染当前分节（左侧导航，参照 QueMusic 设置页）
+// ?tab=look 之类的查询参数可以直接定位到某一节（方便分享/回看）
+// 歌词外观整页已搬到播放页左侧浮窗（左上角那颗「方框+笔」），这里不再有这一节
+const TABS = ['source', 'play', 'download', 'dlyric', 'data', 'look'] as const
+type Tab = (typeof TABS)[number]
+const qTab = String(useRoute().query.tab ?? '')
+const tab = ref<Tab>((TABS as readonly string[]).includes(qTab) ? (qTab as Tab) : 'source')
+const glassOpts = [
+  { value: 'frost' as const, label: '磨砂' },
+  { value: 'liquid' as const, label: '液态玻璃' },
+]
+const tintOpts = [
+  { value: 'fixed' as const, label: '固定冷灰' },
+  { value: 'cover' as const, label: '跟随封面' },
+]
+const artOpts = [
+  { value: 'soft' as const, label: '柔和色块' },
+  { value: 'flow' as const, label: '流光' },
+]
+const dockOpts = [
+  { value: 'pill' as const, label: '悬浮胶囊' },
+  { value: 'bottom' as const, label: '贴底条' },
+]
 const url = ref('')
 const dlDir = ref('')
 const dlFfmpeg = ref('')
 const dlFound = ref<string | null>(null)
-const dlPace = ref<'fast' | 'gentle' | 'real'>('fast')
 const dlParallel = ref(3)
 const dlFileName = ref<'title-artist' | 'artist-title' | 'title'>('title-artist')
 const dlSkipExisting = ref(true)
@@ -26,7 +49,8 @@ async function loadDownload() {
     dlDir.value = s.dir
     dlFfmpeg.value = s.ffmpeg
     dlFound.value = s.ffmpegFound
-    dlPace.value = s.pace ?? 'fast'
+    // 下载不再提供限速选项：老配置里存过 gentle/real 的，进页面就归位成不限速
+    if (s.pace && s.pace !== 'fast') void api.downloadSettings({ pace: 'fast' })
     dlParallel.value = s.parallel ?? 3
     dlFileName.value = s.fileName ?? 'title-artist'
     dlSkipExisting.value = s.skipExisting ?? true
@@ -40,14 +64,13 @@ async function saveDownload() {
     const s = await api.downloadSettings({
       dir: dlDir.value,
       ffmpeg: dlFfmpeg.value,
-      pace: dlPace.value,
+      pace: 'fast',
       parallel: dlParallel.value,
       fileName: dlFileName.value,
       skipExisting: dlSkipExisting.value,
     })
     dlDir.value = s.dir
     dlFound.value = s.ffmpegFound
-    dlPace.value = s.pace ?? 'fast'
     dlParallel.value = s.parallel ?? 3
     dlFileName.value = s.fileName ?? 'title-artist'
     dlSkipExisting.value = s.skipExisting ?? true
@@ -132,12 +155,114 @@ const showLogs = ref(false)
 const st = computed(() => userApiState.status)
 const caps = computed(() => st.value.sources?.sources ?? {})
 const scriptById = computed(() => Object.fromEntries((st.value.scripts ?? []).map(s => [s.id, s])))
+const enabledSources = computed(() => orderedSources.value.filter(a => enabledOf(a.id)))
+const disabledSources = computed(() => orderedSources.value.filter(a => !enabledOf(a.id)))
 
-function rateText(id: string) {
-  const s = scriptById.value[id]
-  if (!s || s.ok + s.fail === 0) return ''
-  return `${Math.round((100 * s.ok) / (s.ok + s.fail))}% · ${s.ok}/${s.ok + s.fail}`
+// 拖动排序：只调设置页里的显示先后，完全不参与取链（取链仍是「首选 + 其余按成功率并发」）
+const listEl = ref<HTMLElement>()
+const dragId = ref('')
+/** 被抓起那一行跟着指针走的位移（px） */
+const dragShift = ref(0)
+/** 松开后它会落在哪个槽位（剔除自己之后的索引） */
+const dragSlot = ref(0)
+/**
+ * 拖动开始时的几何快照。用 offsetTop / offsetHeight 而不是 getBoundingClientRect：
+ * 前者是布局值，不受正在进行的 transform 影响，重排/让位过程中不会自激抖动。
+ */
+let dragGeos: { id: string; top: number; h: number }[] = []
+let dragFrom = 0
+/** 按下时的指针 Y（视口坐标）；位移 = 当前 Y − 它，与布局坐标系无关 */
+let dragStartY = 0
+
+/**
+ * 其它行为了让位要平移多少。按"新顺序下的前缀高度"算，
+ * 行高不一样（带平台标签那行更高）也能贴准，不会出现 1px 累积错位。
+ */
+const rowShifts = computed<Record<string, number>>(() => {
+  const out: Record<string, number> = {}
+  if (!dragId.value || !dragGeos.length) return out
+  const order = dragGeos.map((_, i) => i)
+  const [moved] = order.splice(dragFrom, 1)
+  order.splice(Math.max(0, Math.min(dragSlot.value, order.length)), 0, moved)
+  let y = dragGeos[0].top
+  const tops: number[] = []
+  for (const i of order) {
+    tops[i] = y
+    y += dragGeos[i].h
+  }
+  for (let i = 0; i < dragGeos.length; i++) {
+    if (i === dragFrom) continue
+    const d = Math.round((tops[i] - dragGeos[i].top) * 100) / 100
+    if (d) out[dragGeos[i].id] = d
+  }
+  return out
+})
+
+function startDrag(e: PointerEvent, id: string) {
+  if (busy.value || !listEl.value) return
+  e.preventDefault()
+  const rows = Array.from(listEl.value.querySelectorAll<HTMLElement>('.api[data-id]'))
+  if (rows.length < 2) return
+  dragGeos = rows.map(r => ({ id: r.dataset.id ?? '', top: r.offsetTop, h: r.offsetHeight }))
+  dragFrom = dragGeos.findIndex(g => g.id === id)
+  if (dragFrom < 0) return
+  dragStartY = e.clientY
+  dragSlot.value = dragFrom
+  dragShift.value = 0
+  dragId.value = id
+  ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+  window.addEventListener('pointermove', onDragMove)
+  window.addEventListener('pointerup', endDrag, { once: true })
 }
+
+function onDragMove(e: PointerEvent) {
+  if (!dragId.value || !dragGeos.length) return
+  const g = dragGeos[dragFrom]
+  // 拖动期间 DOM 顺序一动不动，位移只跟指针走 —— 这是不闪的关键
+  const dy = e.clientY - dragStartY
+  dragShift.value = dy
+  // 被拖行的视觉中心越过谁的中线，就该落到哪个槽位
+  const center = g.top + dy + g.h / 2
+  let to = 0
+  for (let i = 0; i < dragGeos.length; i++) {
+    if (i === dragFrom) continue
+    if (center > dragGeos[i].top + dragGeos[i].h / 2) to++
+  }
+  dragSlot.value = to
+}
+
+function endDrag() {
+  window.removeEventListener('pointermove', onDragMove)
+  const list = listEl.value
+  if (dragId.value && list && dragGeos.length) {
+    // 松手这一帧要「无动画 + 无位移」地换成新顺序，否则能看到一次回弹
+    list.classList.add('no-anim')
+    const ids = dragGeos.map(g => g.id)
+    const [moved] = ids.splice(dragFrom, 1)
+    ids.splice(Math.max(0, Math.min(dragSlot.value, ids.length)), 0, moved)
+    userApiOrder.value = [...ids, ...userApiOrder.value.filter(x => !ids.includes(x))]
+    saveOrder(userApiOrder.value)
+    nextTick(() => list.classList.remove('no-anim'))
+  }
+  dragId.value = ''
+  dragShift.value = 0
+  dragSlot.value = 0
+  dragGeos = []
+}
+async function toggle(id: string, on: boolean) {
+  busy.value = true
+  try {
+    userApiState.status = await api.userApiSetEnabled(id, on)
+    await refreshUserApi()
+    toast(on ? '已启用，立即参与播放' : '已停用，运行内存已释放')
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error', 4000)
+    await refreshUserApi()
+  } finally {
+    busy.value = false
+  }
+}
+
 function rowStatus(id: string) {
   return scriptById.value[id]?.status ?? 'none'
 }
@@ -152,10 +277,9 @@ const themeOpts = [
 ]
 const qualities: Quality[] = ['128k', '320k', 'flac', 'flac24bit']
 
-async function afterImport(id: string, name: string) {
-  toast(`已导入「${name}」`)
-  if (!st.value.activeId || st.value.status !== 'ok') await activate(id)
-  else await refreshUserApi()
+async function afterImport(_id: string, name: string) {
+  toast(`已导入并启用「${name}」`)
+  await refreshUserApi()
 }
 async function importFile(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
@@ -230,290 +354,375 @@ onMounted(() => {
 <template>
   <div class="page settings">
     <h1 class="page-title">设置</h1>
-
-    <h2 class="group-title">自定义源</h2>
-    <p class="hint">
-      本应用不提供任何音乐资源，播放链接由你导入的洛雪音乐（LX Music）自定义源脚本提供。脚本在 Rust 内置的 QuickJS 沙盒里运行，只能通过受控的网络请求访问外部。导入多个源后，播放先问首选源；拿不到能用的链接时，同时问其余的源，用最先给出能播放链接的那个。都不行时，再换别的平台上的同一首歌。
-    </p>
-    <div class="card">
-      <div v-if="!userApiState.list.length" class="row muted">还没有导入自定义源</div>
-      <div v-for="a in userApiState.list" :key="a.id" class="row api" :class="{ active: st.activeId === a.id }">
-        <button class="radio" :class="{ on: st.activeId === a.id }" :disabled="busy" @click="activate(st.activeId === a.id ? null : a.id)">
-          <span />
+    <div class="settings-body">
+      <!-- 左侧分节导航（参照 QueMusic 设置页），右侧只渲染当前分节 -->
+      <nav class="set-nav">
+        <button class="set-tab" :class="{ on: tab === 'source' }" @click="tab = 'source'">
+          <Icon name="radio" :size="16" />自定义源
         </button>
-        <div class="api-info">
-          <div class="api-name">
-            {{ a.name }} <span v-if="a.version" class="ver">v{{ a.version }}</span>
-            <span v-if="st.activeId === a.id" class="status" :class="st.status">
-              {{ st.status === 'ok' ? '首选' : st.status === 'loading' ? '加载中' : st.status === 'error' ? '出错' : '' }}
-            </span>
-            <span v-else-if="rowStatus(a.id) === 'ok'" class="status ok">备用</span>
-            <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
-            <span v-if="rateText(a.id)" class="ver">{{ rateText(a.id) }}</span>
-          </div>
-          <div class="api-desc">
-            {{ a.description || '—' }}<template v-if="a.author"> · {{ a.author }}</template>
-          </div>
-          <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
-          <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
-          <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
-            <span v-for="s in SOURCES" :key="s" class="cap" :class="{ off: !caps[s] }">
-              {{ SOURCE_NAMES[s] }}<template v-if="caps[s]"> · {{ caps[s]!.qualitys.join('/') }}</template>
-            </span>
-          </div>
-        </div>
-        <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
-        <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
-      </div>
-      <div class="row import">
-        <button class="pill-btn small" :disabled="busy" @click="fileInput?.click()"><Icon name="file" :size="14" />从文件导入</button>
-        <input ref="fileInput" type="file" accept=".js,text/javascript" hidden @change="importFile" />
-        <input v-model="url" class="text-input" placeholder="或粘贴脚本链接 https://…" @keydown.enter="importUrl" />
-        <button class="pill-btn small ghost" :disabled="busy || !url" @click="importUrl">导入</button>
-      </div>
-    </div>
-    <div v-if="st.alert" class="card alert">
-      <div class="row"><b>自定义源更新提示</b></div>
-      <div class="row pre">{{ st.alert.log }}</div>
-      <div v-if="isWebUrl(st.alert.updateUrl)" class="row">
-        <a :href="st.alert.updateUrl" class="pill-btn small" @click.prevent="openLink(st.alert.updateUrl)">前往更新</a>
-      </div>
-    </div>
-    <button v-if="st.logs.length" class="logs-toggle" @click="showLogs = !showLogs">{{ showLogs ? '隐藏' : '查看' }}脚本日志（{{ st.logs.length }}）</button>
-    <div v-if="showLogs" class="card logs">
-      <div v-for="(l, i) in st.logs" :key="i" class="log" :class="l.level">{{ l.message }}</div>
-    </div>
+        <button class="set-tab" :class="{ on: tab === 'play' }" @click="tab = 'play'">
+          <Icon name="play" :size="16" />播放
+        </button>
+        <button class="set-tab" :class="{ on: tab === 'download' }" @click="tab = 'download'">
+          <Icon name="download" :size="16" />下载
+        </button>
+        <button class="set-tab" :class="{ on: tab === 'dlyric' }" @click="tab = 'dlyric'">
+          <Icon name="display" :size="16" />桌面歌词
+        </button>
+        <button class="set-tab" :class="{ on: tab === 'data' }" @click="tab = 'data'">
+          <Icon name="folder" :size="16" />数据
+        </button>
+        <button class="set-tab" :class="{ on: tab === 'look' }" @click="tab = 'look'">
+          <Icon name="sparkle" :size="16" />外观
+        </button>
+      </nav>
 
-    <h2 class="group-title">播放</h2>
-    <div class="card">
-      <div class="row">
-        <span class="label">首选音质</span>
-        <select v-model="settings.quality" class="select">
-          <option v-for="q in qualities" :key="q" :value="q">{{ QUALITY_NAMES[q] }}</option>
-        </select>
+      <div class="set-panes">
+        <section v-show="tab === 'source'" class="pane">
+      <h2 class="group-title">自定义源</h2>
+      <p class="hint">
+        本应用不提供任何音乐资源，播放链接由你导入的 LX Music 自定义源脚本提供。脚本在 Rust 内置的 QuickJS 沙盒里运行，只能通过受控的网络请求访问外部。启用了几个源就同时用几个：先问首选源，拿不到能用的链接时同时问其余已启用的源，用最先给出能播放链接的那个；都不行时，再换别的平台上的同一首歌。关掉的源不占内存、也不参与播放。
+      </p>
+      <div class="card">
+        <div class="row import">
+          <button class="pill-btn small" :disabled="busy" @click="fileInput?.click()"><Icon name="file" :size="14" />从文件导入</button>
+          <input ref="fileInput" type="file" accept=".js,text/javascript" hidden @change="importFile" />
+          <input v-model="url" class="text-input" placeholder="或粘贴脚本链接 https://…" @keydown.enter="importUrl" />
+          <button class="pill-btn small ghost" :disabled="busy || !url" @click="importUrl">导入</button>
+        </div>
       </div>
-      <div class="row">
-        <span class="label">播放出错时自动播放下一首</span>
-        <input v-model="settings.autoSkip" type="checkbox" class="switch" />
-      </div>
-      <div class="row">
-        <span class="label">主页、排行榜和歌单的默认平台</span>
-        <select v-model="settings.source" class="select">
-          <option v-for="s in SOURCES" :key="s" :value="s as Source">{{ SOURCE_NAMES[s] }}</option>
-        </select>
-      </div>
-      <div class="row">
-        <span class="label">音频缓存<span class="muted"> · 听过的歌下次走本地，最多约 2 GB</span></span>
-        <span class="muted">{{ cacheInfo.count ? `${cacheInfo.label} · ${cacheInfo.count} 首` : '空' }}</span>
-        <button class="pill-btn small ghost" :disabled="!cacheInfo.count" @click="clearCache">清除</button>
-      </div>
-    </div>
 
-    <h2 class="group-title">下载</h2>
-    <p class="hint">
-      下载的文件按下方模板命名，写入歌名、歌手、专辑、封面与歌词。流式音源（m3u8/mpd）需要 FFmpeg，直链下载与写标签不再需要。
-    </p>
-    <div class="card">
-      <div class="row">
-        <span class="label">下载目录</span>
-        <input v-model="dlDir" class="text-input" placeholder="默认为系统音乐目录" @keydown.enter="saveDownload" />
-        <button class="pill-btn small ghost" @click="saveDownload">保存</button>
+      <div class="src-head">
+        <b>已启用</b>
+        <span class="muted">{{ enabledSources.length }}</span>
+        <span v-if="enabledSources.length > 1" class="muted small">拖动左侧手柄只调整这里的先后，不改变取链顺序</span>
       </div>
-      <div class="row">
-        <span class="label">并行数<span class="muted"> · 同时下载的任务数，越高越快也越容易触发音源风控</span></span>
-        <select v-model.number="dlParallel" class="select" @change="saveDownload">
-          <option :value="1">1（最稳）</option>
-          <option :value="2">2</option>
-          <option :value="3">3（官方默认）</option>
-          <option :value="4">4</option>
-          <option :value="5">5</option>
-          <option :value="6">6（最快）</option>
-        </select>
+      <div v-if="!enabledSources.length" class="card">
+        <div class="row muted">还没有启用的自定义源 —— 下面打开一个开关才能播放</div>
       </div>
-      <div class="row">
-        <span class="label">文件命名</span>
-        <select v-model="dlFileName" class="select" @change="saveDownload">
-          <option value="title-artist">歌名 - 歌手</option>
-          <option value="artist-title">歌手 - 歌名</option>
-          <option value="title">歌名</option>
-        </select>
+      <div v-else ref="listEl" class="card">
+        <div
+          v-for="a in enabledSources"
+          :key="a.id"
+          class="row api"
+          :class="{ active: st.activeId === a.id, dragging: dragId === a.id }"
+          :style="
+            dragId === a.id
+              ? { transform: `translateY(${dragShift}px) scale(1.008)` }
+              : rowShifts[a.id]
+                ? { transform: `translateY(${rowShifts[a.id]}px)` }
+                : undefined
+          "
+          :data-id="a.id"
+        >
+          <button class="grip" title="拖动调整显示顺序" @pointerdown="startDrag($event, a.id)">
+            <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" fill="currentColor">
+              <circle cx="3" cy="3" r="1.3" /><circle cx="7" cy="3" r="1.3" />
+              <circle cx="3" cy="8" r="1.3" /><circle cx="7" cy="8" r="1.3" />
+              <circle cx="3" cy="13" r="1.3" /><circle cx="7" cy="13" r="1.3" />
+            </svg>
+          </button>
+          <input class="switch" type="checkbox" checked :disabled="busy" title="停用" @change="toggle(a.id, false)" />
+          <div class="api-info">
+              <div class="api-name">
+                <span v-if="st.activeId === a.id" class="status" :class="st.status">
+                  {{ st.status === 'ok' ? '首选' : st.status === 'loading' ? '加载中' : st.status === 'error' ? '出错' : '' }}
+                </span>
+                <span v-else-if="rowStatus(a.id) === 'ok'" class="status ok">备用</span>
+                <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
+                <span v-else-if="!enabledOf(a.id)" class="status">已停用</span>
+                <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
+                <span class="sname">{{ a.name }}</span>
+                <span v-if="a.version" class="ver">v{{ a.version }}</span>
+              </div>
+              <div class="api-desc">
+                {{ a.description || '—' }}<template v-if="a.author"> · {{ a.author }}</template>
+              </div>
+              <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
+              <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
+              <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
+                <span v-for="s in SOURCES" :key="s" class="cap" :class="{ off: !caps[s] }">
+                  {{ SOURCE_NAMES[s] }}<template v-if="caps[s]"> · {{ caps[s]!.qualitys.join('/') }}</template>
+                </span>
+              </div>
+            </div>
+            <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
+            <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
+        </div>
       </div>
-      <div class="row">
-        <span class="label">跳过已存在<span class="muted"> · 下载目录里已有同名同格式文件时不重复下载</span></span>
-        <input v-model="dlSkipExisting" type="checkbox" class="switch" @change="saveDownload" />
-      </div>
-      <div class="row">
-        <span class="label">下载速度<span class="muted"> · 批量下载时避免被音源限流</span></span>
-        <select v-model="dlPace" class="select" @change="saveDownload">
-          <option value="fast">极速（不限速）</option>
-          <option value="gentle">温和（512 KB/s，间隔 2 秒）</option>
-          <option value="real">真人听歌（按音质码率，间隔 3.5 秒）</option>
-        </select>
-      </div>
-      <div class="row">
-        <span class="label">FFmpeg<span class="muted"> · 仅流式音源（m3u8/mpd）需要</span></span>
-        <span class="muted" :title="dlFound || ''">{{ dlFound ? '已找到' : '未找到（不影响直链下载与标签）' }}</span>
-      </div>
-      <div class="row">
-        <input v-model="dlFfmpeg" class="text-input" placeholder="留空则自动探测（程序目录 / 系统 PATH）" @keydown.enter="saveDownload" />
-        <button class="pill-btn small ghost" @click="saveDownload">保存</button>
-      </div>
-    </div>
 
-    <h2 class="group-title">歌词外观（主界面歌词）</h2>
-    <div class="card">
-      <div class="row">
-        <span class="label">颜色<span class="muted"> · 全屏歌词/侧栏歌词共用</span></span>
-        <select v-model="settings.lyricColor" class="select">
-          <option value="theme">跟随主题</option>
-          <option v-for="c in DL_COLORS" :key="c.key" :value="c.key">{{ c.name }}</option>
-        </select>
+      <div class="src-head">
+        <b>未启用</b>
+        <span class="muted">{{ disabledSources.length }}</span>
+        <span v-if="disabledSources.length" class="muted small">关掉的源不加载脚本，省内存</span>
       </div>
-      <div class="row">
-        <span class="label">字号<span class="muted"> · {{ settings.lyricFontSize }}px</span></span>
-        <input v-model.number="settings.lyricFontSize" type="range" min="16" max="56" step="2" class="slider" />
+      <div v-if="!disabledSources.length" class="card">
+        <div class="row muted">所有导入的源都在启用中</div>
       </div>
-      <div class="row">
-        <span class="label">行距<span class="muted"> · {{ settings.lyricLineGap }}px</span></span>
-        <input v-model.number="settings.lyricLineGap" type="range" min="0" max="40" step="2" class="slider" />
+      <div v-else class="card">
+        <div v-for="a in disabledSources" :key="a.id" class="row api off" :data-id="a.id">
+          <span class="grip-ph" aria-hidden="true" />
+          <input class="switch" type="checkbox" :disabled="busy" title="启用" @change="toggle(a.id, true)" />
+          <div class="api-info">
+              <div class="api-name">
+                <span v-if="st.activeId === a.id" class="status" :class="st.status">
+                  {{ st.status === 'ok' ? '首选' : st.status === 'loading' ? '加载中' : st.status === 'error' ? '出错' : '' }}
+                </span>
+                <span v-else-if="rowStatus(a.id) === 'ok'" class="status ok">备用</span>
+                <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
+                <span v-else-if="!enabledOf(a.id)" class="status">已停用</span>
+                <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
+                <span class="sname">{{ a.name }}</span>
+                <span v-if="a.version" class="ver">v{{ a.version }}</span>
+              </div>
+              <div class="api-desc">
+                {{ a.description || '—' }}<template v-if="a.author"> · {{ a.author }}</template>
+              </div>
+              <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
+              <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
+              <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
+                <span v-for="s in SOURCES" :key="s" class="cap" :class="{ off: !caps[s] }">
+                  {{ SOURCE_NAMES[s] }}<template v-if="caps[s]"> · {{ caps[s]!.qualitys.join('/') }}</template>
+                </span>
+              </div>
+            </div>
+            <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
+            <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
+        </div>
       </div>
-      <div class="row">
-        <span class="label">对齐</span>
-        <select v-model="settings.lyricAlign" class="select">
-          <option value="left">靠左</option><option value="center">居中</option><option value="right">靠右</option>
-        </select>
-      </div>
-    </div>
 
-    <h2 class="group-title">桌面歌词</h2>
-    <div class="card">
-      <div class="row">
-        <span class="label">桌面歌词<span class="muted"> · 独立悬浮窗，默认关闭（开启约占 30–60MB 内存，关闭即释放）</span></span>
-        <input
-          v-model="settings.desktopLyrics"
-          type="checkbox"
-          class="switch"
-          :disabled="busyLyrics"
-          @change="toggleDesktopLyrics"
-        />
+      <div v-if="st.alert" class="card alert">
+        <div class="row"><b>自定义源更新提示</b></div>
+        <div class="row pre">{{ st.alert.log }}</div>
+        <div v-if="isWebUrl(st.alert.updateUrl)" class="row">
+          <a :href="st.alert.updateUrl" class="pill-btn small" @click.prevent="openLink(st.alert.updateUrl)">前往更新</a>
+        </div>
       </div>
-      <template v-if="settings.desktopLyrics">
+      <button v-if="st.logs.length" class="logs-toggle" @click="showLogs = !showLogs">{{ showLogs ? '隐藏' : '查看' }}脚本日志（{{ st.logs.length }}）</button>
+      <div v-if="showLogs" class="card logs">
+        <div v-for="(l, i) in st.logs" :key="i" class="log" :class="l.level">{{ l.message }}</div>
+      </div>
+
+        </section>
+        <section v-show="tab === 'play'" class="pane">
+      <h2 class="group-title">播放</h2>
+      <div class="card">
         <div class="row">
-          <span class="label">解锁悬浮窗<span class="muted"> · 锁定（鼠标穿透）后从这里解锁</span></span>
-          <button class="pill-btn small ghost" @click="unlockLyrics">解锁</button>
-        </div>
-        <div class="row">
-          <span class="label">行距<span class="muted"> · {{ settings.dlLineGap }}px</span></span>
-          <input v-model.number="settings.dlLineGap" type="range" min="0" max="30" step="2" class="slider" />
-        </div>
-        <div class="row">
-          <span class="label">字号<span class="muted"> · {{ settings.dlFontSize }}px</span></span>
-          <input
-            v-model.number="settings.dlFontSize"
-            type="range"
-            min="16"
-            max="48"
-            step="2"
-            class="slider"
-            @change="applyLyricsSize"
-          />
-        </div>
-        <div class="row">
-          <span class="label">宽度<span class="muted"> · {{ settings.dlWidth }}px</span></span>          <input
-            v-model.number="settings.dlWidth"
-            type="range"
-            min="400"
-            max="1100"
-            step="20"
-            class="slider"
-            @change="applyLyricsSize"
-          />
-        </div>
-        <div class="row">
-          <span class="label">颜色</span>
-          <select v-model="settings.dlColor" class="select">
-            <option v-for="c in DL_COLORS" :key="c.key" :value="c.key">{{ c.name }}</option>
+          <span class="label">首选音质</span>
+          <select v-model="settings.quality" class="select">
+            <option v-for="q in qualities" :key="q" :value="q">{{ QUALITY_NAMES[q] }}</option>
           </select>
         </div>
         <div class="row">
-          <span class="label">透明度<span class="muted"> · {{ Math.round(settings.dlOpacity * 100) }}%</span></span>
-          <input
-            v-model.number="settings.dlOpacity"
-            type="range"
-            min="0.3"
-            max="1"
-            step="0.05"
-            class="slider"
-          />
+          <span class="label">播放出错时自动播放下一首</span>
+          <input v-model="settings.autoSkip" type="checkbox" class="switch" />
         </div>
         <div class="row">
-          <span class="label">暂停时隐藏<span class="muted"> · 恢复播放自动显示</span></span>
-          <input v-model="settings.dlPauseHide" type="checkbox" class="switch" />
-        </div>
-        <div class="row">
-          <span class="label">对齐</span>
-          <select v-model="settings.dlAlign" class="select">
-            <option value="left">靠左</option>
-            <option value="center">居中</option>
-            <option value="right">靠右</option>
+          <span class="label">主页、排行榜和歌单的默认平台</span>
+          <select v-model="settings.source" class="select">
+            <option v-for="s in SOURCES" :key="s" :value="s as Source">{{ SOURCE_NAMES[s] }}</option>
           </select>
         </div>
         <div class="row">
-          <span class="hint" style="flex: 1">
-            歌词窗口可拖动，位置自动记忆；🔒 锁定为鼠标穿透（防误点），锁定后用上面的「解锁」按钮恢复。
-          </span>
+          <span class="label">音频缓存<span class="muted"> · 听过的歌下次走本地，最多约 2 GB</span></span>
+          <span class="muted">{{ cacheInfo.count ? `${cacheInfo.label} · ${cacheInfo.count} 首` : '空' }}</span>
+          <button class="pill-btn small ghost" :disabled="!cacheInfo.count" @click="clearCache">清除</button>
         </div>
-      </template>
-    </div>
+      </div>
 
-    <h2 class="group-title">数据</h2>
-    <p class="hint">
-      备份与恢复「设置、歌单（我喜欢的/自建歌单/最近播放）、音源」。导入时同名文件覆盖，音源按内容去重；部分设置重启应用后完全生效。
-    </p>
-    <div class="card">
-      <div class="row">
-        <span class="label">导出用户数据</span>
-        <button class="pill-btn small ghost" :disabled="busyData" @click="doExport">{{ busyData ? '导出中…' : '导出到文件…' }}</button>
-      </div>
-      <div class="row">
-        <span class="label">导入用户数据<span class="muted"> · 会覆盖现有设置与歌单</span></span>
-        <button class="pill-btn small ghost" :disabled="busyData" @click="doImport">{{ busyData ? '导入中…' : '从文件导入…' }}</button>
-      </div>
-    </div>
-
-    <h2 class="group-title">外观</h2>
-    <div class="card">
-      <div class="row">
-        <span class="label">外观</span>
-        <Segmented v-model="settings.theme" :options="themeOpts" />
-      </div>
-      <div class="row">
-        <span class="label">播放页动态背景</span>
-        <input v-model="settings.animatedBackground" type="checkbox" class="switch" />
-      </div>
-      <div class="row">
-        <span class="label">歌词远处行模糊</span>
-        <input v-model="settings.lyricBlur" type="checkbox" class="switch" />
-      </div>
-      <div class="row">
-        <span class="label">显示歌词翻译</span>
-        <input v-model="settings.showTranslation" type="checkbox" class="switch" />
-      </div>
-      <div class="row">
-        <span class="label">显示罗马音</span>
-        <input v-model="settings.showRoma" type="checkbox" class="switch" />
-      </div>
-    </div>
-
-    <h2 class="group-title">关于</h2>
-    <div class="card">
-      <div class="row about">
-        <div>
-          <b>洛雪音乐 AM</b> 0.1.0 · Rust + Tauri<br />
-          <span class="muted">
-            搜索、排行榜、歌单与歌词接口移植自 LX Music（lyswhut/lx-music-desktop，Apache-2.0）。界面风格参考 Apple Music，与 Apple 无关。
-          </span>
+        </section>
+        <section v-show="tab === 'download'" class="pane">
+      <h2 class="group-title">下载</h2>
+      <p class="hint">
+        下载的文件按下方模板命名，写入歌名、歌手、专辑、封面与歌词。流式音源（m3u8/mpd）需要 FFmpeg，直链下载与写标签不再需要。
+      </p>
+      <div class="card">
+        <div class="row">
+          <span class="label">下载目录</span>
+          <input v-model="dlDir" class="text-input" placeholder="默认为系统音乐目录" @keydown.enter="saveDownload" />
+          <button class="pill-btn small ghost" @click="saveDownload">保存</button>
         </div>
+        <div class="row">
+          <span class="label">并行数<span class="muted"> · 同时下载的任务数，越高越快也越容易触发音源风控</span></span>
+          <select v-model.number="dlParallel" class="select" @change="saveDownload">
+            <option :value="1">1（最稳）</option>
+            <option :value="2">2</option>
+            <option :value="3">3（官方默认）</option>
+            <option :value="4">4</option>
+            <option :value="5">5</option>
+            <option :value="6">6（最快）</option>
+          </select>
+        </div>
+        <div class="row">
+          <span class="label">文件命名</span>
+          <select v-model="dlFileName" class="select" @change="saveDownload">
+            <option value="title-artist">歌名 - 歌手</option>
+            <option value="artist-title">歌手 - 歌名</option>
+            <option value="title">歌名</option>
+          </select>
+        </div>
+        <div class="row">
+          <span class="label">跳过已存在<span class="muted"> · 下载目录里已有同名同格式文件时不重复下载</span></span>
+          <input v-model="dlSkipExisting" type="checkbox" class="switch" @change="saveDownload" />
+        </div>
+        <div class="row">
+          <span class="label">FFmpeg<span class="muted"> · 仅流式音源（m3u8/mpd）需要</span></span>
+          <span class="muted" :title="dlFound || ''">{{ dlFound ? '已找到' : '未找到（不影响直链下载与标签）' }}</span>
+        </div>
+        <div class="row">
+          <input v-model="dlFfmpeg" class="text-input" placeholder="留空则自动探测（程序目录 / 系统 PATH）" @keydown.enter="saveDownload" />
+          <button class="pill-btn small ghost" @click="saveDownload">保存</button>
+        </div>
+      </div>
+
+        </section>
+                <section v-show="tab === 'dlyric'" class="pane">
+      <h2 class="group-title">桌面歌词</h2>
+      <div class="card">
+        <div class="row">
+          <span class="label">桌面歌词<span class="muted"> · 独立悬浮窗，默认关闭（开启约占 30–60MB 内存，关闭即释放）</span></span>
+          <input
+            v-model="settings.desktopLyrics"
+            type="checkbox"
+            class="switch"
+            :disabled="busyLyrics"
+            @change="toggleDesktopLyrics"
+          />
+        </div>
+        <template v-if="settings.desktopLyrics">
+          <div class="row">
+            <span class="label">解锁悬浮窗<span class="muted"> · 锁定（鼠标穿透）后从这里解锁</span></span>
+            <button class="pill-btn small ghost" @click="unlockLyrics">解锁</button>
+          </div>
+          <div class="row">
+            <span class="label">行距<span class="muted"> · {{ settings.dlLineGap }}px</span></span>
+            <input v-model.number="settings.dlLineGap" type="range" min="0" max="30" step="2" class="slider" />
+          </div>
+          <div class="row">
+            <span class="label">字号<span class="muted"> · {{ settings.dlFontSize }}px</span></span>
+            <input
+              v-model.number="settings.dlFontSize"
+              type="range"
+              min="16"
+              max="48"
+              step="2"
+              class="slider"
+              @change="applyLyricsSize"
+            />
+          </div>
+          <div class="row">
+            <span class="label">宽度<span class="muted"> · {{ settings.dlWidth }}px</span></span>          <input
+              v-model.number="settings.dlWidth"
+              type="range"
+              min="400"
+              max="1100"
+              step="20"
+              class="slider"
+              @change="applyLyricsSize"
+            />
+          </div>
+          <div class="row">
+            <span class="label">颜色</span>
+            <select v-model="settings.dlColor" class="select">
+              <option v-for="c in DL_COLORS" :key="c.key" :value="c.key">{{ c.name }}</option>
+            </select>
+          </div>
+          <div class="row">
+            <span class="label">透明度<span class="muted"> · {{ Math.round(settings.dlOpacity * 100) }}%</span></span>
+            <input
+              v-model.number="settings.dlOpacity"
+              type="range"
+              min="0.3"
+              max="1"
+              step="0.05"
+              class="slider"
+            />
+          </div>
+          <div class="row">
+            <span class="label">暂停时隐藏<span class="muted"> · 恢复播放自动显示</span></span>
+            <input v-model="settings.dlPauseHide" type="checkbox" class="switch" />
+          </div>
+          <div class="row">
+            <span class="label">对齐</span>
+            <select v-model="settings.dlAlign" class="select">
+              <option value="left">靠左</option>
+              <option value="center">居中</option>
+              <option value="right">靠右</option>
+            </select>
+          </div>
+          <div class="row">
+            <span class="hint" style="flex: 1">
+              歌词窗口可拖动，位置自动记忆；🔒 锁定为鼠标穿透（防误点），锁定后用上面的「解锁」按钮恢复。
+            </span>
+          </div>
+        </template>
+      </div>
+
+        </section>
+        <section v-show="tab === 'data'" class="pane">
+      <h2 class="group-title">数据</h2>
+      <p class="hint">
+        备份与恢复「设置、歌单（我喜欢的/自建歌单/最近播放）、音源」。导入时同名文件覆盖，音源按内容去重；部分设置重启应用后完全生效。
+      </p>
+      <div class="card">
+        <div class="row">
+          <span class="label">导出用户数据</span>
+          <button class="pill-btn small ghost" :disabled="busyData" @click="doExport">{{ busyData ? '导出中…' : '导出到文件…' }}</button>
+        </div>
+        <div class="row">
+          <span class="label">导入用户数据<span class="muted"> · 会覆盖现有设置与歌单</span></span>
+          <button class="pill-btn small ghost" :disabled="busyData" @click="doImport">{{ busyData ? '导入中…' : '从文件导入…' }}</button>
+        </div>
+      </div>
+
+        </section>
+        <section v-show="tab === 'look'" class="pane">
+      <h2 class="group-title">外观</h2>
+      <div class="card">
+        <div class="row">
+          <span class="label">外观</span>
+          <Segmented v-model="settings.theme" :options="themeOpts" />
+        </div>
+        <div class="row">
+          <span class="label">播放页动态背景</span>
+          <input v-model="settings.animatedBackground" type="checkbox" class="switch" />
+        </div>
+        <div class="row">
+          <span class="label">
+            动态背景样式<span class="muted"> · 流光保留更多封面细节，三层分色相叠出光带。代价：三层全屏图层每帧都在动，比柔和色块更吃 GPU；窗口最小化/被盖住后系统会停掉出帧，基本不耗</span>
+          </span>
+          <Segmented v-model="settings.artVariant" :options="artOpts" />
+        </div>
+        <div class="row">
+          <span class="label">
+            磨砂玻璃背景<span class="muted"> · 面板半透明 + 背景虚化；关闭即回到原来的纯白界面</span>
+          </span>
+          <input v-model="settings.glass" type="checkbox" class="switch" />
+        </div>
+        <div class="row">
+          <span class="label">
+            玻璃样式<span class="muted"> · 液态玻璃会按边缘折射背后的内容，观感最好，但每个玻璃面板都要逐帧重新采样背后的画面，是最费显卡的一项；磨砂走 GPU 快路径，轻很多。两者和流光同时开会叠加开销</span>
+          </span>
+          <Segmented v-model="settings.glassStyle" :options="glassOpts" :class="{ dimmed: !settings.glass }" />
+        </div>
+        <div class="row">
+          <span class="label">
+            玻璃取色<span class="muted"> · 跟随封面：从当前封面取一个主色给玻璃和背景上色，换歌时重算一次（8×8 采样，几乎不占资源）</span>
+          </span>
+          <Segmented v-model="settings.glassTint" :options="tintOpts" :class="{ dimmed: !settings.glass }" />
+        </div>
+        <div class="row">
+          <span class="label">播放条<span class="muted"> · 悬浮胶囊的进度沿胶囊轮廓环绕；贴底条是原来的通栏样式</span></span>
+          <Segmented v-model="settings.playerStyle" :options="dockOpts" />
+        </div>
+        <div class="row">
+          <span class="label">播放条宽度<span class="muted"> · 占窗口宽度的比例，默认 4/5</span></span>
+          <input v-model.number="settings.playerWidth" type="range" min="60" max="100" step="1" class="slider" />
+          <span class="muted" style="width: 40px; text-align: right">{{ settings.playerWidth }}%</span>
+        </div>
+      </div>
+
+        </section>
       </div>
     </div>
   </div>
@@ -521,13 +730,94 @@ onMounted(() => {
 
 <style scoped>
 .settings {
-  max-width: 820px;
+  max-width: 1060px;
 }
-.group-title {
-  margin: 28px 0 8px 4px;
-  font-size: 13px;
-  font-weight: 700;
+/* 左导航 + 右内容（QueMusic 设置页的分节结构：左边一列图标文字，右边只放当前分节） */
+.settings-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 36px;
+}
+.set-nav {
+  position: sticky;
+  top: 0;
+  width: 176px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 2px;
+}
+.set-tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 13.5px;
   color: var(--text-2);
+  text-align: left;
+  transition: background 0.14s, color 0.14s;
+}
+.set-tab :deep(.icon) {
+  color: var(--text-3);
+  flex: none;
+  transition: color 0.14s;
+}
+.set-tab:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+.set-tab:hover :deep(.icon) {
+  color: var(--text-2);
+}
+.set-tab.on {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.set-tab.on :deep(.icon) {
+  color: #fff;
+}
+.set-panes {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 40px;
+}
+.pane {
+  animation: pane-in 0.24s var(--ease-spring);
+}
+.pane > .group-title:first-child {
+  margin-top: 4px;
+}
+@keyframes pane-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Same section marker as the rest of the app: short blue bar + bold title. */
+.group-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 30px 0 10px 2px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+.group-title::before {
+  content: '';
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--accent);
 }
 .hint {
   margin: 0 4px 10px;
@@ -536,17 +826,18 @@ onMounted(() => {
   line-height: 1.55;
 }
 .card {
-  border-radius: 10px;
-  background: var(--row-alt);
-  box-shadow: inset 0 0 0 1px var(--sep);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--card-border);
   overflow: hidden;
 }
 .row {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 44px;
-  padding: 8px 14px;
+  min-height: 50px;
+  padding: 9px 16px;
 }
 .row + .row {
   border-top: 1px solid var(--sep);
@@ -559,6 +850,7 @@ onMounted(() => {
 }
 .api {
   align-items: flex-start;
+  transition: background 0.14s ease, box-shadow 0.18s ease, transform 0.18s var(--ease-spring);
   padding-top: 12px;
   padding-bottom: 12px;
 }
@@ -582,6 +874,80 @@ onMounted(() => {
   border-radius: 50%;
   background: #fff;
 }
+.src-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 18px 0 8px;
+  font-size: 13px;
+}
+.src-head b {
+  font-weight: 650;
+}
+.src-head .small {
+  font-size: 11.5px;
+}
+.grip {
+  margin-top: 3px;
+  flex: none;
+  width: 14px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+}
+.grip:hover {
+  color: var(--text-2);
+}
+.grip-ph {
+  width: 14px;
+  flex: none;
+}
+.grip:active {
+  cursor: grabbing;
+}
+.api > .switch {
+  margin-top: 1px;
+  flex: none;
+}
+/* 拖动中：照 CyShineMusic 的 proxyDecorator —— 不是描边，而是"卡片抬起来"
+   （同色底 + elevation 6 的阴影 + 圆角 + 轻微放大），松手落回原样 */
+.api.dragging {
+  background: var(--bg-elev);
+  border-radius: 10px;
+  border-color: transparent;
+  box-shadow: 0 10px 26px rgba(16, 24, 40, 0.2), 0 3px 8px rgba(16, 24, 40, 0.1);
+  position: relative;
+  z-index: 3;
+  user-select: none;
+  /* 跟手的东西不能有过渡，否则会"追不上"指针 */
+  transition: background 0.14s ease, box-shadow 0.18s ease;
+}
+/* 卡片默认裁圆角，抬起时的阴影需要溢出一点点 */
+.card:has(.api.dragging) {
+  overflow: visible;
+}
+.card:has(.api.dragging) .api {
+  will-change: transform;
+}
+/* 松手提交顺序的那一帧：位置必须瞬间落定，不能补间 */
+.card.no-anim .api {
+  transition: none !important;
+}
+.api.off .api-name {
+  color: var(--text-2);
+}
+.rate {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
 .api-info {
   flex: 1;
   min-width: 0;
@@ -590,7 +956,13 @@ onMounted(() => {
   font-weight: 600;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+.api-name .sname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ver {
   font-weight: 500;
@@ -683,12 +1055,27 @@ onMounted(() => {
   color: #c98a00;
 }
 .select {
-  height: 28px;
-  border-radius: 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 30px;
+  border-radius: 999px;
   border: 0;
-  padding: 0 8px;
-  background: var(--fill);
+  outline: none;
+  padding: 0 26px 0 13px;
+  background-color: var(--fill);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%236e6e73' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
   color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: box-shadow 0.15s, background-color 0.15s;
+}
+.select:hover {
+  background-color: var(--fill-strong);
+}
+.select:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .switch {
   appearance: none;
@@ -713,7 +1100,7 @@ onMounted(() => {
   transition: transform 0.25s var(--ease-spring);
 }
 .switch:checked {
-  background: #30d158;
+  background: var(--accent);
 }
 .switch:checked::after {
   transform: translateX(16px);
