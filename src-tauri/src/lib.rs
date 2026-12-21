@@ -417,6 +417,20 @@ async fn pick_folder(svc: tauri::State<'_, Arc<Service>>) -> Result<Option<Strin
     Ok(picked.map(|p| p.to_string_lossy().into_owned()))
 }
 
+/// 选一张图片（设置页「应用背景 → 图片」）。取消返回 null。
+#[tauri::command]
+async fn pick_image() -> Result<Option<String>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("选择背景图片")
+            .add_filter("图片", &["png", "jpg", "jpeg", "webp", "bmp", "gif"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| format!("任务失败：{e}"))?;
+    Ok(picked.map(|p| p.to_string_lossy().into_owned()))
+}
+
 /// 打开桌面歌词悬浮窗（透明、置顶、不进任务栏）。已存在则显示。
 #[tauri::command]
 async fn lyrics_window_open(
@@ -761,6 +775,7 @@ pub fn run() {
             import_data,
             save_bytes,
             pick_folder,
+            pick_image,
             lyrics_window_open,
             lyrics_window_close,
             lyrics_window_lock,

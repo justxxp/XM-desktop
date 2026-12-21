@@ -5,8 +5,11 @@ import { QUALITY_NAMES } from '../lib/types'
 import type { Quality, Source } from '../lib/types'
 import { debounce } from '../lib/format'
 import { installLiquidGlassFilter } from '../lib/liquidGlass'
+import { BACK_MODES, buildPalette, COLOR_SCHEMES, DEFAULT_COLORS, hexToHsv, hsva, css } from '../lib/palette'
+import type { BackMode, ColorScheme } from '../lib/palette'
+import { setWindowBackdrop, toCssUrl } from '../lib/backdrop'
 
-export const SETTINGS_SCHEMA_VERSION = 2
+export const SETTINGS_SCHEMA_VERSION = 3
 
 export interface Settings {
   source: Source
@@ -15,20 +18,25 @@ export interface Settings {
   liteMode: boolean
   /** 下载默认音质：'best' = 取该源能给出的最高，取不到逐档降 */
   downloadQuality: Quality | 'best'
+  /** 全局主题：light / dark / auto（跟随系统）—— 对齐 QUE 的「全局主题」三项 */
   theme: 'auto' | 'light' | 'dark'
+  /** 全局主题色板（hex 列表）与当前选中项 —— 对齐 QUE 的 colorList / color */
+  themeColors: string[]
+  themeColorIdx: number
+  /** 配色方案：默认 / Material / FluentUI / QuietUI / Material You */
+  colorScheme: ColorScheme
+  /** 应用背景：默认 / 浅主题色 / 云母材质 / 图片 / 模糊窗口 */
+  background: BackMode
+  /** 背景图片（background === 'image' 时用；本地文件路径） */
+  backgroundImage: string
+  /** 胶囊液态玻璃（只作用于底部胶囊，来自 CY） */
+  pillLiquid: boolean
+  /** 播放页流光背景（只作用于沉浸播放页，来自 CY） */
+  npFlow: boolean
   autoSkip: boolean
   showTranslation: boolean
   showRoma: boolean
   lyricBlur: boolean
-  animatedBackground: boolean
-  /** 磨砂玻璃背景：半透明面板 + 背景虚化（新增可选项，关闭时保持原来的纯白观感） */
-  glass: boolean
-  /** 玻璃样式：frost = 原来的高斯磨砂；liquid = 液态玻璃（边缘折射） */
-  glassStyle: 'frost' | 'liquid'
-  /** 磨砂玻璃底色：fixed = 固定冷灰；cover = 跟着当前封面取色 */
-  glassTint: 'fixed' | 'cover'
-  /** 播放页动态背景：soft = 原来的柔和色块；flow = 流光（保留更多封面色彩细节） */
-  artVariant: 'soft' | 'flow'
   /** 本地音乐扫描目录（默认包含系统音乐文件夹与下载目录） */
   localDirs: string[]
   /** 侧栏宽度（px）：<150 时自动收成只剩图标的窄栏 */
@@ -84,15 +92,17 @@ export const settings = reactive<Settings>({
   liteMode: false,
   downloadQuality: 'best',
   theme: 'auto',
+  themeColors: [...DEFAULT_COLORS],
+  themeColorIdx: 0,
+  colorScheme: 'default',
+  background: 'default',
+  backgroundImage: '',
+  pillLiquid: false,
+  npFlow: false,
   autoSkip: true,
   showTranslation: true,
   showRoma: false,
   lyricBlur: true,
-  animatedBackground: true,
-  glass: false,
-  glassStyle: 'frost',
-  glassTint: 'fixed',
-  artVariant: 'soft',
   localDirs: [],
   sidebarWidth: 236,
   playerStyle: 'pill',
@@ -138,6 +148,16 @@ const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {
       delete s[k]
     }
   },
+  // v2 → v3：外貌系统整体换成 QUE 那套（全局主题/主题色/配色方案/应用背景），
+  // 旧的 glass / glassStyle / glassTint / animatedBackground / artVariant 全部下线。
+  // 老用户开过的效果尽量别丢：磨砂玻璃 → 模糊窗口；液态玻璃 → 胶囊液态玻璃；流光 → 播放页流光。
+  2: s => {
+    if (s.glass === true) s.background = 'blur'
+    if (s.glassStyle === 'liquid') s.pillLiquid = true
+    if (s.animatedBackground === true && s.artVariant === 'flow') s.npFlow = true
+    if (s.animatedBackground === false) s.npFlow = false
+    for (const k of ['glass', 'glassStyle', 'glassTint', 'animatedBackground', 'artVariant']) delete s[k]
+  },
 }
 
 /** 已知键 = 默认值的所有键：载入时只接受这些键，杜绝脏键污染 */
@@ -168,7 +188,6 @@ export async function loadSettings() {
   }
   loaded = true
   applyTheme()
-  applyGlass()
 }
 
 const save = debounce(() => {
@@ -181,29 +200,80 @@ watch(settings, save, { deep: true })
 // 主/浮两端逐键对键名，这里从架构上铲掉这个错法。
 
 const media = window.matchMedia('(prefers-color-scheme: dark)')
-export function applyTheme() {
-  const dark = settings.theme === 'dark' || (settings.theme === 'auto' && media.matches)
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-}
-media.addEventListener('change', applyTheme)
-watch(() => settings.theme, applyTheme)
 
-/** 磨砂玻璃：只切一个 data 属性，样式全部在 base.css 里，关掉即恢复原样 */
-/** 内核能不能吃 url() 形式的 backdrop-filter（Chromium 系可以，别的内核退回磨砂） */
+/** 当前是不是深色角色（深色主题或跟随系统且系统是深色） */
+export function isDarkTheme(): boolean {
+  return settings.theme === 'dark' || (settings.theme === 'auto' && media.matches)
+}
+
+/** 内核能不能吃 url() 形式的 backdrop-filter（Chromium 系可以，别的内核退回普通磨砂） */
 const LIQUID_OK =
   typeof CSS === 'undefined' || typeof CSS.supports !== 'function'
     ? false
     : CSS.supports('backdrop-filter', 'url(#xm-liquid)') || CSS.supports('-webkit-backdrop-filter', 'url(#xm-liquid)')
 
-export function applyGlass() {
-  document.documentElement.dataset.glass = settings.glass ? '1' : '0'
-  const liquid = settings.glassStyle === 'liquid' && LIQUID_OK
-  document.documentElement.dataset.glassStyle = liquid ? 'liquid' : 'frost'
-  document.documentElement.dataset.tint = settings.glass && settings.glassTint === 'cover' ? '1' : '0'
-  // 位移图只在真的开到液态玻璃时才生成（一张 256² 的 canvas + 一次 toDataURL）
-  if (settings.glass && liquid) installLiquidGlassFilter()
+/**
+ * 重算整套色板并写进 <html style>。
+ * base.css 里的 :root 只是首帧兜底；启动后一切以这里算出来的为准，
+ * 这样「换主题色 → 整窗灰阶跟着色相走」才成立（QUE 的核心设计）。
+ */
+export function applyPalette() {
+  const root = document.documentElement
+  const dark = isDarkTheme()
+  root.dataset.theme = dark ? 'dark' : 'light'
+  const seed = settings.themeColors[settings.themeColorIdx] || DEFAULT_COLORS[0]
+  const translucent = settings.background === 'mica' || settings.background === 'blur' || settings.background === 'image'
+  const vars = buildPalette({ dark, seed, scheme: settings.colorScheme, translucent })
+  for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
+
+  // 浅主题色（QUE backmode=1）：整窗底换成主题色的极淡版
+  if (settings.background === 'tint') {
+    const { h, s } = hexToHsv(seed)
+    root.style.setProperty('--shell', css(hsva(h, Math.min(s * 0.3, 0.14), dark ? 0.13 : 0.962)))
+    const surface = css(hsva(h, Math.min(s * 0.18, 0.08), dark ? 0.2 : 1))
+    root.style.setProperty('--panel', surface)
+    root.style.setProperty('--card', surface)
+    root.style.setProperty('--bg-elev', surface)
+  }
+
+  root.dataset.bg = settings.background
+  root.style.setProperty('--bg-image', settings.backgroundImage ? `url("${toCssUrl(settings.backgroundImage)}")` : 'none')
+
+  // 云母 / 模糊窗口：真正的材质由 DWM 合成（窗口须 transparent），前端只给半透明底
+  void setWindowBackdrop(settings.background, dark)
+
+  // 胶囊液态玻璃的位移图：只在真开到时才生成（一张 256² canvas + toDataURL）
+  if (settings.pillLiquid && LIQUID_OK) installLiquidGlassFilter()
 }
-watch(() => [settings.glass, settings.glassStyle, settings.glassTint], applyGlass)
+
+/** 兼容旧调用点（App.vue / 设置页都在用 applyTheme） */
+export function applyTheme() {
+  applyPalette()
+}
+
+media.addEventListener('change', applyTheme)
+watch(
+  () =>
+    [
+      settings.theme,
+      settings.themeColorIdx,
+      settings.themeColors.join(','),
+      settings.colorScheme,
+      settings.background,
+      settings.backgroundImage,
+    ] as const,
+  applyTheme,
+)
+/** 胶囊液态玻璃只影响胶囊自己，用 data 属性切，不必整窗重算 */
+watch(
+  () => settings.pillLiquid,
+  v => {
+    document.documentElement.dataset.pillLiquid = v && LIQUID_OK ? '1' : '0'
+    if (v && LIQUID_OK) installLiquidGlassFilter()
+  },
+  { immediate: true },
+)
+
 
 /** 下载默认音质：'best' 交给后端按该源能力从高到低取 */
 export function downloadQualityValue(): Quality | 'best' {

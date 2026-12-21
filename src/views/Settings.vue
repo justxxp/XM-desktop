@@ -37,6 +37,8 @@ onMounted(async () => {
   }
 })
 import Segmented from '../components/Segmented.vue'
+import { BACK_MODES, COLOR_SCHEMES } from '../lib/palette'
+import { invoke } from '@tauri-apps/api/core'
 
 // 分节页签：只渲染当前分节（左侧导航，参照 QueMusic 设置页）
 // ?tab=look 之类的查询参数可以直接定位到某一节（方便分享/回看）
@@ -45,18 +47,56 @@ const TABS = ['source', 'play', 'lyric', 'download', 'dlyric', 'data', 'look'] a
 type Tab = (typeof TABS)[number]
 const qTab = String(useRoute().query.tab ?? '')
 const tab = ref<Tab>((TABS as readonly string[]).includes(qTab) ? (qTab as Tab) : 'source')
-const glassOpts = [
-  { value: 'frost' as const, label: '磨砂' },
-  { value: 'liquid' as const, label: '液态玻璃' },
-]
-const tintOpts = [
-  { value: 'fixed' as const, label: '固定冷灰' },
-  { value: 'cover' as const, label: '跟随封面' },
-]
-const artOpts = [
-  { value: 'soft' as const, label: '柔和色块' },
-  { value: 'flow' as const, label: '流光' },
-]
+const schemeLabel = computed(() => COLOR_SCHEMES.find(x => x.value === settings.colorScheme)?.label ?? '默认')
+const backLabel = computed(() => BACK_MODES.find(x => x.value === settings.background)?.label ?? '默认')
+function pickScheme(e: MouseEvent) {
+  openMenu(
+    e,
+    COLOR_SCHEMES.map(x => ({
+      label: `${settings.colorScheme === x.value ? '✓ ' : ''}${x.label}`,
+      action: () => (settings.colorScheme = x.value),
+    })),
+  )
+}
+function pickBack(e: MouseEvent) {
+  openMenu(
+    e,
+    BACK_MODES.map(x => ({
+      label: `${settings.background === x.value ? '✓ ' : ''}${x.label}`,
+      action: () => (settings.background = x.value),
+    })),
+  )
+}
+/** 主题色：用系统取色器加一色（QUE 最多 8 个，这里同口径） */
+const colorInput = ref<HTMLInputElement>()
+function addColor() {
+  if (settings.themeColors.length >= 8) {
+    toast('最多 8 个主题色')
+    return
+  }
+  colorInput.value?.click()
+}
+function commitColor(e: Event) {
+  const c = (e.target as HTMLInputElement).value
+  if (!c) return
+  settings.themeColors = [...settings.themeColors, c]
+  settings.themeColorIdx = settings.themeColors.length - 1
+}
+function removeColor(i: number) {
+  if (settings.themeColors.length <= 1) return
+  const next = settings.themeColors.filter((_, k) => k !== i)
+  settings.themeColors = next
+  if (settings.themeColorIdx >= next.length) settings.themeColorIdx = next.length - 1
+  else if (i < settings.themeColorIdx) settings.themeColorIdx -= 1
+}
+async function pickBgImage() {
+  try {
+    const p = await invoke<string | null>('pick_image')
+    if (p) settings.backgroundImage = p
+  } catch (err) {
+    toast(String(err))
+  }
+}
 const dockOpts = [
   { value: 'pill' as const, label: '悬浮胶囊' },
   { value: 'bottom' as const, label: '贴底条' },
@@ -440,9 +480,9 @@ function rowMessage(id: string) {
 }
 
 const themeOpts = [
-  { value: 'auto' as const, label: '自动' },
-  { value: 'light' as const, label: '浅色' },
-  { value: 'dark' as const, label: '深色' },
+  { value: 'light' as const, label: '浅色主题' },
+  { value: 'dark' as const, label: '深色主题' },
+  { value: 'auto' as const, label: '跟随系统' },
 ]
 const qualities: Quality[] = ['128k', '320k', 'flac', 'flac24bit']
 
@@ -1041,36 +1081,56 @@ onMounted(() => {
       <h2 class="group-title">外观</h2>
       <div class="card">
         <div class="row">
-          <span class="label">外观</span>
+          <span class="label">全局主题<span class="muted"> · 深色/浅色由整套色阶决定，不是两层遮罩</span></span>
           <Segmented v-model="settings.theme" :options="themeOpts" />
         </div>
         <div class="row">
-          <span class="label">播放页动态背景</span>
-          <input v-model="settings.animatedBackground" type="checkbox" class="switch" />
+          <span class="label">全局主题色<span class="muted"> · 整窗灰阶都按这个色相推（右键色块删除）</span></span>
+          <div class="swatches">
+            <button
+              v-for="(c, i) in settings.themeColors"
+              :key="c + '-' + i"
+              class="sw"
+              :class="{ on: i === settings.themeColorIdx }"
+              :style="{ background: c }"
+              :title="c"
+              @click="settings.themeColorIdx = i"
+              @contextmenu.prevent="removeColor(i)"
+            ></button>
+            <button class="sw add" title="添加主题色" @click="addColor">
+              <Icon name="plus" :size="13" />
+            </button>
+            <input ref="colorInput" type="color" class="color-input" @input="commitColor" />
+          </div>
         </div>
         <div class="row">
-          <span class="label">
-            动态背景样式<span class="muted"> · 流光保留更多封面细节，三层分色相叠出光带。代价：三层全屏图层每帧都在动，比柔和色块更吃 GPU；窗口最小化/被盖住后系统会停掉出帧，基本不耗</span>
-          </span>
-          <Segmented v-model="settings.artVariant" :options="artOpts" />
+          <span class="label">配色方案<span class="muted"> · 同一主题色推整套色阶的几种算法：默认 / Material / FluentUI / QuietUI / Material You</span></span>
+          <button class="pick" @click="pickScheme">
+            <span class="ellipsis">{{ schemeLabel }}</span>
+            <Icon name="chevronDown" :size="11" :stroke="2" />
+          </button>
         </div>
         <div class="row">
-          <span class="label">
-            磨砂玻璃背景<span class="muted"> · 面板半透明 + 背景虚化；关闭即回到原来的纯白界面</span>
-          </span>
-          <input v-model="settings.glass" type="checkbox" class="switch" />
+          <span class="label">应用背景<span class="muted"> · 云母材质与模糊窗口是系统材质（Win11），窗口底交给 DWM 合成；浅主题色是整窗换成主题色的极淡版</span></span>
+          <button class="pick" @click="pickBack">
+            <span class="ellipsis">{{ backLabel }}</span>
+            <Icon name="chevronDown" :size="11" :stroke="2" />
+          </button>
+        </div>
+        <div v-if="settings.background === 'image'" class="row">
+          <span class="label">背景图片<span class="muted"> · 整窗铺满，面板半透明浮在上面</span></span>
+          <button class="pill-btn small ghost" @click="pickBgImage">
+            {{ settings.backgroundImage ? '更换图片…' : '选择图片…' }}
+          </button>
+          <button v-if="settings.backgroundImage" class="pill-btn small ghost" @click="settings.backgroundImage = ''">清除</button>
         </div>
         <div class="row">
-          <span class="label">
-            玻璃样式<span class="muted"> · 液态玻璃会按边缘折射背后的内容，观感最好，但每个玻璃面板都要逐帧重新采样背后的画面，是最费显卡的一项；磨砂走 GPU 快路径，轻很多。两者和流光同时开会叠加开销</span>
-          </span>
-          <Segmented v-model="settings.glassStyle" :options="glassOpts" :class="{ dimmed: !settings.glass }" />
+          <span class="label">胶囊液态玻璃<span class="muted"> · 只作用于底部播放胶囊：边缘按背后画面折射，是 QUE 没有的额外一项</span></span>
+          <input v-model="settings.pillLiquid" type="checkbox" class="switch" />
         </div>
         <div class="row">
-          <span class="label">
-            玻璃取色<span class="muted"> · 跟随封面：从当前封面取一个主色给玻璃和背景上色，换歌时重算一次（8×8 采样，几乎不占资源）</span>
-          </span>
-          <Segmented v-model="settings.glassTint" :options="tintOpts" :class="{ dimmed: !settings.glass }" />
+          <span class="label">播放页流光<span class="muted"> · 只作用于沉浸播放页；比柔和色块保留更多封面细节，代价是三层全屏图层每帧都在动</span></span>
+          <input v-model="settings.npFlow" type="checkbox" class="switch" />
         </div>
         <div class="row">
           <span class="label">播放条<span class="muted"> · 悬浮胶囊的进度沿胶囊轮廓环绕；贴底条是原来的通栏样式</span></span>
@@ -1082,7 +1142,6 @@ onMounted(() => {
           <span class="muted" style="width: 40px; text-align: right">{{ settings.playerWidth }}%</span>
         </div>
       </div>
-
         </section>
       </div>
     </div>
@@ -1489,6 +1548,66 @@ onMounted(() => {
 }
 .log.warn {
   color: #c98a00;
+}
+/* 主题色色块 + 自绘下拉：跟播放页歌词设置同一套（原生 select 的展开列表是系统画的，跟这套 UI 不搭） */
+.swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sw {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+  transition: transform 0.16s var(--ease-spring), border-color 0.16s;
+}
+.sw:hover {
+  transform: scale(1.08);
+}
+.sw.on {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 2px var(--panel);
+}
+.sw.add {
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+  color: var(--text-2);
+  box-shadow: none;
+}
+.color-input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.pick {
+  height: 30px;
+  min-width: 118px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 13px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 12.5px;
+}
+.pick:hover {
+  background: var(--fill-strong);
+}
+.pick .ellipsis {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .select {
   appearance: none;

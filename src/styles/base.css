@@ -87,169 +87,43 @@
   color-scheme: dark;
 }
 
-/* ===== 磨砂玻璃外观（可选，默认关闭）=====
-   参照 QueMusic 的 blurOverlayColor #88fdfdff / primaryBlurColor #c4fdfdff：
-   底层是一层柔和的彩色晕染，面板改成半透明白 + backdrop 虚化。
-   只在 <html data-glass="1"> 时生效，关掉就完全回到原来的纯白观感。 */
-:root[data-glass='1'] {
-  --bg: transparent;
-  --bg-elev: rgba(255, 255, 255, 0.9);
-  --sidebar: transparent;
-  --toolbar: transparent;
-  --card: rgba(255, 255, 255, 0.72);
-  --card-border: rgba(255, 255, 255, 0.8);
-  --lcd: rgba(246, 247, 249, 0.7);
-  --lcd-border: rgba(238, 240, 243, 0.8);
-  --fill: rgba(241, 244, 249, 0.72);
-  --fill-strong: rgba(226, 231, 240, 0.9);
-  --row-alt: rgba(250, 251, 252, 0.5);
-  --row-hover: rgba(244, 246, 249, 0.82);
-  --sep: rgba(226, 230, 237, 0.8);
-  --shadow-card: none;
+/* ===== 应用背景（对齐 QUE 的「应用背景」五项）=====
+   颜色本身由 src/lib/palette.ts 在运行时算好写进 <html style>，这里只管
+   三件样式层的事：1) 云母/模糊窗口要把整窗底交给系统；2) 图片背景铺在 body 上；
+   3) 胶囊的液态玻璃（只作用于胶囊，来自 CY 项目，QUE 没有这一项）。 */
+
+/* 云母材质 / 模糊窗口：窗口是 transparent 的，DWM 在下面合成材质。
+   前端这几层必须是半透明（shell 走 0.72~0.82 档），否则材质被盖死看不见。 */
+:root[data-bg='mica'] body,
+:root[data-bg='blur'] body,
+:root[data-bg='image'] body {
+  background-color: transparent;
 }
-:root[data-glass='1'] body {
-  background:
-    radial-gradient(1100px 720px at 6% -14%, #c9ddff 0%, rgba(201, 221, 255, 0) 64%),
-    radial-gradient(900px 640px at 94% 2%, #d7dcff 0%, rgba(215, 220, 255, 0) 62%),
-    radial-gradient(880px 780px at 62% 112%, #c6e6ff 0%, rgba(198, 230, 255, 0) 64%),
-    radial-gradient(700px 520px at 40% 60%, #eef4ff 0%, rgba(238, 244, 255, 0) 70%),
-    linear-gradient(180deg, #f4f8ff 0%, #e8eefb 100%);
-  background-attachment: fixed;
-}
-:root[data-glass='1'][data-theme='dark'] {
-  --bg: transparent;
-  --bg-elev: rgba(32, 33, 39, 0.9);
-  --sidebar: transparent;
-  --toolbar: transparent;
-  --card: rgba(32, 33, 39, 0.72);
-  --card-border: rgba(255, 255, 255, 0.07);
-  --lcd: rgba(33, 34, 40, 0.7);
-  --lcd-border: rgba(43, 44, 51, 0.8);
-  --fill: rgba(42, 43, 50, 0.72);
-  --fill-strong: rgba(56, 58, 66, 0.9);
-  --row-alt: rgba(28, 29, 34, 0.5);
-  --row-hover: rgba(38, 39, 45, 0.82);
-  --sep: rgba(255, 255, 255, 0.08);
-}
-:root[data-glass='1'][data-theme='dark'] body {
-  background:
-    radial-gradient(1100px 720px at 10% -10%, #1d2a45 0%, rgba(29, 42, 69, 0) 62%),
-    radial-gradient(900px 640px at 90% 6%, #2a2244 0%, rgba(42, 34, 68, 0) 60%),
-    radial-gradient(820px 760px at 60% 106%, #16303f 0%, rgba(22, 48, 63, 0) 62%),
-    linear-gradient(180deg, #14161b 0%, #101116 100%);
-  background-attachment: fixed;
-}
-/* 磨砂玻璃动态取色（外观 → 玻璃取色 = 跟随封面）：背景与面板都由封面主色派生。
-   变量由 src/lib/tint.ts 写在 <html> 上，换封面时算一次，不常驻。 */
-:root[data-glass='1'][data-tint='1'] body {
-  background:
-    radial-gradient(1100px 720px at 6% -14%, hsl(var(--tint-h) var(--tint-s) 86%) 0%, hsl(var(--tint-h) var(--tint-s) 86% / 0) 64%),
-    radial-gradient(900px 640px at 94% 2%, hsl(var(--tint-h2) var(--tint-s) 88%) 0%, hsl(var(--tint-h2) var(--tint-s) 88% / 0) 62%),
-    radial-gradient(880px 780px at 62% 112%, hsl(var(--tint-h) var(--tint-s) 88%) 0%, hsl(var(--tint-h) var(--tint-s) 88% / 0) 64%),
-    linear-gradient(180deg, hsl(var(--tint-h) 52% 97%) 0%, hsl(var(--tint-h) 48% 92%) 100%);
-  background-attachment: fixed;
-}
-:root[data-glass='1'][data-tint='1'] {
-  --sidebar: transparent;
-  --toolbar: transparent;
-  --card: hsl(var(--tint-h) 55% 99% / 0.7);
-  --lcd: hsl(var(--tint-h) 40% 97% / 0.68);
-  --fill: hsl(var(--tint-h) 40% 96% / 0.7);
-  --fill-strong: hsl(var(--tint-h) 45% 92% / 0.88);
-  --row-hover: hsl(var(--tint-h) 45% 97% / 0.8);
-}
-:root[data-glass='1'][data-tint='1'][data-theme='dark'] body {
-  background:
-    radial-gradient(1100px 720px at 10% -10%, hsl(var(--tint-h) 42% 20%) 0%, hsl(var(--tint-h) 42% 20% / 0) 62%),
-    radial-gradient(900px 640px at 90% 6%, hsl(var(--tint-h2) 40% 22%) 0%, hsl(var(--tint-h2) 40% 22% / 0) 60%),
-    radial-gradient(820px 760px at 60% 106%, hsl(var(--tint-h) 46% 18%) 0%, hsl(var(--tint-h) 46% 18% / 0) 62%),
-    linear-gradient(180deg, hsl(var(--tint-h) 24% 10%) 0%, hsl(var(--tint-h) 22% 7%) 100%);
-  background-attachment: fixed;
-}
-:root[data-glass='1'][data-tint='1'][data-theme='dark'] {
-  --sidebar: transparent;
-  --toolbar: transparent;
-  /* 染色版也走同一套三阶：页面 = tint 11%，面板 = tint 18%。
-     --tint-h 是运行时注入的，万一还没注入（首次启动、JS 失败）就退回中性 240，
-     否则整条 hsl() 会失效、--shell/--panel 变空 → 又回到「全窗透明、碎成几块」。 */
-  --shell: hsl(var(--tint-h, 240) 22% 11% / 0.94);
-  --panel: hsl(var(--tint-h, 240) 22% 18% / 0.86);
-  --card: hsl(var(--tint-h, 240) 22% 14% / 0.7);
-  --lcd: hsl(var(--tint-h, 240) 22% 15% / 0.68);
-  --fill: hsl(var(--tint-h, 240) 20% 18% / 0.7);
-  --fill-strong: hsl(var(--tint-h, 240) 20% 24% / 0.88);
-  --row-hover: hsl(var(--tint-h, 240) 20% 17% / 0.8);
-}
-/* 玻璃模式：窗口底这一层要「够实」，玻璃感交给卡片/胶囊那几层去做。
-   原来照 QUE 用了 0.82，但 QUE 的 0.82 是压在它自己那张很暗很虚的壁纸上；
-   我们底下是一组高对比的彩色光斑（#c9ddff 这种），透 18% 就会在
-   侧栏／顶栏／底条／内容之间拉出 6~8 个色阶的差，配着分隔线看就是几块大色块。
-   收到 0.94：只透一点点光斑当呼吸感，整窗基本一色。 */
-:root[data-glass='1'] {
-  --shell: rgba(233, 233, 238, 0.94);
-  --panel: rgba(253, 253, 255, 0.8);
-  --sidebar: transparent;
-  --toolbar: transparent;
-}
-:root[data-glass='1'][data-theme='dark'] {
-  --shell: rgba(28, 28, 30, 0.94);
-  --panel: rgba(45, 44, 49, 0.86);
-  --sidebar: transparent;
-  --toolbar: transparent;
-}
-/* 顶栏不再单独上色：它属于页面层，跟侧栏、底条同一个底（QUE 的顶栏也是页面色） */
-/* 面板虚化：侧栏、顶栏、播放栏、卡片统一吃同一层 backdrop（不支持的场合自动退化为半透明） */
-:root[data-glass='1'] .sidebar,
-:root[data-glass='1'] .bar,
-:root[data-glass='1'] .card,
-:root[data-glass='1'] .tile,
-:root[data-glass='1'] .side,
-:root[data-glass='1'] .pill {
-  -webkit-backdrop-filter: blur(24px) saturate(1.6);
-  backdrop-filter: blur(24px) saturate(1.6);
+/* 图片背景：整张铺满、裁切居中；面板半透明浮在上面 */
+:root[data-bg='image'] body {
+  background-image: var(--bg-image, none);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
 }
 
-/* 底部胶囊：.pill 的底原本是实色 --bg-elev，backdrop-filter 被自己这层不透明底
-   盖住，所以磨砂/液态玻璃在胶囊上一直看不出效果。玻璃模式换成半透明底
-   （QUE 的 blurSecondaryColor 就是 0.62 档），下面才吃得到 backdrop。 */
-:root[data-glass='1'] .pill {
-  background: rgba(255, 255, 255, 0.62);
-  box-shadow: 0 10px 30px rgba(16, 24, 40, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.7);
-}
-:root[data-glass='1'][data-theme='dark'] .pill {
-  background: rgba(45, 44, 49, 0.62);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-}
-
-/* ===== 液态玻璃（磨砂的第二档，可选）=====
-   和磨砂同一层半透明底，区别在于 backdrop 里多了一个 feDisplacementMap：
-   位移图按"到边框的距离"生成，于是背景在面板边缘被推开，像真的透镜。
-   位移图由 src/lib/liquidGlass.ts 注入成 #xm-liquid。 */
-:root[data-glass='1'][data-glass-style='liquid'] .sidebar,
-:root[data-glass='1'][data-glass-style='liquid'] .bar,
-:root[data-glass='1'][data-glass-style='liquid'] .card,
-:root[data-glass='1'][data-glass-style='liquid'] .tile,
-:root[data-glass='1'][data-glass-style='liquid'] .side,
-:root[data-glass='1'][data-glass-style='liquid'] .pill {
+/* 胶囊液态玻璃：background 半透明 + 位移折射（KE 的 blurSecondaryColor 0.62 档）。
+   只在 data-pill-liquid=1 时开，其余界面一律实色浮起。 */
+:root[data-pill-liquid='1'] .pill {
   -webkit-backdrop-filter: url(#xm-liquid) blur(9px) saturate(1.5);
   backdrop-filter: url(#xm-liquid) blur(9px) saturate(1.5);
-}
-/* 玻璃的"边"：一道内高光 + 一圈更亮的描边，折射才有个落点 */
-:root[data-glass='1'][data-glass-style='liquid'] .card,
-:root[data-glass='1'][data-glass-style='liquid'] .tile,
-:root[data-glass='1'][data-glass-style='liquid'] .pill {
+  background: rgba(255, 255, 255, 0.62);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.9),
     inset 0 -1px 0 rgba(255, 255, 255, 0.35),
-    var(--shadow-card, 0 6px 24px rgba(16, 24, 40, 0.07));
+    0 10px 30px rgba(16, 24, 40, 0.14);
 }
-:root[data-glass='1'][data-glass-style='liquid'][data-theme='dark'] .card,
-:root[data-glass='1'][data-glass-style='liquid'][data-theme='dark'] .tile,
-:root[data-glass='1'][data-glass-style='liquid'][data-theme='dark'] .pill {
+:root[data-pill-liquid='1'][data-theme='dark'] .pill {
+  background: rgba(45, 44, 49, 0.62);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
     inset 0 -1px 0 rgba(255, 255, 255, 0.05),
-    var(--shadow-card, 0 6px 24px rgba(0, 0, 0, 0.4));
+    0 10px 30px rgba(0, 0, 0, 0.45);
 }
 
 * {

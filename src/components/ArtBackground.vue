@@ -2,8 +2,8 @@
 // Living artwork background: a small sample of the cover, saturated and upscaled,
 // on three slowly drifting layers. Cheap: no live blur filters.
 //
-// Two variants, chosen in 外观 (`settings.artVariant`), the original one is never
-// replaced: `soft` samples 6×6 (flat colour fields), `flow` samples 28×28 and
+// 两档由「播放页流光」开关（settings.npFlow）切换：
+// `soft` samples 6×6 (flat colour fields), `flow` samples 28×28 and
 // tints two of the layers apart, so the cover keeps more of its structure and
 // the movement reads as flowing light. Both stay on the same trick: lay the
 // layers out tiny and let `scale()` blow them up, so no per-frame rasterising.
@@ -62,7 +62,7 @@ async function mountFlow(src: string) {
     flow?.stop()
     if (!cvEl.value) return
     flow = startFlowLight(cvEl.value, im, {
-      animate: () => !hidden.value && settings.animatedBackground,
+      animate: () => !hidden.value,
     })
   } catch {
     /* keep whatever is behind */
@@ -168,10 +168,10 @@ function load(src: string, variant: 'soft' | 'flow'): Promise<ImgSet> {
 }
 
 watch(
-  () => [props.src, settings.artVariant] as const,
-  async ([src, variant]) => {
+  () => [props.src, settings.npFlow] as const,
+  async ([src, flowOn]) => {
     if (!src) return
-    if (variant === 'flow') {
+    if (flowOn) {
       layers.value = []
       void mountFlow(src)
       return
@@ -180,7 +180,7 @@ watch(
     flow = null
     const key = ++seq
     try {
-      const imgs = await load(src, settings.artVariant)
+      const imgs = await load(src, 'soft')
       if (key !== seq) return
       layers.value = [...layers.value.slice(-1), { key, ...imgs }]
       setTimeout(() => {
@@ -195,9 +195,9 @@ watch(
 </script>
 
 <template>
-  <div class="bg" :class="{ still: !settings.animatedBackground, hidden }">
+  <div class="bg" :class="{ hidden }">
     <!-- 流光：极低分辨率 + 大模糊 + 拖影的 canvas，见 lib/flowLight.ts -->
-    <canvas v-if="settings.artVariant === 'flow'" ref="cvEl" class="flowcv" aria-hidden="true" />
+    <canvas v-if="settings.npFlow" ref="cvEl" class="flowcv" aria-hidden="true" />
     <TransitionGroup v-else name="fade">
       <div v-for="l in layers" :key="l.key" class="set">
         <img class="layer a" :src="l.plain" alt="" draggable="false" />
@@ -205,7 +205,7 @@ watch(
         <img class="layer c" :src="l.soft" alt="" draggable="false" />
       </div>
     </TransitionGroup>
-    <div class="shade" :class="{ flow: settings.artVariant === 'flow' }" />
+    <div class="shade" :class="{ flow: settings.npFlow }" />
   </div>
 </template>
 

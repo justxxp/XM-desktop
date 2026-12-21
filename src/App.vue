@@ -13,8 +13,7 @@ import Toasts from './components/Toasts.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import Icon from './components/Icon.vue'
 import { adoptLiteSession, current, next, prev, seek, player, toggle } from './stores/player'
-import { api, img, isTauri } from './lib/api'
-import { applyCoverTint } from './lib/tint'
+import { api, isTauri } from './lib/api'
 import { settings } from './stores/settings'
 import { emit as emitToWindows } from '@tauri-apps/api/event'
 import { ui } from './stores/ui'
@@ -50,17 +49,6 @@ watch(
     }, 80)
   },
   { deep: true },
-)
-
-// 玻璃取色 = 跟随时，换一次封面算一次主色（只在开启磨砂 + 跟随封面时才发图请求）
-watch(
-  () => [player.cover, current.value?.meta.picUrl, settings.glass, settings.glassTint] as const,
-  () => {
-    if (!settings.glass || settings.glassTint !== 'cover') return
-    const u = player.cover || current.value?.meta.picUrl
-    if (u) applyCoverTint(img(u, current.value?.source, 64))
-  },
-  { immediate: true },
 )
 
 function typing(e: KeyboardEvent) {
@@ -204,8 +192,11 @@ onMounted(() => {
   flex-direction: column;
   overflow: hidden;
 }
-/* 玻璃模式下整窗只有 .app 一层玻璃；内容区再叠一层 0.82 会变实、又跟四周有色差 */
-:root[data-glass='1'] .main {
+/* 云母 / 模糊窗口 / 图片背景：整窗只有 .app 一层半透明底，
+   内容区再叠一层会变实、又跟四周拉出色差（就是之前那些"大色块"） */
+:root[data-bg='mica'] .main,
+:root[data-bg='blur'] .main,
+:root[data-bg='image'] .main {
   background: transparent;
 }
 .main-row {
