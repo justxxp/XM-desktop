@@ -8,6 +8,7 @@ import NowPlaying from './components/NowPlaying.vue'
 import LyricsView from './components/LyricsView.vue'
 import QueuePopup from './components/QueuePopup.vue'
 import ContextMenu from './components/ContextMenu.vue'
+import { installTips } from './lib/tips'
 import Toasts from './components/Toasts.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import Icon from './components/Icon.vue'
@@ -93,6 +94,8 @@ if (isTauri) {
 }
 
 onMounted(() => {
+  // 全站 title="" 统一换成自绘气泡（原生那层灰白方块跟主题对不上）
+  installTips()
   if (isTauri) {
     setupTaskbar()
     // 从轻量模式回来：窗口刚重建，Rust 那边还在放，把队列和进度接回来再让它停

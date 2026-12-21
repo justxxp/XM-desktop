@@ -536,3 +536,36 @@ input[type='range'].slider::-moz-range-thumb {
 
 
 
+
+/* ── 全局悬停提示 ──────────────────────────────────────────────
+   替换系统那层灰白 title 气泡（那是 WebView 自己画的，CSS 碰不到）。
+   配方跟右键菜单一致：88% 的 --bg-elev + 大模糊 + --shadow-pop。
+   注意两行 backdrop-filter 的顺序不能反：压缩器合并同名前缀对时只留最后一条，
+   标准属性写在后面就会被吃掉（这个坑在胶囊玻璃上踩过一次）。 */
+.xm-tip {
+  position: fixed;
+  z-index: 450;
+  max-width: 300px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  backdrop-filter: blur(22px) saturate(1.7);
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  transform: translateY(2px);
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+  pointer-events: none;
+  visibility: hidden;
+}
+.xm-tip.on {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+}
