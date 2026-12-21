@@ -354,9 +354,15 @@ function stopBeat() {
 // 停在「自定义源」这一节不动时也要能看到刚播完那几首的变化；8s 一次，只读内存，代价可忽略。
 function startBeat() {
   stopBeat()
-  if (tab.value !== 'source') return
-  void refreshUserApi()
-  beat = setInterval(() => void refreshUserApi(), 8000)
+  if (tab.value === 'source') {
+    // 取链统计：播完一首 Rust 那边就累加了，这里只是把界面补上
+    void refreshUserApi()
+    beat = setInterval(() => void refreshUserApi(), 8000)
+  } else if (tab.value === 'play') {
+    // 音频缓存：后端是「先放 8 秒，再后台整首下载」，所以数字会晚一拍出现
+    void refreshCache()
+    beat = setInterval(() => void refreshCache(), 8000)
+  }
 }
 onActivated(() => {
   void refreshUserApi()
