@@ -163,18 +163,16 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
 
 <template>
   <div class="page s-page">
-    <!-- header：只剩标题。搜索框用标题栏那颗（TopBar），平台胶囊挪到下面分类行，
-         免得这行左边一个标题、右端一坨胶囊，中间空掉一大片。 -->
-    <div class="shead">
-      <h1 class="stitle">搜索</h1>
+    <!-- 第一行：平台 -->
+    <div class="srow">
+      <Segmented v-model="platform" :options="platformOptions" class="plats" />
     </div>
 
     <template v-if="q">
-      <!-- 分类胶囊 + 右侧计数 -->
+      <!-- 第二行：分类胶囊 + 右侧计数 -->
       <div class="stoolbar">
         <Segmented v-model="cat" :options="tabs" size="md" />
         <span class="grow" />
-        <Segmented v-model="platform" :options="platformOptions" class="plats" />
         <span v-if="songs.length && (cat === 'all' || cat === 'songs')" class="count">
           {{ songs.length.toLocaleString() }} 首{{ onlySource ? ` · 仅 ${SOURCE_NAMES[onlySource]}` : '' }}
         </span>
@@ -393,25 +391,14 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
 
 <style scoped>
 .s-page {
-  padding-top: 2px;
+  /* 标题行撤掉后，平台条直接顶在最上面，给它一点呼吸 */
+  padding-top: 14px;
 }
-/* ------- header：标题 + 搜索框 + 平台（同 CY：一行，平台靠最右） ------- */
-.shead {
+/* 第一行：平台 */
+.srow {
   display: flex;
   align-items: center;
-  gap: 10px 20px;
-  flex-wrap: nowrap;
-  margin-bottom: 14px;
-}
-.stitle {
-  margin: 0;
-  flex: none;
-  white-space: nowrap;
-  font-size: 26px;
-  line-height: 1.15;
-  font-weight: 700;
-  letter-spacing: -0.4px;
-  color: var(--text);
+  margin-bottom: 12px;
 }
 .spacer {
   flex: 1;
