@@ -3,7 +3,11 @@ name = "lx-music-am"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "洛雪音乐 AM — an Apple Music style LX Music client in Rust + Tauri"
+description = "XM — 支持自定义音源的音乐播放器（Rust + Tauri）"
+
+[[bin]]
+name = "xm"
+path = "src/main.rs"
 
 [lib]
 name = "lx_music_am_lib"

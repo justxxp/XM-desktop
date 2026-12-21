@@ -429,12 +429,12 @@ pub fn run() {
             let play = MenuItem::with_id(app, "play", "播放 / 暂停", true, None::<&str>)?;
             let next = MenuItem::with_id(app, "next", "下一首", true, None::<&str>)?;
             let prev = MenuItem::with_id(app, "prev", "上一首", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出洛雪音乐", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "退出 XM", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&play, &next, &prev, &sep, &quit])?;
             let mut tray = TrayIconBuilder::with_id("menu-bar")
                 .menu(&menu)
-                .tooltip("洛雪音乐 AM")
+                .tooltip("XM")
                 // 左键直接显示主窗口，右键才弹菜单（常规软件行为）
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {

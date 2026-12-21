@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LX Music AM",
-  "mainBinaryName": "lx-music-am",
-  "version": "0.3.4",
-  "identifier": "app.lxmusicam.desktop",
+  "productName": "XM",
+  "mainBinaryName": "xm",
+  "version": "0.3.5",
+  "identifier": "app.xm.music",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -41,9 +41,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "publisher": "LX Music AM contributors",
+    "publisher": "XM",
     "copyright": "Apache-2.0",
-    "longDescription": "Apple Music style client for LX Music custom sources, written in Rust with Tauri.",
+    "longDescription": "XM —— 支持自定义音源的音乐播放器，Tauri + Rust 实现。",
     "macOS": {
       "minimumSystemVersion": "10.15"
     },
