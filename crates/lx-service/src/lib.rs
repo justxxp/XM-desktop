@@ -7,7 +7,7 @@ mod tag;
 mod store;
 mod userapi;
 
-use audiocache::AudioCache;
+use crate::audiocache::AudioCache;
 use lx_core::{anyhow, bail, MusicInfo, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};

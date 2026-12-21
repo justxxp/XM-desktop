@@ -9,7 +9,7 @@
 //! Playback goes through the `lxfile` uri scheme in the Tauri shell, which calls
 //! [`file_http`] — the same range logic the audio cache uses, so seeking works.
 
-use audiocache::{parse_range, sniff_audio, AudioBody, RANGE_SLICE};
+use crate::audiocache::{parse_range, sniff_audio, AudioBody, RANGE_SLICE};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::prelude::Accessor;
 use lx_core::{anyhow, Result};
