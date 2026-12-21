@@ -111,6 +111,39 @@ function pickQuality(e: MouseEvent) {
 
 const volPercent = computed(() => Math.round(settings.volume * 100))
 
+/* 音量浮窗：跟 QUE 的 PlayerControl 一样 —— 悬停按钮一小会儿才弹，
+   离开按钮或浮窗后给一小段宽限再收，中间穿过空隙不会闪。 */
+const volOpen = ref(false)
+let volOpenT: number | null = null
+let volCloseT: number | null = null
+function volIn() {
+  if (volCloseT) {
+    clearTimeout(volCloseT)
+    volCloseT = null
+  }
+  if (volOpen.value || volOpenT) return
+  volOpenT = window.setTimeout(() => {
+    volOpenT = null
+    volOpen.value = true
+  }, 280)
+}
+function volOut() {
+  if (volOpenT) {
+    clearTimeout(volOpenT)
+    volOpenT = null
+  }
+  if (volCloseT) clearTimeout(volCloseT)
+  volCloseT = window.setTimeout(() => {
+    volCloseT = null
+    volOpen.value = false
+  }, 220)
+}
+function volSet(e: Event) {
+  const v = Number((e.target as HTMLInputElement).value) / 100
+  settings.volume = v
+  if (v > 0) lastVolume.value = v
+}
+
 // 鼠标在音量按钮上滚轮直接调音量（每次 5%，和播放条其余交互一致）
 function volWheel(e: WheelEvent) {
   const step = e.deltaY > 0 ? -0.05 : 0.05
@@ -292,15 +325,33 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
       >
         <span class="btxt">{{ badgeWho !== platformName ? `${badgeWho}·` : '' }}{{ badgeQ }}<i v-if="badgeEstimated" class="est" title="还没取到实际音质，显示的是设定值">*</i></span>
       </button>
-      <button
-        class="volbtn hover-only"
-        :title="`音量 ${volPercent}%（在按钮上滚轮调节）`"
-        @click="toggleMute"
-        @wheel.prevent="volWheel"
-      >
-        <Icon :name="volIcon" :size="17" />
-        <span class="volnum">{{ volPercent }}</span>
-      </button>
+      <div class="vol" @mouseenter="volIn" @mouseleave="volOut">
+        <button class="ic volbtn hover-only" :class="{ on: volOpen }" @click="toggleMute" @wheel.prevent="volWheel">
+          <Icon :name="volIcon" :size="17" />
+        </button>
+        <Transition name="vpop">
+          <div v-if="volOpen" class="volcard" @mouseenter="volIn" @mouseleave="volOut">
+            <button class="vmute" @click="toggleMute">
+            <svg class="vico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9.4h3.2l4-3.6v12.4l-4-3.6H4z" />
+              <path v-if="settings.volume > 0" d="M15.4 9.2a4 4 0 0 1 0 5.6" />
+              <path v-if="settings.volume > 0.4" d="M18 6.8a7.6 7.6 0 0 1 0 10.4" />
+              <path v-if="settings.volume === 0" d="m15.6 9.4 4.8 4.8m0-4.8-4.8 4.8" />
+            </svg>
+            </button>
+            <input
+              class="volr"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              :value="volPercent"
+              :style="{ '--v': volPercent + '%' }"
+              @input="volSet"
+            />
+          </div>
+        </Transition>
+      </div>
       <button
         class="ic tog hover-only"
         :class="{ on: ui.queueOpen }"
@@ -691,12 +742,116 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   background: var(--fill);
   color: var(--text);
 }
-.volnum {
-  font-size: 9.5px;
-  line-height: 10px;
-  font-weight: 600;
-  color: var(--text-3);
-  transition: color 0.15s;
+.vol {
+  position: relative;
+  display: flex;
+}
+/* 浮窗跳开胶囊上沿悬在外面，不然会压住胶囊自己的上边框 */
+.volcard {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 26px);
+  transform: translateX(-50%);
+  z-index: 30;
+  width: 138px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  border-radius: 999px;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow: var(--shadow-pop);
+}
+.vmute {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--text-2);
+  transition: background 0.12s;
+}
+.vmute:hover {
+  background: var(--fill-strong);
+  color: var(--text);
+}
+/* 正在调音量时按钮保持按下底，鼠标移到浮窗上也不会忽然空掉 */
+.volbtn.on {
+  color: var(--text);
+  background: var(--fill);
+}
+.vico {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* 轨道：已播的部分用主色，跟设置页滑条同一套观感（--v 由内联样式给） */
+.volr {
+  flex: 1;
+  min-width: 0;
+  height: 14px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  cursor: pointer;
+}
+.volr::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--v), var(--fill-strong) var(--v));
+}
+.volr::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(16, 24, 40, 0.35), 0 0 0 1px rgba(16, 24, 40, 0.07);
+}
+.volr::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--fill-strong);
+}
+.volr::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.volr::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+}
+/* 弹出：从下往上 8px + 淡入，收回更快（跟 QUE 的 OutExpo / InCubic 一个意思） */
+.vpop-enter-active {
+  transition:
+    opacity 0.18s ease,
+    transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.vpop-leave-active {
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s cubic-bezier(0.5, 0, 1, 1);
+}
+.vpop-enter-from,
+.vpop-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 8px);
 }
 .volbtn:hover .volnum {
   color: var(--text-2);
