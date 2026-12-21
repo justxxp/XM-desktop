@@ -685,7 +685,7 @@ fn obj_str_to_json(s: &str) -> String {
     out
 }
 
-async fn album_detail(album_id: &str, page: u32) -> Result<SongListDetail> {
+pub async fn album_detail(album_id: &str, page: u32) -> Result<SongListDetail> {
     let url = format!(
         "http://search.kuwo.cn/r.s?pn={}&rn={SONG_LIMIT}&stype=albuminfo&albumid={}&show_copyright_off=0&encoding=utf&vipver=MUSIC_9.1.0",
         page - 1,
@@ -745,6 +745,70 @@ async fn album_detail(album_id: &str, page: u32) -> Result<SongListDetail> {
             img: cover.unwrap_or_default(),
             desc: Some(decode_name(&body.s("info"))).filter(|d| !d.is_empty()),
             author: decode_name(&body.s("artist")),
+            play_count: String::new(),
+        },
+    })
+}
+
+/// Artist songs by real `artistid` (`stype=artist2music`), 100 per page.
+pub async fn artist_detail(artist_id: &str, page: u32) -> Result<SongListDetail> {
+    let page = page.max(1);
+    let url = format!(
+        "http://search.kuwo.cn/r.s?pn={}&rn={SONG_LIMIT}&stype=artist2music&artistid={}&show_copyright_off=0&encoding=utf&vipver=MUSIC_9.1.0",
+        page - 1,
+        url_encode(artist_id)
+    );
+    let body = retry(|| async {
+        let text = get_text(&url, &[]).await?;
+        let body: Value = serde_json::from_str(&obj_str_to_json(text.trim())).context("kw artist: parse")?;
+        if !body["musiclist"].is_array() {
+            bail!("kw artist {artist_id}: no musiclist");
+        }
+        Ok(body)
+    })
+    .await?;
+    let name = decode_name(&body.s("artist"));
+    let total = body.u("total");
+    let list = body["musiclist"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|v| {
+                    let album_name = v.s("album");
+                    let mut m = build(Song {
+                        id: v.s("id"),
+                        name: v["name"].as_str().unwrap_or_default(),
+                        artist: v["artist"].as_str().unwrap_or_default(),
+                        album: &album_name,
+                        album_id: v.s("albumid"),
+                        secs: v.u("duration"),
+                        pic: opt_pic(&v.s("web_albumpic_short")),
+                    });
+                    let minfo = v.s("N_MINFO");
+                    if MINFO.is_match(&minfo) {
+                        push_minfo(&mut m, &minfo);
+                    } else {
+                        let formats = v.s("formats");
+                        let has = |f: &str| formats.split('|').any(|x| x == f);
+                        let pairs = [("128", "MP3128"), ("320", "MP3H"), ("2000", "ALFLAC"), ("4000", "HIRFLAC")];
+                        push_qualities(&mut m, pairs.into_iter().filter(|(_, f)| has(f)).map(|(b, _)| (b, "")));
+                    }
+                    m
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(SongListDetail {
+        list,
+        page,
+        limit: SONG_LIMIT,
+        total,
+        source: SOURCE.into(),
+        info: SongListInfo {
+            name,
+            img: String::new(),
+            desc: None,
+            author: "热门歌曲".into(),
             play_count: String::new(),
         },
     })

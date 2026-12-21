@@ -367,10 +367,22 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 <style scoped>
 /* 底部悬浮胶囊（参照 CyShineMusic 的 ToolbarCapsule）：不贴边，浮在内容之上 */
 .dock {
-  flex: none;
+  /* 浮在内容上，不再占 layout 高度：内容区能一路铺到窗口底，
+     歌曲从胶囊底下的缝里滚出来。贴底条模式（.dock.flat）同理，只是它不透明、
+     把内容整条盖住。 */
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   padding: 0 18px 16px;
-  position: relative;
-  z-index: 6;
+  /* 胶囊压过侧栏和它的拖拽手柄（原来 dock=6 < resizer=12，拖宽侧栏时那条线
+     会画在胶囊上面）。仍低于右键菜单 300 / 队列 120 / 弹窗 400。 */
+  z-index: 20;
+  pointer-events: none;
+}
+/* 只有胶囊/条本身吃鼠标，dock 这一层的空白要让点击透到内容上 */
+.dock > * {
+  pointer-events: auto;
 }
 /* 原版贴底条：不浮起、不吃 padding、通栏白底 + 顶部细线 */
 .dock.flat {
@@ -379,6 +391,8 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 .dock.flat .pill {
   height: 76px;
   max-width: none;
+  /* 贴底条必须通栏：内容区现在是全高的，条只要缺一角就会有内容从边上漏出来 */
+  width: 100%;
   border-radius: 0;
   padding: 0 18px;
   gap: 16px;
@@ -415,7 +429,9 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 }
 .pill {
   position: relative;
-  height: 64px;
+  /* CY 的浮动胶囊是 64、封面 48（_kCapsuleHeight / _kCapsuleCoverSize）；
+     这边封面是 44，等比往上提一档到 70 / 50，视觉厚度才对得上。 */
+  height: 70px;
   max-width: 1400px;
   margin: 0 auto;
   display: grid;
@@ -477,8 +493,8 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 }
 .art {
   position: relative;
-  width: 44px;
-  height: 44px;
+  width: 50px;
+  height: 50px;
   flex: none;
   border-radius: 50%;
   overflow: hidden;
@@ -486,8 +502,8 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   box-shadow: var(--shadow-art);
 }
 .art :deep(.cover) {
-  width: 44px;
-  height: 44px;
+  width: 50px;
+  height: 50px;
   border-radius: 50%;
 }
 .art-idle {

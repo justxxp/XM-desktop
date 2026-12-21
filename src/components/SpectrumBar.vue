@@ -12,11 +12,12 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { now, player } from '../stores/player'
 import { settings } from '../stores/settings'
 
-const PITCH = 8
-const BAR_W = 4
-const MAX_H = 28
-const BOX_H = 52
-const PAD = 8
+const PITCH = 9
+const BAR_W = 5
+// 播放页那颗是垫在胶囊下面的背景条：够长才能从胶囊背后穿上去
+const MAX_H = 128
+const BOX_H = 152
+const PAD = 6
 
 const el = ref<HTMLCanvasElement>()
 let raf = 0
@@ -127,9 +128,9 @@ watch(
 .spectrum {
   --wave: var(--accent, #3481fa);
   display: block;
-  width: 340px;
-  max-width: 42vw;
-  height: 52px;
+  width: 520px;
+  max-width: 56vw;
+  height: 152px;
   pointer-events: none;
 }
 </style>

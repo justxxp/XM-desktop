@@ -156,6 +156,9 @@ export const api = {
   catalogSearch: (source: Source | 'all', kind: CatalogKind, keyword: string, page = 1, limit = 30) =>
     call<CatalogResult>('catalogSearch', { source, kind, keyword, page, limit }),
   songlistDetail: (source: Source, id: string, page = 1) => call<SongListDetail>('songlistDetail', { source, id, page }),
+  /** 艺人 / 专辑详情（真实 id，照 CY 的 source+id 进详情页）。 */
+  catalogDetail: (source: Source, kind: 'album' | 'artist', id: string, page = 1) =>
+    call<SongListDetail>('catalogDetail', { source, kind, id, page }),
   musicUrl: (info: MusicInfo, quality: Quality) =>
     call<{ url: string; quality: Quality; via?: string; fallback?: boolean }>('musicUrl', { info, quality }),
   audioCached: (songId: string, quality: Quality) =>

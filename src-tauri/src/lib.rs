@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::http::{header, Response, StatusCode};
-use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
@@ -64,13 +64,19 @@ fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Resul
         pls.iter().map(|i| i as &dyn IsMenuItem<tauri::Wry>).collect();
     let playlists = Submenu::with_items(app, "播放列表", true, &pl_refs)?;
 
+    // 轻量模式：窗口销毁了就是「在轻量模式里」，勾上；窗口还在就不勾。
+    // 开关只能在这里和设置页两个入口，勾选状态跟着窗口在不在走，不另存状态。
+    let in_lite = !has_main(app);
+    let lite = CheckMenuItem::with_id(app, "lite", "轻量模式", true, in_lite, None::<&str>)?;
+
     let quit = MenuItem::with_id(app, "quit", "退出 XM", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
+    let sep4 = PredefinedMenuItem::separator(app)?;
     Menu::with_items(
         app,
-        &[&open_item, &sep, &play, &next, &prev, &sep3, &playlists, &sep2, &quit],
+        &[&open_item, &sep, &play, &next, &prev, &sep3, &playlists, &sep4, &lite, &sep2, &quit],
     )
 }
 
@@ -129,6 +135,8 @@ fn ensure_main(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let _ = win.show();
     let _ = win.set_focus();
+    // 窗口建回来 = 已经不在轻量模式，托盘里那项取消打勾
+    refresh_tray_menu(app);
     Ok(())
 }
 
@@ -185,6 +193,8 @@ fn lite_enter(app: tauri::AppHandle) -> Result<bool, String> {
     if let Some(w) = app.get_webview_window("main") {
         w.destroy().map_err(|e| e.to_string())?;
     }
+    // 托盘菜单里的「轻量模式」要跟着打勾 —— 它按「主窗口在不在」判断状态
+    refresh_tray_menu(&app);
     Ok(true)
 }
 
@@ -720,6 +730,18 @@ pub fn run() {
                             app.state::<audio::Lite>().send(audio::Cmd::Prev);
                         }
                     }
+                    // 轻量模式开关：勾上时窗口还活着 → 先让前端交接队列再销毁窗口；
+                    // 已在轻量里 → 重建窗口回来。
+                    "lite" => {
+                        if has_main(app) {
+                            // 前端收到后做 handOffToLite + liteEnter（它自己 destroy 窗口），
+                            // Rust 只负责说一声，避免把前端正在播的队列丢掉
+                            let _ = app.emit("tray-lite", true);
+                        } else if let Err(e) = ensure_main(app) {
+                            eprintln!("lite exit: {e}");
+                        }
+                        refresh_tray_menu(app);
+                    }
                     "quit" => {
                         app.state::<AppFlags>().quitting.store(true, Ordering::Relaxed);
                         app.exit(0);
@@ -799,6 +821,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, _event| {
+            // 轻量模式把唯一的主窗口 destroy 掉，Tauri 会当成「没窗口了」直接退进程
+            // —— 这就是之前轻量一开、连托盘和声音一起没的原因。托盘图标还在就拦下来，
+            // 只有显式「退出 XM」（quitting=true）或者 app.exit 才真的退。
+            if let tauri::RunEvent::ExitRequested { api, .. } = _event {
+                if !_app.state::<AppFlags>().quitting.load(Ordering::Relaxed) {
+                    api.prevent_exit();
+                }
+            }
             // Clicking the Dock icon brings the hidden window back (macOS only;
             // elsewhere the tray icon's left-click does).
             #[cfg(target_os = "macos")]

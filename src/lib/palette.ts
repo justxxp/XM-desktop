@@ -376,6 +376,10 @@ export function buildPalette({ dark, seed, scheme, translucent }: PaletteOptions
   const fillStrong = mix(opaquePanel, shell, t(0.3))
   const lcd = mix(opaquePanel, q.fullColor, 0.35)
   const textDim = mix(q.textColor, shell, 0.45)
+  // 侧栏单独一档：CY 在 Windows 浅色里页面 #F8F8F8、侧栏 #F3F3F3（只差 5 个色阶），
+  // 就是为了不切成两块又别完全糊在一起。往 textColor 方向兑 3%：浅色变暗、
+  // 深色变亮，两边都自动是对的，半透明背景（云母/模糊）下 alpha 也会跟着走。
+  const sidebar = mix(shell, q.textColor, 0.03)
   const pop = q.shadowColor
 
   return {
@@ -391,7 +395,7 @@ export function buildPalette({ dark, seed, scheme, translucent }: PaletteOptions
     '--card': css(panel),
     '--card-border': css(q.borderColor),
     '--sep': css(q.borderColor),
-    '--sidebar': 'transparent',
+    '--sidebar': css(sidebar),
     '--toolbar': 'transparent',
 
     '--lcd': css(lcd),

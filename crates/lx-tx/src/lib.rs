@@ -787,6 +787,74 @@ async fn songlist_detail1(id: &str) -> Result<SongListDetail> {
     })
 }
 
+// ---------------------------------------------------------------- album / artist detail
+
+/// Album detail by real `albummid` (the id `search_catalog` returns).
+pub async fn album_detail(id: &str, _page: u32) -> Result<SongListDetail> {
+    let url = format!(
+        "https://c.y.qq.com/v8/fcg-bin/fcg_v8_album_info_cp.fcg?albummid={}&format=json",
+        urlencoding::encode(id)
+    );
+    let body = get_json(&url, &[("Origin", "https://y.qq.com"), ("Referer", "https://y.qq.com/")])
+        .await
+        .context("tx album detail")?;
+    if !code_ok(&body) {
+        bail!("tx album {id}: code {}", body["code"]);
+    }
+    let data = &body["data"];
+    let list = to_music_list(&data["list"]);
+    Ok(SongListDetail {
+        page: 1,
+        limit: list.len() as u32 + 1,
+        total: list.len() as u64,
+        list,
+        source: SOURCE.into(),
+        info: SongListInfo {
+            name: data.s("name"),
+            img: album_pic(id),
+            desc: None,
+            author: data.s("singername"),
+            play_count: String::new(),
+        },
+    })
+}
+
+/// Artist songs by real `singermid`, 100 per page. The caller supplies the name.
+pub async fn artist_detail(id: &str, page: u32) -> Result<SongListDetail> {
+    let page = page.max(1);
+    let data = json!({
+        "comm": { "ct": 24, "cv": 0 },
+        "req": {
+            "module": "musichall.song_list_server",
+            "method": "GetSingerSongList",
+            "param": { "singerMid": id, "begin": (page - 1) * 100, "num": 100, "order": 1 },
+        },
+    });
+    let resp = musicu_get(&data).await.context("tx artist songs")?;
+    let d = &resp["req"]["data"];
+    let list: Vec<MusicInfo> = d["songList"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| to_music_info(&i["songInfo"]))
+        .collect();
+    let total = d.u("totalNum");
+    Ok(SongListDetail {
+        page,
+        limit: list.len() as u32 + 1,
+        total,
+        list,
+        source: SOURCE.into(),
+        info: SongListInfo {
+            name: String::new(),
+            img: singer_pic(id),
+            desc: None,
+            author: String::new(),
+            play_count: String::new(),
+        },
+    })
+}
+
 // ---------------------------------------------------------------- covers
 
 /// Rewrites a cover URL from this platform's CDN to about `px`×`px` when the CDN

@@ -12,7 +12,7 @@ import { installTips } from './lib/tips'
 import Toasts from './components/Toasts.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import Icon from './components/Icon.vue'
-import { adoptLiteSession, current, next, prev, seek, player, toggle } from './stores/player'
+import { adoptLiteSession, current, handOffToLite, next, prev, seek, player, toggle } from './stores/player'
 import { api, isTauri } from './lib/api'
 import { settings } from './stores/settings'
 import { emit as emitToWindows } from '@tauri-apps/api/event'
@@ -65,9 +65,23 @@ async function setupTaskbar() {
     await listen('thumbar:prev', () => prev())
     await listen('thumbar:toggle', () => toggle())
     await listen('thumbar:next', () => next())
+    // 托盘右键菜单里的「轻量模式」：队列只有前端知道，所以交接放在这边做，
+    // 交完（把队列和进度推给 Rust）再让 Rust 销毁窗口。进程留着，托盘和声音都在。
+    await listen('tray-lite', () => void enterLiteFromTray())
   } catch {
     /* 非 Windows 或旧版运行时：静默跳过 */
   }
+}
+
+/** 托盘触发进轻量：防连点，交接完 350ms 再销毁窗口（跟设置页那条路径一致） */
+let liteBusy = false
+async function enterLiteFromTray() {
+  if (liteBusy || !isTauri) return
+  liteBusy = true
+  window.setTimeout(() => (liteBusy = false), 1500)
+  settings.liteMode = true
+  await handOffToLite(settings.quality).catch(() => false)
+  window.setTimeout(() => api.liteEnter().catch(() => {}), 350)
 }
 
 // 播放状态变化 → 推给任务栏（换播放/暂停图标、没歌时置灰）
@@ -86,7 +100,9 @@ onMounted(() => {
   installTips()
   if (isTauri) {
     setupTaskbar()
-    // 从轻量模式回来：窗口刚重建，Rust 那边还在放，把队列和进度接回来再让它停
+    // 从轻量模式回来：窗口刚重建，Rust 那边还在放，把队列和进度接回来再让它停。
+    // 窗口能重建起来本身就说明已经不在轻量里了，设置页的开关要跟着弹回去。
+    settings.liteMode = false
     void adoptLiteSession()
   }
   // 鼠标侧键 = 后退/前进，对齐系统默认习惯（Windows WebView2 里是 XButton1/XButton2，
@@ -98,8 +114,15 @@ onMounted(() => {
     const now = performance.now()
     if (now - lastSideNav < 200) return
     lastSideNav = now
-    if (dir < 0) router.back()
-    else router.forward()
+    if (dir < 0) {
+      // 播放页是覆盖层（ui.nowPlaying），不在路由栈里：后退先收它，
+      // 跟左上角那颗「收起」一个动作，也符合「后退 = 退一层」的直觉
+      if (ui.nowPlaying) {
+        ui.nowPlaying = false
+        return
+      }
+      router.back()
+    } else router.forward()
   }
   const onSideButton = (e: MouseEvent) => {
     if (e.button !== 3 && e.button !== 4) return
@@ -171,6 +194,9 @@ onMounted(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
+  /* 播放条改成绝对定位浮在内容上（见 PlayerBar 的 .dock），
+     所以这里要有定位上下文 */
+  position: relative;
   /* 窗口最底层：浅灰底色，侧栏/顶栏/底部播放区都透这层 */
   background: var(--shell);
 }
@@ -179,8 +205,13 @@ onMounted(() => {
   flex: 1;
   min-height: 0;
   display: flex;
-  /* 右侧与底部留出灰底，让白色内容面板「浮」起来；底部那条就是胶囊的层底 */
-  padding: 8px 10px 84px 0;
+  /* 底下不再给播放条让位：内容区一路铺到窗口最底，播放条（胶囊或贴底条）
+     浮在它上面。这样歌曲/歌单能滚到胶囊底下，从胶囊和窗口底之间那道缝里露出来。
+     留白交给 .content 自己的 padding-bottom（滚动内边距），滚到底时最后一项
+     正好停在胶囊上沿，不会被永久压住。 */
+  /* 原来这里还有 8px 的 padding-top：顶栏自身上下虽然各 7px，但加上这 8px
+     就变成「上 15 / 下 7」，看着永远偏下。顶栏要贴住窗口顶才算居中。 */
+  padding: 0 10px 0 0;
 }
 .main {
   flex: 1;
@@ -209,6 +240,9 @@ onMounted(() => {
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  /* 滚动内边距：内容可以滚进播放条下面的区域，滚到底时最后一项停在它上沿。
+     贴底条模式同一条规则 —— 底条不透明，直接盖住内容。 */
+  padding-bottom: 88px;
 }
 .side {
   width: 320px;

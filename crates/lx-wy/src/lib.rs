@@ -555,6 +555,108 @@ pub async fn songlist_detail(id: &str, page: u32) -> Result<SongListDetail> {
     })
 }
 
+// ---------------------------------------------------------------- album / artist detail
+
+/// Album detail by real album id. `/api/v1/album/{id}` answers with lyric-format
+/// songs (`al`/`ar`) and survives the -462 rate limit that `/api/album/{id}` hits,
+/// so it goes first; the legacy endpoint (song ids -> `song_details`) is the fallback.
+pub async fn album_detail(id: &str, _page: u32) -> Result<SongListDetail> {
+    let headers = [("Referer", "https://music.163.com/"), ("Cookie", "appver=2.0.2")];
+    let v1 = format!("https://music.163.com/api/v1/album/{id}");
+    if let Ok(body) = get_json(&v1, &headers).await {
+        if body.u("code") == 200 {
+            let al = &body["album"];
+            let raw = body["songs"].as_array().cloned().unwrap_or_default();
+            let list: Vec<MusicInfo> =
+                raw.iter().filter_map(|s| to_music_info(s, None)).collect();
+            if !list.is_empty() {
+                let cover = list
+                    .iter()
+                    .find_map(|m| m.meta.pic_url.clone())
+                    .unwrap_or_default();
+                return Ok(SongListDetail {
+                    page: 1,
+                    limit: list.len() as u32 + 1,
+                    total: list.len() as u64,
+                    list,
+                    source: SOURCE.into(),
+                    info: SongListInfo {
+                        name: al.s("name"),
+                        img: cover,
+                        desc: Some(al.s("description")).filter(|s| !s.is_empty()),
+                        author: al["artist"].s("name"),
+                        play_count: String::new(),
+                    },
+                });
+            }
+        }
+    }
+    let url = format!("https://music.163.com/api/album/{id}");
+    let body = get_json(&url, &headers).await.context("wy album detail")?;
+    if body.u("code") != 200 {
+        bail!("wy album {id}: code {}", body["code"]);
+    }
+    let al = &body["album"];
+    let ids: Vec<String> = body["songs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| s.s("id"))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let list = song_details(&ids).await?;
+    Ok(SongListDetail {
+        page: 1,
+        limit: list.len() as u32 + 1,
+        total: ids.len() as u64,
+        list,
+        source: SOURCE.into(),
+        info: SongListInfo {
+            name: al.s("name"),
+            img: https(&al.s("picUrl")),
+            desc: Some(al.s("description")).filter(|s| !s.is_empty()),
+            author: al["artist"].s("name"),
+            play_count: String::new(),
+        },
+    })
+}
+
+/// Artist hot songs by real artist id. The public endpoint only exposes the
+/// curated hot list, so this is not the full discography.
+pub async fn artist_detail(id: &str, _page: u32) -> Result<SongListDetail> {
+    let url = format!("https://music.163.com/api/artist/{id}");
+    let body = get_json(&url, &[("Referer", "https://music.163.com/"), ("Cookie", "appver=2.0.2")])
+        .await
+        .context("wy artist detail")?;
+    if body.u("code") != 200 {
+        bail!("wy artist {id}: code {}", body["code"]);
+    }
+    let ar = &body["artist"];
+    let ids: Vec<String> = body["hotSongs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| s.s("id"))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let total = ids.len() as u64;
+    let list = song_details(&ids).await?;
+    Ok(SongListDetail {
+        page: 1,
+        limit: list.len() as u32 + 1,
+        total,
+        list,
+        source: SOURCE.into(),
+        info: SongListInfo {
+            name: ar.s("name"),
+            img: https(&ar.s("picUrl")),
+            desc: Some(ar.s("briefDesc")).filter(|s| !s.is_empty()),
+            author: "热门歌曲".into(),
+            play_count: String::new(),
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

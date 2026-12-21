@@ -12,7 +12,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, cached } from '../lib/api'
 import { hotSearchAll, searchAll, songKey } from '../lib/aggregate'
 import type { CatalogItem, CatalogKind, MusicInfo, Source } from '../lib/types'
-import { SOURCES, SOURCE_NAMES } from '../lib/types'
+import { SOURCE_NAMES } from '../lib/types'
 import { pushHistory, settings } from '../stores/settings'
 import { playList } from '../stores/player'
 import SongTable from '../components/SongTable.vue'
@@ -32,15 +32,11 @@ const hot = ref<string[]>([])
 const sentinel = ref<HTMLElement>()
 let seq = 0
 
-/* ---------------- header：平台筛选（搜索框在 TopBar，不在这里） ---------------- */
-const platform = ref<string>('all')
-const platformOptions = [
-  { value: 'all', label: '全平台' },
-  ...SOURCES.map(s => ({ value: s, label: SOURCE_NAMES[s] })),
-]
-const onlySource = computed<Source | undefined>(() =>
-  platform.value === 'all' ? undefined : (platform.value as Source),
-)
+/* ---------------- 平台（选择在 TopBar，这里只读） ---------------- */
+// 搜索默认只搜标题栏选中的那个平台；「全平台」是分类行最前面一枚独立徽标，点开才并搜。
+const allPlatform = ref(false)
+const platform = computed<Source>(() => settings.source)
+const onlySource = computed<Source | undefined>(() => (allPlatform.value ? undefined : platform.value))
 
 /* ---------------- 分类 ---------------- */
 type Tab = 'all' | 'songs' | 'artists' | 'albums' | 'playlists'
@@ -96,7 +92,7 @@ const cFailed = ref<Record<CatalogKind, string>>({ artist: '', album: '', playli
 async function loadCatalog() {
   const kw = q.value
   if (!kw) return
-  const src = platform.value === 'all' ? ('all' as const) : (platform.value as Source)
+  const src = onlySource.value ?? ('all' as const)
   cLoading.value = true
   const one = (kind: CatalogKind) =>
     cached(`cat:${src}:${kind}:${kw}`, () => api.catalogSearch(src, kind, kw, 1, 30))
@@ -122,8 +118,12 @@ const topMatch = computed(() => {
   return null
 })
 
-const openArtist = (name: string) => router.push({ path: '/search', query: { q: name } })
-const openAlbum = (name: string) => router.push({ path: '/search', query: { q: name } })
+// 照 CY：搜到的艺人 / 专辑用 source+id 进真详情页，而不是拿名字再搜一遍
+// （以前 router.push('/search?q=同名') 在当前 URL 已经是该 q 时路由不变，点了像没反应）。
+const openArtist = (a: CatalogItem) =>
+  router.push(`/artist/${a.source}/${encodeURIComponent(a.id)}?name=${encodeURIComponent(a.name)}`)
+const openAlbum = (a: CatalogItem) =>
+  router.push(`/album/${a.source}/${encodeURIComponent(a.id)}?name=${encodeURIComponent(a.name)}`)
 const openPlaylist = (l: CatalogItem) =>
   router.push(`/playlist/${l.source}/${encodeURIComponent(l.id)}`)
 async function playCatalog(l: CatalogItem) {
@@ -136,7 +136,7 @@ async function playCatalog(l: CatalogItem) {
 }
 
 watch(
-  () => [q.value, platform.value] as const,
+  () => [q.value, platform.value, allPlatform.value] as const,
   () => {
     if (q.value) pushHistory(q.value)
     void more(true)
@@ -163,19 +163,15 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
 
 <template>
   <div class="page s-page">
-    <!-- 第一行：平台 -->
-    <div class="srow">
-      <Segmented v-model="platform" :options="platformOptions" class="plats" />
-    </div>
-
     <template v-if="q">
-      <!-- 第二行：分类胶囊 + 右侧计数 -->
+      <!-- 一行：全平台徽标 | 全部 / 歌曲 / 艺人 / 专辑 / 歌单 -->
       <div class="stoolbar">
+        <button class="allplat" :class="{ on: allPlatform }" @click="allPlatform = !allPlatform">
+          <Icon name="sparkle" :size="13" :stroke="1.8" />
+          <span>全平台</span>
+        </button>
+        <span class="vline" />
         <Segmented v-model="cat" :options="tabs" size="md" />
-        <span class="grow" />
-        <span v-if="songs.length && (cat === 'all' || cat === 'songs')" class="count">
-          {{ songs.length.toLocaleString() }} 首{{ onlySource ? ` · 仅 ${SOURCE_NAMES[onlySource]}` : '' }}
-        </span>
       </div>
 
       <div v-if="error" class="empty"><b>搜索出错了</b>{{ error }}</div>
@@ -205,7 +201,7 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
                   <button
                     v-if="topMatch.kind === 'artist'"
                     class="pill-btn small"
-                    @click="openArtist(topMatch.artist.name)"
+                    @click="openArtist(topMatch.artist)"
                   >
                     <Icon name="search" :size="13" />查看
                   </button>
@@ -234,7 +230,7 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
             <button class="more-link" @click="cat = 'artists'">更多 <Icon name="chevronRight" :size="14" :stroke="2.2" /></button>
           </div>
           <div class="shelf artists">
-            <button v-for="a in cArtists.slice(0, 10)" :key="a.source + a.id" class="card artist" @click="openArtist(a.name)">
+            <button v-for="a in cArtists.slice(0, 10)" :key="a.source + a.id" class="card artist" @click="openArtist(a)">
               <div class="c-art round"><Cover :src="a.cover" :source="a.source" :px="300" :radius="999" /></div>
               <div class="c-name ellipsis">{{ a.name }}</div>
               <div class="c-sub ellipsis">{{ a.subtitle }}</div>
@@ -248,7 +244,7 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
             <button class="more-link" @click="cat = 'albums'">更多 <Icon name="chevronRight" :size="14" :stroke="2.2" /></button>
           </div>
           <div class="shelf">
-            <button v-for="a in cAlbums.slice(0, 10)" :key="a.source + a.id" class="card" @click="openAlbum(a.name)">
+            <button v-for="a in cAlbums.slice(0, 10)" :key="a.source + a.id" class="card" @click="openAlbum(a)">
               <div class="c-art"><Cover :src="a.cover" :source="a.source" :px="300" :radius="10" /></div>
               <div class="c-name ellipsis">{{ a.name }}</div>
               <div class="c-sub ellipsis">{{ a.subtitle }}</div>
@@ -289,7 +285,7 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
       <!-- 艺人 -->
       <template v-else-if="cat === 'artists'">
         <div v-if="cArtists.length" class="grid-cards artists">
-          <button v-for="a in cArtists" :key="a.source + a.id" class="card artist" @click="openArtist(a.name)">
+          <button v-for="a in cArtists" :key="a.source + a.id" class="card artist" @click="openArtist(a)">
             <div class="c-art round"><Cover :src="a.cover" :source="a.source" :px="300" :radius="999" /></div>
             <div class="c-name ellipsis">{{ a.name }}</div>
             <div class="c-sub ellipsis">{{ a.subtitle }}</div>
@@ -311,7 +307,7 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
       <!-- 专辑 -->
       <template v-else-if="cat === 'albums'">
         <div v-if="cAlbums.length" class="grid-cards">
-          <button v-for="a in cAlbums" :key="a.source + a.id" class="card" @click="openAlbum(a.name)">
+          <button v-for="a in cAlbums" :key="a.source + a.id" class="card" @click="openAlbum(a)">
             <div class="c-art"><Cover :src="a.cover" :source="a.source" :px="300" :radius="10" /></div>
             <div class="c-name ellipsis">{{ a.name }}</div>
             <div class="c-sub ellipsis">{{ a.subtitle }}</div>
@@ -395,36 +391,43 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
   padding-top: 14px;
 }
 /* 第一行：平台 */
-.srow {
-  display: flex;
-  align-items: center;
-  margin-bottom: 12px;
-}
-.spacer {
-  flex: 1;
-  min-width: 0;
-}
-/* 平台胶囊永远留在第一行：只让搜索框收窄，它自己不换行也不缩 */
-.plats {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-/* ------- 分类胶囊条 ------- */
+/* ------- 一行：全平台徽标 | 分类胶囊 ------- */
 .stoolbar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--sep);
   margin-bottom: 18px;
 }
-.grow {
-  flex: 1;
+/* 全平台是一枚独立徽标，跟右边那排分类用一根竖线隔开 —— 它管的是「搜哪些平台」，
+   右边管的是「看哪一类结果」，两件事不混在一个胶囊里 */
+.allplat {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--fill);
+  transition: background 0.14s, color 0.14s, box-shadow 0.14s;
 }
-.count {
-  color: var(--text-3);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+.allplat:hover {
+  color: var(--text);
+}
+.allplat.on {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+.vline {
+  width: 1px;
+  height: 18px;
+  background: var(--sep);
+  flex: none;
 }
 /* ------- 全部：最佳匹配在上、热门歌曲在下（各占一整行，不再随宽度并排） ------- */
 .upper {

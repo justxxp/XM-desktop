@@ -361,6 +361,17 @@ impl Service {
                 let page = arg_or(&args, "page", 1u32).max(1);
                 to_json(on_source!(s.as_str(), songlist_detail(&id, page))?)
             }
+            "catalogDetail" => {
+                let s = src()?;
+                let id: String = arg(&args, "id")?;
+                let kind: String = arg(&args, "kind")?;
+                let page = arg_or(&args, "page", 1u32).max(1);
+                match kind.as_str() {
+                    "album" => to_json(on_source!(s.as_str(), album_detail(&id, page))?),
+                    "artist" => to_json(on_source!(s.as_str(), artist_detail(&id, page))?),
+                    other => bail!("catalogDetail: unknown kind `{other}`"),
+                }
+            }
             "musicUrl" => {
                 let info: MusicInfo = arg(&args, "info")?;
                 let quality: String = arg_or(&args, "quality", "320k".to_string());

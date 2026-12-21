@@ -69,18 +69,41 @@ function pickBack(e: MouseEvent) {
 }
 /** 主题色：用系统取色器加一色（QUE 最多 8 个，这里同口径） */
 const colorInput = ref<HTMLInputElement>()
+// 取色器拖动色盘时 input 事件是连续的（每移一格一次），以前每格都往列表里追加，
+// 拖一下就刷出长长一列色块把面板塞满。现在一次点「+」只收一个色：
+// 事件先防抖 220ms，停手后取最终色提交；提交即上锁，同一次取色里后续事件全忽略。
+const COLOR_COMMIT_MS = 220
+let colorArmed = false
+let colorTimer: ReturnType<typeof setTimeout> | undefined
+
 function addColor() {
   if (settings.themeColors.length >= 8) {
     toast('最多 8 个主题色')
     return
   }
+  colorArmed = true
+  window.clearTimeout(colorTimer)
   colorInput.value?.click()
 }
 function commitColor(e: Event) {
-  const c = (e.target as HTMLInputElement).value
-  if (!c) return
-  settings.themeColors = [...settings.themeColors, c]
-  settings.themeColorIdx = settings.themeColors.length - 1
+  if (!colorArmed) return
+  const el = e.target as HTMLInputElement
+  if (!el.value) return
+  window.clearTimeout(colorTimer)
+  colorTimer = window.setTimeout(() => {
+    if (!colorArmed) return
+    colorArmed = false
+    const c = el.value
+    if (!c) return
+    const at = settings.themeColors.indexOf(c)
+    if (at >= 0) {
+      settings.themeColorIdx = at
+      return
+    }
+    if (settings.themeColors.length >= 8) return
+    settings.themeColors = [...settings.themeColors, c]
+    settings.themeColorIdx = settings.themeColors.length - 1
+  }, COLOR_COMMIT_MS)
 }
 function removeColor(i: number) {
   if (settings.themeColors.length <= 1) return
@@ -652,9 +675,6 @@ onMounted(() => {
       <div class="set-panes">
         <section v-show="tab === 'source'" class="pane">
       <h2 class="group-title">自定义源</h2>
-      <p class="hint">
-        本应用不提供任何音乐资源，播放链接由你导入的 LX Music 自定义源脚本提供。脚本在 Rust 内置的 QuickJS 沙盒里运行，只能通过受控的网络请求访问外部。启用了几个源就同时用几个：先问首选源，拿不到能用的链接时同时问其余已启用的源，用最先给出能播放链接的那个；都不行时，再换别的平台上的同一首歌。关掉的源不占内存、也不参与播放。
-      </p>
       <div class="card">
         <div class="row import">
           <button class="pill-btn small" :disabled="busy" @click="fileInput?.click()"><Icon name="file" :size="14" />从文件导入</button>
@@ -673,7 +693,7 @@ onMounted(() => {
         <div class="seg-head">
           <b>主力</b>
           <span class="muted">{{ primarySources.length }}</span>
-          <span class="muted small">打头阵的那个，拖到最上面就是它</span>
+          
         </div>
         <div class="card" data-seg="0">
         <div v-if="!primarySources.length" class="row muted">还没有启用的源 —— 把下面的源拖到这里（或打开它的开关）</div>
@@ -740,7 +760,7 @@ onMounted(() => {
         <div class="seg-head">
           <b>备用</b>
           <span class="muted">{{ standbySources.length }}</span>
-          <span class="muted small">全部并发参与取链</span>
+          
         </div>
         <div class="card" data-seg="1">
         <div v-if="!standbySources.length" class="row muted">没有备用源</div>
@@ -806,7 +826,7 @@ onMounted(() => {
         <div class="seg-head">
           <b>未启用</b>
           <span class="muted">{{ disabledSources.length }}</span>
-          <span class="muted small">关掉的源不加载脚本、不参与取链</span>
+          
         </div>
         <div class="card" data-seg="2">
         <div v-if="!disabledSources.length" class="row muted">所有源都已启用</div>
@@ -896,20 +916,17 @@ onMounted(() => {
           <input v-model="settings.autoSkip" type="checkbox" class="switch" />
         </div>
         <div class="row">
-          <span class="label">主页、排行榜和歌单的默认平台</span>
+          <span class="label">默认平台</span>
           <select v-model="settings.source" class="select">
             <option v-for="s in SOURCES" :key="s" :value="s as Source">{{ SOURCE_NAMES[s] }}</option>
           </select>
         </div>
         <div class="row">
-          <span class="label">
-            轻量模式
-            <span class="muted"> · 关掉界面进程，只留托盘和声音，能省两三百兆内存</span>
-          </span>
+          <span class="label">轻量模式</span>
           <input :checked="settings.liteMode" type="checkbox" class="switch" @change="toggleLite" />
         </div>
         <div class="row">
-          <span class="label">音频缓存<span class="muted"> · 听过的歌下次走本地，最多约 2 GB</span></span>
+          <span class="label">音频缓存</span>
           <span class="muted">{{ cacheInfo.count ? `${cacheInfo.label} · ${cacheInfo.count} 首` : '空' }}</span>
           <button class="pill-btn small ghost" :disabled="!cacheInfo.count" @click="clearCache">清除</button>
         </div>
@@ -918,9 +935,6 @@ onMounted(() => {
         </section>
         <section v-show="tab === 'download'" class="pane">
       <h2 class="group-title">下载</h2>
-      <p class="hint">
-        下载的文件按下方模板命名，写入歌名、歌手、专辑、封面与歌词。只认直链（单个 mp3/flac 这类文件）；m3u8 / mpd 这种流式播放列表当前不支持，会直接提示失败，不会写出放不响的假文件。
-      </p>
       <div class="card">
         <div class="row">
           <span class="label">下载目录</span>
@@ -929,14 +943,14 @@ onMounted(() => {
           <button class="pill-btn small ghost" @click="saveDownload">保存</button>
         </div>
         <div class="row">
-          <span class="label">默认下载音质<span class="muted"> · 和播放音质分开；「最高」= 按该源能力从 Hi-Res 往下取</span></span>
+          <span class="label">默认下载音质</span>
           <select v-model="settings.downloadQuality" class="select">
             <option value="best">最高（自动）</option>
             <option v-for="q in qualities" :key="q" :value="q">{{ QUALITY_NAMES[q] }}</option>
           </select>
         </div>
         <div class="row">
-          <span class="label">并行数<span class="muted"> · 同时下载的任务数，越高越快也越容易触发音源风控</span></span>
+          <span class="label">并行数</span>
           <select v-model.number="dlParallel" class="select" @change="saveDownload">
             <option :value="1">1（最稳）</option>
             <option :value="2">2</option>
@@ -955,7 +969,7 @@ onMounted(() => {
           </select>
         </div>
         <div class="row">
-          <span class="label">跳过已存在<span class="muted"> · 下载目录里已有同名同格式文件时不重复下载</span></span>
+          <span class="label">跳过已存在</span>
           <input v-model="dlSkipExisting" type="checkbox" class="switch" @change="saveDownload" />
         </div>
       </div>
@@ -963,9 +977,6 @@ onMounted(() => {
         </section>
         <section v-show="tab === 'lyric'" class="pane">
       <h2 class="group-title">播放器歌词</h2>
-      <p class="hint">
-        播放页右侧大字歌词与侧栏歌词共用这一组设置，改完即时生效。播放页左上角那颗「方框+笔」打开的是同一组设置，两处随便哪边改都一样。
-      </p>
       <div class="card">
         <LyricSettings />
       </div>
@@ -975,7 +986,7 @@ onMounted(() => {
       <h2 class="group-title">桌面歌词</h2>
       <div class="card">
         <div class="row">
-          <span class="label">桌面歌词<span class="muted"> · 独立悬浮窗，默认关闭（开启约占 30–60MB 内存，关闭即释放）</span></span>
+          <span class="label">桌面歌词</span>
           <input
             v-model="settings.desktopLyrics"
             type="checkbox"
@@ -986,7 +997,7 @@ onMounted(() => {
         </div>
         <template v-if="settings.desktopLyrics">
           <div class="row">
-            <span class="label">解锁悬浮窗<span class="muted"> · 锁定（鼠标穿透）后从这里解锁</span></span>
+            <span class="label">解锁悬浮窗</span>
             <button class="pill-btn small ghost" @click="unlockLyrics">解锁</button>
           </div>
           <div class="row">
@@ -1034,7 +1045,7 @@ onMounted(() => {
             />
           </div>
           <div class="row">
-            <span class="label">暂停时隐藏<span class="muted"> · 恢复播放自动显示</span></span>
+            <span class="label">暂停时隐藏</span>
             <input v-model="settings.dlPauseHide" type="checkbox" class="switch" />
           </div>
           <div class="row">
@@ -1045,20 +1056,12 @@ onMounted(() => {
               <option value="right">靠右</option>
             </select>
           </div>
-          <div class="row">
-            <span class="hint" style="flex: 1">
-              歌词窗口可拖动，位置自动记忆；🔒 锁定为鼠标穿透（防误点），锁定后用上面的「解锁」按钮恢复。
-            </span>
-          </div>
         </template>
       </div>
 
         </section>
         <section v-show="tab === 'data'" class="pane">
       <h2 class="group-title">数据</h2>
-      <p class="hint">
-        勾选要处理的项：设置（含下载设置、桌面歌词窗口记忆）、歌单（含喜欢与播放历史）、自定义音源。导入时只写回勾选的项，没勾的保持现状；音源按内容去重，部分设置重启应用后完全生效。
-      </p>
       <div class="card">
         <div v-for="it in DATA_ITEMS" :key="it.id" class="row">
           <span class="label">{{ it.label }}</span>
@@ -1071,7 +1074,7 @@ onMounted(() => {
           <button class="pill-btn small ghost" :disabled="busyData" @click="doExport">{{ busyData ? '导出中…' : '导出到文件…' }}</button>
         </div>
         <div class="row">
-          <span class="label">导入用户数据<span class="muted"> · 会覆盖现有设置与歌单</span></span>
+          <span class="label">导入用户数据</span>
           <button class="pill-btn small ghost" :disabled="busyData" @click="doImport">{{ busyData ? '导入中…' : '从文件导入…' }}</button>
         </div>
       </div>
@@ -1081,11 +1084,11 @@ onMounted(() => {
       <h2 class="group-title">外观</h2>
       <div class="card">
         <div class="row">
-          <span class="label">全局主题<span class="muted"> · 深色/浅色由整套色阶决定，不是两层遮罩</span></span>
+          <span class="label">全局主题</span>
           <Segmented v-model="settings.theme" :options="themeOpts" />
         </div>
         <div class="row">
-          <span class="label">全局主题色<span class="muted"> · 整窗灰阶都按这个色相推（右键色块删除）</span></span>
+          <span class="label">全局主题色</span>
           <div class="swatches">
             <button
               v-for="(c, i) in settings.themeColors"
@@ -1100,44 +1103,50 @@ onMounted(() => {
             <button class="sw add" title="添加主题色" @click="addColor">
               <Icon name="plus" :size="13" />
             </button>
-            <input ref="colorInput" type="color" class="color-input" @input="commitColor" />
+            <input
+              ref="colorInput"
+              type="color"
+              class="color-input"
+              @input="commitColor"
+              @change="commitColor"
+            />
           </div>
         </div>
         <div class="row">
-          <span class="label">配色方案<span class="muted"> · 同一主题色推整套色阶的几种算法：默认 / Material / FluentUI / QuietUI / Material You</span></span>
+          <span class="label">配色方案</span>
           <button class="pick" @click="pickScheme">
             <span class="ellipsis">{{ schemeLabel }}</span>
             <Icon name="chevronDown" :size="11" :stroke="2" />
           </button>
         </div>
         <div class="row">
-          <span class="label">应用背景<span class="muted"> · 云母材质与模糊窗口是系统材质（Win11），窗口底交给 DWM 合成；浅主题色是整窗换成主题色的极淡版</span></span>
+          <span class="label">应用背景</span>
           <button class="pick" @click="pickBack">
             <span class="ellipsis">{{ backLabel }}</span>
             <Icon name="chevronDown" :size="11" :stroke="2" />
           </button>
         </div>
         <div v-if="settings.background === 'image'" class="row">
-          <span class="label">背景图片<span class="muted"> · 整窗铺满，面板半透明浮在上面</span></span>
+          <span class="label">背景图片</span>
           <button class="pill-btn small ghost" @click="pickBgImage">
             {{ settings.backgroundImage ? '更换图片…' : '选择图片…' }}
           </button>
           <button v-if="settings.backgroundImage" class="pill-btn small ghost" @click="settings.backgroundImage = ''">清除</button>
         </div>
         <div class="row">
-          <span class="label">胶囊液态玻璃<span class="muted"> · 只作用于底部播放胶囊：边缘按背后画面折射，是 QUE 没有的额外一项</span></span>
+          <span class="label">胶囊液态玻璃</span>
           <input v-model="settings.pillLiquid" type="checkbox" class="switch" />
         </div>
         <div class="row">
-          <span class="label">播放页流光<span class="muted"> · 只作用于沉浸播放页；比柔和色块保留更多封面细节，代价是三层全屏图层每帧都在动</span></span>
+          <span class="label">播放页流光</span>
           <input v-model="settings.npFlow" type="checkbox" class="switch" />
         </div>
         <div class="row">
-          <span class="label">播放条<span class="muted"> · 悬浮胶囊的进度沿胶囊轮廓环绕；贴底条是原来的通栏样式</span></span>
+          <span class="label">播放条</span>
           <Segmented v-model="settings.playerStyle" :options="dockOpts" />
         </div>
         <div class="row">
-          <span class="label">播放条宽度<span class="muted"> · 占窗口宽度的比例，默认 4/5</span></span>
+          <span class="label">播放条宽度</span>
           <input v-model.number="settings.playerWidth" type="range" min="60" max="100" step="1" class="slider" />
           <span class="muted" style="width: 40px; text-align: right">{{ settings.playerWidth }}%</span>
         </div>

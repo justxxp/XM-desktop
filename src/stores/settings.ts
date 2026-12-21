@@ -1,7 +1,7 @@
 import { reactive, watch } from 'vue'
 import { isTauri } from '../lib/api'
 import { api } from '../lib/api'
-import { QUALITY_NAMES } from '../lib/types'
+import { QUALITY_NAMES, SOURCES } from '../lib/types'
 import type { Quality, Source } from '../lib/types'
 import { debounce } from '../lib/format'
 import { installLiquidGlassFilter } from '../lib/liquidGlass'
@@ -13,6 +13,8 @@ export const SETTINGS_SCHEMA_VERSION = 3
 
 export interface Settings {
   source: Source
+  /** 顶栏平台 chips 的显示顺序（长按 0.8s 拖动排序写的），只影响展示 */
+  platformOrder: Source[]
   quality: Quality
   /** 轻量模式：把主窗口（webview）关掉，播放交给 Rust 后端，内存省两三百兆 */
   liteMode: boolean
@@ -88,6 +90,7 @@ export interface Settings {
 
 export const settings = reactive<Settings>({
   source: 'tx',
+  platformOrder: [...SOURCES],
   quality: '320k',
   liteMode: false,
   downloadQuality: 'best',

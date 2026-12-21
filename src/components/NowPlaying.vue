@@ -193,7 +193,7 @@ onBeforeUnmount(() => {
       <!-- 左侧歌词设置浮窗（不挡右边的歌词） -->
       <PlayerPanel v-if="ui.lyricPanelOpen" />
 
-      <!-- 音波条：贴着底部播放条上方，随播放跳动的柱状频谱 -->
+      <!-- 音波条：垫在胶囊下面、贴着窗口底，柱子往上跳时可以穿过胶囊那一条 -->
       <div v-if="current" class="wave">
         <SpectrumBar />
       </div>
@@ -354,10 +354,12 @@ onBeforeUnmount(() => {
 .wave {
   position: absolute;
   left: 50%;
-  bottom: 92px;
-  z-index: 3;
+  /* 贴着窗口底，层级压在胶囊（.dockwrap z-index 2）下面：
+     柱子长高时从胶囊背后穿上去，胶囊始终是浮在最上面那一层 */
+  bottom: 0;
+  z-index: 1;
   transform: translateX(-50%);
-  opacity: 0.86;
+  opacity: 0.92;
   pointer-events: none;
 }
 .dockwrap {

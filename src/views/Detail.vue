@@ -16,7 +16,15 @@ import Cover from '../components/Cover.vue'
 import Icon from '../components/Icon.vue'
 import SongTable from '../components/SongTable.vue'
 
-const props = defineProps<{ kind: 'chart' | 'playlist' | 'liked' | 'recent' | 'list'; source?: Source; bangid?: string; id?: string }>()
+const props = defineProps<{
+  kind: 'chart' | 'playlist' | 'liked' | 'recent' | 'list' | 'album' | 'artist'
+  source?: Source
+  bangid?: string
+  id?: string
+  /** 搜索页带过来的名字：后端艺人接口不一定回名字（QQ/酷我被限时），用它兜底。 */
+  name?: string
+}>()
+const isCatalogue = computed(() => props.kind === 'album' || props.kind === 'artist')
 const route = useRoute()
 const router = useRouter()
 
@@ -41,7 +49,7 @@ const local = computed(() => {
   return null
 })
 const songs = computed(() => (local.value ? local.value.list : online.value.list))
-const title = computed(() => (local.value ? local.value.name : online.value.name))
+const title = computed(() => (local.value ? local.value.name : online.value.name || props.name || ''))
 const art = computed(() => {
   if (!local.value) return online.value.img || songs.value.find(s => s.meta.picUrl)?.meta.picUrl || ''
   // 资料库页（喜欢 / 最近播放 / 自建列表）以前一律返回空，落到那颗大蓝心/大时钟。
@@ -52,10 +60,12 @@ const art = computed(() => {
   return songs.value.find(s => s.meta.picUrl)?.meta.picUrl || ''
 })
 const mosaic = computed(() => (local.value ? songs.value.filter(s => s.meta.picUrl).slice(0, 4) : []))
-const kindLabel = computed(() => ({ chart: '排行榜', playlist: '歌单', liked: '资料库', recent: '资料库', list: '播放列表' })[props.kind])
+const kindLabel = computed(() => ({ chart: '排行榜', playlist: '歌单', liked: '资料库', recent: '资料库', list: '播放列表', album: '专辑', artist: '艺人' })[props.kind])
 const subtitle = computed(() => {
   if (props.kind === 'chart') return SOURCE_NAMES[props.source!]
   if (props.kind === 'playlist') return online.value.author
+  if (props.kind === 'album') return online.value.author
+  if (props.kind === 'artist') return online.value.author || '热门歌曲'
   return '我的资料库'
 })
 const metaLine = computed(() => {
@@ -93,6 +103,20 @@ async function load(reset: boolean) {
       online.value.img ||= b?.pic ?? ''
       online.value.list = [...online.value.list, ...r.list]
       total.value = r.total
+    } else if (props.kind === 'album' || props.kind === 'artist') {
+      const id = decodeURIComponent(props.id!)
+      const k = props.kind
+      const r = await cached(`cd:${s}:${k}:${id}:${p}`, () => api.catalogDetail(s, k, id, p))
+      if (my !== seq) return
+      if (p === 1) {
+        online.value.name = r.info.name
+        online.value.img = r.info.img
+        online.value.author = r.info.author
+        online.value.desc = r.info.desc ?? ''
+        online.value.meta = ''
+      }
+      online.value.list = [...online.value.list, ...r.list]
+      total.value = r.total
     } else {
       const id = decodeURIComponent(props.id!)
       const r = await cached(`sld:${s}:${id}:${p}`, () => api.songlistDetail(s, id, p))
@@ -108,13 +132,15 @@ async function load(reset: boolean) {
       total.value = r.total
     }
     page.value = p
+    // 后端 total 偏大、或分页到底时返回空页 —— 直接收口，避免"加载更多"死循环
+    if (!online.value.list.length) total.value = 0
   } catch (e) {
     if (my === seq) error.value = e instanceof Error ? e.message : String(e)
   } finally {
     if (my === seq) loading.value = false
   }
 }
-watch(() => [props.kind, props.source, props.bangid, props.id], () => load(true), { immediate: true })
+watch(() => [props.kind, props.source, props.bangid, props.id, props.name], () => load(true), { immediate: true })
 
 async function downloadAll() {
   if (!songs.value.length) return

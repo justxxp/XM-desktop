@@ -13,6 +13,9 @@ export const router = createRouter({
     { path: '/downloads', component: () => import('./views/Downloads.vue') },
     { path: '/chart/:source/:bangid', component: () => import('./views/Detail.vue'), props: r => ({ kind: 'chart', ...r.params }) },
     { path: '/playlist/:source/:id', component: () => import('./views/Detail.vue'), props: r => ({ kind: 'playlist', ...r.params }) },
+    // 搜索页的艺人与专辑卡片走真实 id 进详情（与 CY 的 /discover/{artists|albums}/:source/:id 一致）
+    { path: '/artist/:source/:id', component: () => import('./views/Detail.vue'), props: r => ({ kind: 'artist', ...r.params, name: String(r.query.name ?? '') }) },
+    { path: '/album/:source/:id', component: () => import('./views/Detail.vue'), props: r => ({ kind: 'album', ...r.params, name: String(r.query.name ?? '') }) },
     { path: '/library/liked', component: () => import('./views/Detail.vue'), props: { kind: 'liked' } },
     { path: '/library/recent', component: () => import('./views/Detail.vue'), props: { kind: 'recent' } },
     { path: '/library/local', component: () => import('./views/Local.vue') },

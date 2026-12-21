@@ -7,7 +7,10 @@ import { platform } from '../lib/api'
 import { tipSearchAll } from '../lib/aggregate'
 import { debounce } from '../lib/format'
 import { pushHistory, settings } from '../stores/settings'
+import { SOURCES, SOURCE_NAMES } from '../lib/types'
+import type { Source } from '../lib/types'
 import Icon from './Icon.vue'
+import PlatformIcon from './PlatformIcon.vue'
 import WindowControls from './WindowControls.vue'
 
 const router = useRouter()
@@ -17,6 +20,101 @@ const tips = ref<string[]>([])
 const focused = ref(false)
 const tipIdx = ref(-1)
 const input = ref<HTMLInputElement>()
+
+// ---- 平台 chips：长按 0.8s 浮起来就能拖动排序（顺序存 settings.platformOrder） ----
+// 交互参照设置页的自定义源排序，但那边是纵向列表、这边是横向 chips：
+// 拖动中直接改数组顺序，让 TransitionGroup 去做让位动画，被拖的那枚跟手。
+const orderedPlats = computed<Source[]>(() => {
+  const saved = settings.platformOrder ?? []
+  const out = saved.filter((x): x is Source => SOURCES.includes(x))
+  for (const x of SOURCES) if (!out.includes(x)) out.push(x)
+  return out
+})
+
+const LONG_PRESS_MS = 800
+const dragId = ref<Source | null>(null)
+const dragDx = ref(0)
+let lpTimer: number | undefined
+let pressX = 0
+let pressY = 0
+let pressSource: Source | null = null
+let dragCx: Array<{ id: Source; cx: number }> = []
+let suppressClick = false
+
+function onPlatDown(e: PointerEvent, s: Source) {
+  if (e.button !== 0) return
+  pressSource = s
+  pressX = e.clientX
+  pressY = e.clientY
+  suppressClick = false
+  window.clearTimeout(lpTimer)
+  lpTimer = window.setTimeout(beginPlatDrag, LONG_PRESS_MS)
+  window.addEventListener('pointermove', onPlatPressMove)
+  window.addEventListener('pointerup', onPlatUp, { once: true })
+  window.addEventListener('pointercancel', onPlatUp, { once: true })
+}
+
+/** 长按到位：记下每枚 chip 的中心，之后只比较中心位置来算落点。 */
+function beginPlatDrag() {
+  if (!pressSource) return
+  dragId.value = pressSource
+  dragDx.value = 0
+  suppressClick = true
+  dragCx = Array.from(document.querySelectorAll<HTMLElement>('.plats .plat')).map(el => {
+    const r = el.getBoundingClientRect()
+    return { id: el.dataset.source as Source, cx: r.x + r.width / 2 }
+  })
+  window.addEventListener('pointermove', onPlatDragMove)
+}
+
+function onPlatPressMove(e: PointerEvent) {
+  if (dragId.value) return
+  // 长按还没到就先动了：算点击，取消这轮长按
+  if (Math.hypot(e.clientX - pressX, e.clientY - pressY) > 6) {
+    window.clearTimeout(lpTimer)
+    pressSource = null
+    window.removeEventListener('pointermove', onPlatPressMove)
+  }
+}
+
+function onPlatDragMove(e: PointerEvent) {
+  if (!dragId.value) return
+  dragDx.value = e.clientX - pressX
+  const list = orderedPlats.value.slice()
+  const from = list.indexOf(dragId.value)
+  const self = dragCx.find(g => g.id === dragId.value)
+  if (from < 0 || !self) return
+  const cx = self.cx + dragDx.value
+  let to = 0
+  for (const g of dragCx) if (g.id !== dragId.value && g.cx < cx) to++
+  if (to !== from) {
+    const next = list.slice()
+    next.splice(from, 1)
+    next.splice(to, 0, dragId.value)
+    settings.platformOrder = next
+  }
+}
+
+function onPlatUp() {
+  window.clearTimeout(lpTimer)
+  window.removeEventListener('pointermove', onPlatPressMove)
+  window.removeEventListener('pointermove', onPlatDragMove)
+  if (dragId.value) {
+    dragId.value = null
+    dragDx.value = 0
+    dragCx = []
+  }
+  pressSource = null
+}
+
+function pickSource(s: Source) {
+  // 拖完松手浏览器还会补一个 click，吃掉它，别顺手把平台切了
+  if (suppressClick) {
+    suppressClick = false
+    return
+  }
+  settings.source = s
+}
 
 const loadTips = debounce(async (text: string) => {
   if (!text.trim()) return (tips.value = [])
@@ -106,8 +204,32 @@ onMounted(() => {
       <button class="nav" title="前进" @click="router.forward()"><Icon name="chevronRight" :size="16" :stroke="2.2" /></button>
     </div>
 
-    <!-- 全站共用这一颗搜索框：搜索页也用它的，页面里不再放第二颗
-         （页内那颗 520 宽加上 7 枚平台胶囊会把标题挤成竖排、把窗口键顶走） -->
+    <!-- 平台选择：照 CY 的样子，每个平台一枚 logo + 中文的 chip。
+         和搜索框并排挂在标题栏上，主页/搜索页都用它选中的这个平台。 -->
+    <TransitionGroup
+      name="plat"
+      tag="div"
+      class="plats"
+      :class="{ dragging: !!dragId }"
+      data-tauri-drag-region
+    >
+      <button
+        v-for="s in orderedPlats"
+        :key="s"
+        class="plat"
+        :class="{ on: settings.source === s, lifting: dragId === s }"
+        :data-source="s"
+        :title="SOURCE_NAMES[s]"
+        :style="dragId === s ? { transform: `translateX(${dragDx}px) scale(1.06)` } : undefined"
+        @pointerdown="onPlatDown($event, s)"
+        @click="pickSource(s)"
+      >
+        <PlatformIcon :source="s" :size="14" />
+        <span class="pname">{{ SOURCE_NAMES[s] }}</span>
+      </button>
+    </TransitionGroup>
+
+    <!-- 全站共用这一颗搜索框：搜索页也用它的，页面里不再放第二颗 -->
     <div class="search-wrap" data-tauri-drag-region>
       <div class="search" :class="{ focused }">
         <Icon name="search" :size="14" :stroke="2" />
@@ -138,6 +260,7 @@ onMounted(() => {
       </div>
     </div>
 
+    <span class="grow" />
     <!-- 设置入口在侧栏底部；这里只留窗口控件，不再挂音源状态点 -->
     <WindowControls v-if="platform === 'windows'" class="wc" />
     <div v-else class="spacer" />
@@ -154,7 +277,8 @@ onMounted(() => {
   padding: 0 16px;
   /* 顶栏不再自成一条白带：跟内容同色，只用一根 hairline 分隔（QUE 的做法） */
   background: transparent;
-  border-bottom: 1px solid var(--sep);
+  /* 分隔线用内阴影画，不占 1px 盒高：否则内容区是 47px，34px 的框上下会 6.5/7.5 差半格 */
+  box-shadow: inset 0 -1px 0 var(--sep);
   position: relative;
   z-index: 5;
 }
@@ -182,24 +306,108 @@ onMounted(() => {
   margin: 0 4px;
   background: var(--sep);
 }
+/* CY 的来源筛选条：整条是一个有底、有 1px 描边、带一点投影的"框"，
+   而不是几枚裸字浮在背景上（那样就完全融进去了）。 */
+.plats {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 3px;
+  border-radius: 999px;
+  /* 和侧栏同一档色（palette.ts 的 sidebar），让顶栏这两个控件从顶栏底色上浮出来 */
+  background: var(--sidebar);
+  box-shadow: inset 0 0 0 1px var(--fill-strong), 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+.plat {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  /* 不写 transform 过渡：让位动画走 TransitionGroup 的 -move，自己过渡会和它抢 */
+  transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+  touch-action: none;
+}
+.plats .plat :deep(img),
+.plats .plat img {
+  -webkit-user-drag: none;
+}
+/* 让位：其余 chip 平滑滑到新槽位 */
+.plat-move {
+  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.05);
+}
+/* 长按到位后浮起来的那一枚：跟手 + 一层投影，不加任何手柄/角标 */
+.plat.lifting {
+  z-index: 3;
+  transition: none;
+  cursor: grabbing;
+  box-shadow: 0 10px 24px rgba(16, 24, 40, 0.18),
+    0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.plats.dragging {
+  cursor: grabbing;
+}
+.plats.dragging .plat:not(.lifting) {
+  pointer-events: none;
+}
+/* hover 照 CY 的 chip：叠一层主色 8%，不是加深灰——灰在灰框里看不出强调 */
+.plat:hover {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.plat:active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  transform: scale(0.96);
+}
+:root[data-theme='dark'] .plat:hover {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+/* 选中：白面上浮 + 主题色描边和一点主色光，跟 Segmented 的选中态一个语言 */
+.plat.on {
+  background: var(--bg-elev);
+  color: var(--text);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent),
+    0 2px 8px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+:root[data-theme='dark'] .plat.on {
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 46%, transparent),
+    0 2px 8px rgba(0, 0, 0, 0.28);
+}
 .search-wrap {
-  flex: 1;
+  flex: none;
   min-width: 0;
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
 }
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+/* 搜索框跟平台条同一套语言：静置是一道淡框，hover 加深，聚焦才亮主题色双环 */
 .search {
   position: relative;
-  width: min(420px, 100%);
+  width: min(300px, 100%);
   height: 34px;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 0 14px;
   border-radius: 999px;
-  background: var(--fill);
+  background: var(--sidebar);
+  box-shadow: inset 0 0 0 1px var(--fill-strong);
   color: var(--text-3);
   transition: background 0.15s, box-shadow 0.15s;
+}
+.search:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 .search.focused {
   background: var(--bg-elev);

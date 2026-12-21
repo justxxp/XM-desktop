@@ -631,3 +631,14 @@ mod tests {
         assert_eq!(m.meta.qualitys[1].ty, "flac24bit");
     }
 }
+
+// ---------------------------------------------------------------- album / artist detail
+
+/// 咪咕 catalogue detail is not wired up yet; `catalogDetail` returns a clear error.
+pub async fn album_detail(_id: &str, _page: u32) -> Result<lx_core::SongListDetail> {
+    bail!("咪咕暂不支持专辑详情")
+}
+
+pub async fn artist_detail(_id: &str, _page: u32) -> Result<lx_core::SongListDetail> {
+    bail!("咪咕暂不支持艺人详情")
+}

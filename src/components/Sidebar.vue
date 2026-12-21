@@ -247,10 +247,10 @@ onMounted(() => {
   flex: none;
   display: flex;
   flex-direction: column;
+  /* QUE 的 LeftSideBar 只有一句 color: Theme.secondaryColor —— 侧栏和内容区之间
+     没有分隔线。之前留的 border-right 在通体一色之后就是那道「两块」的分界，
+     观感上等于把窗口切成了左右两块。 */
   background: var(--sidebar);
-  border-right: 1px solid var(--sep);
-  -webkit-backdrop-filter: saturate(1.6) blur(30px);
-  backdrop-filter: saturate(1.6) blur(30px);
   transition: width 0.18s var(--ease-spring);
 }
 .sidebar.dragging {
@@ -263,7 +263,7 @@ onMounted(() => {
   right: -3px;
   width: 7px;
   height: 100%;
-  z-index: 12;
+  z-index: 4;
   cursor: col-resize;
   touch-action: none;
 }
@@ -345,7 +345,8 @@ onMounted(() => {
   box-shadow: 0 0 0 1.5px var(--sidebar);
 }
 .top {
-  height: 56px;
+  /* 跟顶栏同高（顶栏 48），两边的品牌区和平台条才对得上一条水平线 */
+  height: 48px;
   flex: none;
   display: flex;
   align-items: center;

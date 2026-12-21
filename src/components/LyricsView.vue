@@ -38,6 +38,8 @@ const showIntro = computed(() => lines.value.length > 0 && lines.value[0].time >
 function measure() {
   spanRow = -1
   spans = []
+  wordBoxes = []
+  lastPhase = []
   tops.value = lineEls.value.map(el => el.offsetTop)
   dotsTop.value = dotsEl.value?.offsetTop ?? 0
   height.value = box.value?.clientHeight ?? 600
@@ -60,12 +62,10 @@ const baseY = computed(() => {
 })
 
 /**
- * 位移交给外层 `.inner` 一个人做（rAF 里只改一个 transform），行内只负责
- * 模糊/颜色 —— 原来二十多行各自 translateY + will-change，每行一个合成层，
+ * 位移交给外层 `.inner` 一个人做（rAF 里弹簧积分后只写一个 transform），行内只
+ * 负责模糊 —— 二十多行各自 translateY + will-change 会让每行一个合成层，
  * 透明置顶窗口里逐帧重合成就是"一顿一顿"的来源。
  */
-const shiftY = computed(() => baseY.value - (manual.value ? manualOffset.value : 0))
-
 function lineStyle(i: number) {
   const d = i - idx.value
   const dist = Math.abs(d)
@@ -95,36 +95,189 @@ function click(i: number) {
   seek(l.time)
 }
 
-let wordAt = 0
+// ---- 逐字波：照 CyShineMusic 的 KaraokeLineText ----
+// CY 的算法：每个字形按它到"扫描前沿"的像素距离决定抬升与亮度
+//   lift    = 字号 * 0.10        （未唱的字下沉这么多）
+//   range   = 字号 * 3           （前沿两侧的影响范围）
+//   phase   = clamp((cx - front + range/2) / range, 0, 1)
+//   dy      = lift * phase       （phase=1 未唱→下沉；0 已唱→回位）
+//   亮度    = 1 - phase          （前沿附近自然羽化，不需要单独 fade 带）
+// front 由当前正在唱的那个字在像素上的推进位置给出，所以波与音频严格同步。
 let spanRow = -1
 let spans: HTMLElement[] = []
+let wordBoxes: { el: HTMLElement; left: number; right: number; cx: number }[] = []
+let lastPhase: number[] = []
+let fontSize = 22
+
+function measureWords() {
+  const line = lineEls.value[idx.value]
+  if (!line || !spans.length) {
+    wordBoxes = []
+    lastPhase = []
+    return
+  }
+  const lr = line.getBoundingClientRect()
+  fontSize = parseFloat(getComputedStyle(line).fontSize) || 22
+  wordBoxes = spans.map(el => {
+    const r = el.getBoundingClientRect()
+    return { el, left: r.left - lr.left, right: r.right - lr.left, cx: (r.left + r.right) / 2 - lr.left }
+  })
+  lastPhase = wordBoxes.map(() => -1)
+}
+
+/** 每个字的播放进度（0..1）。 */
+function wordProgress(w: { start: number; end: number }, t: number) {
+  if (w.end > w.start) return Math.min(1, Math.max(0, (t - w.start) / (w.end - w.start)))
+  return t >= w.start ? 1 : 0
+}
+
+function paintWave(words: { start: number; end: number }[], t: number) {
+  if (!wordBoxes.length) return
+  const ps = words.map(w => wordProgress(w, t))
+  // 前沿：已唱完的字取最右边界，正在唱的字按进度落在它自己的宽度上
+  let front = -1e9
+  let allDone = true
+  for (let k = 0; k < ps.length; k++) {
+    const box = wordBoxes[k]
+    const p = ps[k]
+    if (p >= 1) {
+      if (box && box.right > front) front = box.right
+    } else {
+      allDone = false
+      if (p > 0 && box) front = Math.max(front, box.left + p * (box.right - box.left))
+    }
+  }
+  if (allDone && wordBoxes.length) front = wordBoxes[wordBoxes.length - 1].right
+  const half = fontSize * 1.5
+  const range = fontSize * 3
+  for (let k = 0; k < wordBoxes.length; k++) {
+    const box = wordBoxes[k]
+    const phase = Math.min(1, Math.max(0, (box.cx - front + half) / range))
+    if (Math.abs(phase - lastPhase[k]) > 0.008) {
+      lastPhase[k] = phase
+      box.el.style.setProperty('--ph', phase.toFixed(3))
+    }
+  }
+}
+
+// ---- 换行：照 CY 的 karaoke_lyrics_view 那条「精确 stagger」路径 ----
+// CY 的换行其实不是整体弹簧：定好目标后列表直接 jumpTo 到位，然后**每一行**
+// 从位移量出发、按行序错峰（首行 0ms，往下依次 +50ms、步长 /1.05）用
+// stiffness 200 / dampingRatio 1.1 的弹簧回 0（lyric_line.dart:29-31）。
+// 所以看到的是「整块瞬移 + 从上往下的一次波浪」，不是一整块滑过去。
+const innerEl = ref<HTMLElement>()
+let lastFrame = 0
+let shownY = NaN
+
+const STAG_K = 200
+const STAG_C = 2 * Math.sqrt(200) * 1.1
+const STAG_DELAY0 = 50
+const STAG_DECAY = 1.05
+
+type Wave = { el: HTMLElement; y: number; v: number; delay: number }
+let waves: Wave[] = []
+
+function clearWaves() {
+  for (const w of waves) {
+    w.el.style.transform = ''
+    w.el.style.willChange = ''
+  }
+  waves = []
+}
+
+/** shift = 列表这一步整体上移/下移了多少；每行先反向偏这么多，再弹回去。 */
+function startStagger(shift: number) {
+  clearWaves()
+  const abs = Math.abs(shift)
+  if (abs < 1 || abs > 400) return
+  const els = lineEls.value
+  const first = Math.max(0, idx.value - 2)
+  const last = Math.min(els.length - 1, idx.value + 9)
+  for (let k = first; k <= last; k++) {
+    const el = els[k]
+    if (!el) continue
+    let delay = 0
+    let step = STAG_DELAY0
+    for (let d = Math.abs(k - first); d > 0; d--) {
+      delay += step
+      step /= STAG_DECAY
+    }
+    el.style.willChange = 'transform'
+    el.style.transform = `translate3d(0, ${shift.toFixed(2)}px, 0)`
+    waves.push({ el, y: shift, v: 0, delay })
+  }
+}
+
+function stepWaves(dt: number) {
+  if (!waves.length) return
+  let alive = false
+  for (const w of waves) {
+    if (w.delay > 0) {
+      w.delay -= dt * 1000
+      alive = true
+      continue
+    }
+    let remaining = dt
+    let y = w.y
+    while (remaining > 0) {
+      const step = Math.min(remaining, 1 / 120)
+      const a = -STAG_K * y - STAG_C * w.v
+      w.v += a * step
+      y += w.v * step
+      remaining -= step
+    }
+    w.y = y
+    if (Math.abs(y) < 0.25 && Math.abs(w.v) < 4) {
+      w.el.style.transform = ''
+      w.el.style.willChange = ''
+      continue
+    }
+    alive = true
+    w.el.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0)`
+  }
+  if (!alive) waves = []
+}
 
 function tick() {
   raf = requestAnimationFrame(tick)
   const ls = lines.value
+  const stamp = performance.now()
+  let dt = lastFrame ? (stamp - lastFrame) / 1000 : 1 / 60
+  lastFrame = stamp
+  dt = Math.min(dt, 0.05)
   if (!ls.length) return
   const t = props.clock ? props.clock() : now()
   const i = activeIndex(ls, t)
   if (i !== idx.value) idx.value = i
-  // 词填充降到 ~25fps：再快人眼也看不出来，但每帧改一堆内联样式会一直重绘该行
-  if (t - wordAt < 0.04) return
-  wordAt = t
   const line = ls[i]
+
   if (line?.words && i >= 0) {
-    // 行内 span 只在切行时查一次，之后一直复用
-    if (spanRow !== i) {
+    // 行内 span 只在切行时查一次，之后一直复用。
+    // 必须等 Vue 把新行的 span 挂上（idx 刚变时这一帧还是旧 DOM），
+    // 所以「行号变了 / 数量对不上 / 节点已脱离」都重查一次，下一帧自然收敛。
+    const stale = spanRow !== i || spans.length !== line.words.length || !spans[0]?.isConnected
+    if (stale) {
       spanRow = i
       spans = Array.from(lineEls.value[i]?.querySelectorAll<HTMLElement>('.w') ?? [])
+      measureWords()
     }
-    line.words.forEach((w, k) => {
-      const p = w.end > w.start ? Math.min(1, Math.max(0, (t - w.start) / (w.end - w.start))) : t >= w.start ? 1 : 0
-      const el = spans[k]
-      if (el && el.dataset.p !== p.toFixed(2)) {
-        el.dataset.p = p.toFixed(2)
-        el.style.setProperty('--p', String(p))
-      }
-    })
+    if (wordBoxes.length) paintWave(line.words, t)
+  } else if (spanRow !== -1) {
+    spanRow = -1
+    spans = []
+    wordBoxes = []
+    lastPhase = []
   }
+
+  // 列表直接落位（CY 的 jumpTo），位移手感全交给每行的 stagger 波浪
+  const target = baseY.value - (manual.value ? manualOffset.value : 0)
+  if (!Number.isNaN(shownY) && Math.abs(target - shownY) > 0.75 && !manual.value) {
+    startStagger(shownY - target)
+  }
+  shownY = target
+  if (innerEl.value) innerEl.value.style.transform = `translate3d(0, ${target.toFixed(2)}px, 0)`
+  stepWaves(dt)
+
   // Pause dots fill up across the gap.
   if (dotsEl.value && i < 0 && ls[0]) {
     dotsEl.value.style.setProperty('--p', String(Math.min(1, t / ls[0].time)))
@@ -137,6 +290,7 @@ onMounted(() => {
   if (box.value) ro.observe(box.value)
 })
 onBeforeUnmount(() => {
+  clearWaves()
   cancelAnimationFrame(raf)
   ro?.disconnect()
   clearTimeout(manualTimer)
@@ -186,7 +340,7 @@ const rootStyle = computed(() => {
     <div v-if="!current" class="state">没有在播放</div>
     <div v-else-if="player.lyric.loading" class="state"><span class="spin" /></div>
     <div v-else-if="!lines.length" class="state">{{ player.lyric.error || '暂无歌词' }}</div>
-    <div v-else class="inner" :style="{ transform: `translate3d(0, ${shiftY}px, 0)` }">
+    <div v-else ref="innerEl" class="inner">
       <div
         ref="dotsEl"
         class="line dots-line"
@@ -243,13 +397,8 @@ const rootStyle = computed(() => {
 }
 .inner {
   padding: 0 8% 0 4%;
-  /* 唯一在动的图层：所有行跟着它整体平移（弹簧曲线一次跑完，不会各行抢帧） */
-  transition: transform 0.5s var(--ease-spring);
+  /* 唯一在动的图层：位移由 rAF 里的弹簧积分写入，见 tick() */
   will-change: transform;
-}
-.lyrics.manual .inner {
-  /* 滚轮拖动时瞬时跟手，松手后才用弹簧慢慢回位 */
-  transition: none;
 }
 .compact .inner {
   padding: 0 18px;
@@ -307,14 +456,11 @@ const rootStyle = computed(() => {
 .w {
   display: inline-block;
   white-space: pre;
-  --p: 0;
-  --x: calc(var(--p) * 130% - 15%);
-  color: transparent;
-  background-image: linear-gradient(90deg, var(--hl) calc(var(--x) - 15%), var(--dim) calc(var(--x) + 15%));
-  -webkit-background-clip: text;
-  background-clip: text;
-  transform: translateY(calc(var(--p) * -0.05em));
-  transition: transform 0.4s ease;
+  /* --ph: 0 = 已唱完（回位、全亮）；1 = 还没唱到（下沉 0.1em、暗） */
+  --ph: 0;
+  color: color-mix(in srgb, var(--hl) calc((1 - var(--ph)) * 100%), var(--dim));
+  transform: translateY(calc(var(--ph) * 0.1em));
+  will-change: transform;
 }
 .line.active .sub {
   color: var(--hl);

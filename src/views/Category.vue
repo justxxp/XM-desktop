@@ -3,23 +3,22 @@
 // （pages/PlaylistPage.qml：顶部 + 平台下拉 + 一排 tab，歌单/排行榜各占一个 tab）。
 // 现在它就是侧栏「主页」落地的页面：/ = 歌单 tab，/charts = 排行榜 tab，
 // 旧链接 /browse 在路由表里直接重定向到 /。
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, cached } from '../lib/api'
 import type { BoardItem, SongListItem, SongListSort, Source, TagsResult } from '../lib/types'
-import { SOURCES, SOURCE_NAMES } from '../lib/types'
+import { SOURCE_NAMES } from '../lib/types'
 import { settings } from '../stores/settings'
 import { playList } from '../stores/player'
 import { toast } from '../stores/ui'
-import Segmented from '../components/Segmented.vue'
 import Tile from '../components/Tile.vue'
 import Icon from '../components/Icon.vue'
 
 const route = useRoute()
 const router = useRouter()
 
-const source = ref<Source>(settings.source)
-const options = SOURCES.map(s => ({ value: s, label: SOURCE_NAMES[s] }))
+// 平台选择统一挂在标题栏（TopBar），这里跟着 settings.source 走
+const source = computed<Source>(() => settings.source)
 
 type Tab = 'playlist' | 'charts'
 // tab 用组件内状态而不是路由：两个入口都指到这一页，切换时不重挂载、不重拉数据
@@ -164,7 +163,7 @@ async function loadCurrentTab() {
   if (!items.value.length) await more(true)
 }
 
-watch(source, async () => {
+watch(() => settings.source, async () => {
   boards.value = []
   items.value = []
   sorts.value = []
@@ -200,13 +199,12 @@ onBeforeUnmount(() => io?.disconnect())
 
 <template>
   <div class="page">
-    <!-- 不再要「分类」大标题：tab 胶囊直接顶到左上，平台选择贴右上 -->
+    <!-- 平台选择已经挪到标题栏，这一行只留 歌单 / 排行榜 -->
     <div class="head">
       <div class="tabs">
         <button :class="{ on: tab === 'playlist' }" @click="setTab('playlist')">歌单</button>
         <button :class="{ on: tab === 'charts' }" @click="setTab('charts')">排行榜</button>
       </div>
-      <Segmented v-model="source" :options="options" />
     </div>
 
     <template v-if="tab === 'playlist'">

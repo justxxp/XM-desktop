@@ -136,13 +136,18 @@ function menu(e: MouseEvent, s: MusicInfo) {
   color: var(--accent);
 }
 .head {
-  height: 30px;
+  /* 原来 30px 高、文字居中，底部那道分隔线离字只 5px，看着像压在线上。
+     现在 44 + 8 = 52，正好等于歌行高；内容盒再用 padding 往上收 12px，
+     文字离下面那条线有 20 多 px，不再像压在线上。 */
+  height: 44px;
+  padding-bottom: 12px;
   font-size: 11.5px;
   font-weight: 600;
+  line-height: 1;
   color: var(--text-3);
   border-bottom: 1px solid var(--sep);
   border-radius: 0;
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 .c-idx {
   position: relative;

@@ -653,3 +653,201 @@ mod tests {
         assert_eq!(signature(&[("b", "2"), ("a", "1")], "k"), md5_hex("ka=1b=2k"));
     }
 }
+
+// ---------------------------------------------------------------- album / artist detail
+
+const KMR_UA: &str = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi";
+const KMR_SEED: &str = "OIlwieks28dk2k092lksi2UIkp";
+
+/// `openapi.kugou.com` signature: md5(seed + sorted `k=v` + raw body + seed).
+fn kmr_sign(params: &[(&str, &str)], body: &str) -> String {
+    let mut pairs: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    pairs.sort();
+    md5_hex(format!("{KMR_SEED}{}{body}{KMR_SEED}", pairs.concat()))
+}
+
+fn kmr_query(params: &[(&str, &str)]) -> String {
+    params.iter().map(|(k, v)| format!("{k}={}", urlencoding::encode(v))).collect::<Vec<_>>().join("&")
+}
+
+/// One `gateway.kugou.com` call: `router` selects the `x-router` backend, `tid` is `kg-tid`,
+/// and `body` (JSON POST) is part of the signature, so it must be serialised once here.
+async fn kmr(
+    path: &str,
+    router: Option<&str>,
+    tid: &str,
+    query: &[(&str, &str)],
+    body: Option<&Value>,
+) -> Result<Value> {
+    let time = (now_ms() / 1000).to_string();
+    let mut params: Vec<(&str, &str)> = vec![
+        ("appid", "1005"),
+        ("clientver", "20489"),
+        ("clienttime", &time),
+        ("mid", "0"),
+        ("dfid", "-"),
+        ("uuid", "-"),
+    ];
+    params.extend_from_slice(query);
+    let body_str = body.map(|b| b.to_string()).unwrap_or_default();
+    let sig = kmr_sign(&params, &body_str);
+    let url = format!("https://gateway.kugou.com{path}?{}&signature={sig}", kmr_query(&params));
+    let mut hdrs: Vec<(&str, &str)> = vec![
+        ("User-Agent", KMR_UA),
+        ("mid", "0"),
+        ("dfid", "-"),
+        ("clienttime", &time),
+        ("kg-rc", "1"),
+        ("kg-tid", tid),
+    ];
+    if let Some(r) = router {
+        hdrs.push(("x-router", r));
+    }
+    let resp = match body {
+        Some(b) => post_json(&url, b, &hdrs).await,
+        None => get_json(&url, &hdrs).await,
+    }
+    .with_context(|| format!("kg kmr {path}"))?;
+    if resp.get("status").and_then(Value::as_i64) != Some(1) {
+        bail!("kg kmr {path}: error_code {}", resp["error_code"]);
+    }
+    Ok(resp)
+}
+
+fn kmr_song(row: &Value, base: &Value, extra_duration: &Value) -> Option<MusicInfo> {
+    let id = {
+        let a = base.s("album_audio_id");
+        if a.is_empty() { base.s("audio_id") } else { a }
+    };
+    if id.is_empty() || id == "0" {
+        return None;
+    }
+    let audio = &row["audio_info"];
+    let mut secs = row.u("timelen");
+    if secs == 0 {
+        secs = audio.u("duration") / 1000;
+    }
+    if secs == 0 {
+        secs = extra_duration.u("duration") / 1000;
+    }
+    let pic = cover(&row["album_info"].s("cover")).or_else(|| cover(&row["extra"].s("cover")));
+    let album_id = base.s("album_id");
+    Some(song(
+        RawSong {
+            song_id: id.clone(),
+            hash: audio.s("hash"),
+            name: base.s("audio_name"),
+            singer: base.s("author_name"),
+            album: row["album_info"].s("album_name"),
+            album_id: album_id.clone(),
+            album_audio_id: id,
+            secs,
+            pic,
+        },
+        Vec::new(),
+    ))
+}
+
+/// Album detail by real `album_id`: `/kmr/v2/albums` for the header, `/v1/album_audio/lite` for songs.
+pub async fn album_detail(id: &str, page: u32) -> Result<SongListDetail> {
+    let page = page.max(1);
+    let ids = json!([{ "album_id": id }]);
+    let info_body = json!({
+        "data": ids,
+        "is_buy": 0,
+        "fields": "album_id,album_name,publish_date,sizable_cover,intro,author_name,authors,song_count",
+    });
+    let info = kmr("/kmr/v2/albums", Some("openapi.kugou.com"), "255", &[], Some(&info_body)).await?;
+    let row = info["data"].as_array().and_then(|a| a.first()).cloned().unwrap_or(Value::Null);
+    let (name, author, description, picture) = (
+        row.s("album_name"),
+        row.s("author_name"),
+        row.s("intro"),
+        cover(&row.s("sizable_cover")).unwrap_or_default(),
+    );
+    let info_count = row.u("song_count");
+
+    let songs_body = json!({ "album_id": id, "is_buy": 0, "page": page, "pagesize": 30 });
+    let resp = kmr(
+        "/v1/album_audio/lite",
+        Some("openapi.kugou.com"),
+        "255",
+        &[],
+        Some(&songs_body),
+    )
+    .await?;
+    let data = &resp["data"];
+    let list: Vec<MusicInfo> = data["songs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| kmr_song(r, &r["base"], &r["audio_info"]))
+        .collect();
+    let total = data.u("total").max(info_count).max(list.len() as u64);
+    Ok(SongListDetail {
+        page,
+        limit: list.len() as u32 + 1,
+        total,
+        list,
+        source: SOURCE.into(),
+        info: SongListInfo {
+            name,
+            img: picture,
+            desc: Some(description).filter(|d| !d.is_empty()),
+            author,
+            play_count: String::new(),
+        },
+    })
+}
+
+/// Artist songs by real `author_id`, 100 per page.
+pub async fn artist_detail(id: &str, page: u32) -> Result<SongListDetail> {
+    let page = page.max(1);
+    let info_body = json!({ "author_id": id });
+    let info = kmr("/kmr/v3/author", Some("openapi.kugou.com"), "36", &[], Some(&info_body)).await?;
+    let a = &info["data"];
+    let (name, avatar, description, count) = (
+        a.s("author_name"),
+        a.s("sizable_avatar"),
+        a.s("long_intro"),
+        a.u("song_count"),
+    );
+    let (page_s, size_s) = (page.to_string(), "100");
+    let resp = kmr(
+        "/openapi/kmr/v2/audio_group/author",
+        None,
+        "36",
+        &[
+            ("author_id", id),
+            ("area_code", "all"),
+            ("sort", "1"),
+            ("page", &page_s),
+            ("pagesize", size_s),
+            ("replace_api_version", "1"),
+        ],
+        None,
+    )
+    .await?;
+    let data = &resp["data"];
+    let list: Vec<MusicInfo> = data["songs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| kmr_song(r, r, &Value::Null))
+        .collect();
+    let total = data.u("total").max(count).max(list.len() as u64);
+    Ok(SongListDetail {
+        page,
+        limit: list.len() as u32 + 1,
+        total,
+        list,
+        source: SOURCE.into(),
+        info: SongListInfo {
+            name,
+            img: cover(&avatar).unwrap_or_default(),
+            desc: Some(description).filter(|d| !d.is_empty()),
+            author: "热门歌曲".into(),
+            play_count: String::new(),
+        },
+    })
+}
