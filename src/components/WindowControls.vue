@@ -33,14 +33,17 @@ onBeforeUnmount(() => unlisten?.())
 <template>
   <div class="wc" :class="{ light }">
     <button title="最小化" @click="minimize">
-      <svg viewBox="0 0 10 10"><path d="M0 5h10" /></svg>
+      <svg viewBox="0 0 24 24"><path d="M5.5 12h13" /></svg>
     </button>
     <button :title="maximized ? '向下还原' : '最大化'" @click="toggle">
-      <svg v-if="!maximized" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" /></svg>
-      <svg v-else viewBox="0 0 10 10"><path d="M2.5 2.5V.5h7v7h-2" /><rect x="0.5" y="2.5" width="7" height="7" /></svg>
+      <svg v-if="!maximized" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="2.2" /></svg>
+      <svg v-else viewBox="0 0 24 24">
+        <path d="M8.2 3.4h9.4a2.6 2.6 0 0 1 2.6 2.6v9.4" />
+        <rect x="3.4" y="8.2" width="12.4" height="12.4" rx="2.4" />
+      </svg>
     </button>
     <button class="close" title="关闭到托盘，后台继续播放" @click="close">
-      <svg viewBox="0 0 10 10"><path d="m0 0 10 10M10 0 0 10" /></svg>
+      <svg viewBox="0 0 24 24"><path d="m5.8 5.8 12.4 12.4M18.2 5.8 5.8 18.2" /></svg>
     </button>
   </div>
 </template>
@@ -71,12 +74,16 @@ button.close:hover {
 .light button:hover {
   background: rgba(255, 255, 255, 0.14);
 }
+/* 跟 Icon.vue 一套笔画语言：24 网格、圆端点、圆角接头。
+   原来 10 网格 + stroke 1 + crispEdges —— 关掉了抗锯齿，斜线和矩形角全是硬台阶，
+   跟界面里其余图标的圆润线条放一起就显得突兀。 */
 svg {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1;
-  shape-rendering: crispEdges;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 </style>
