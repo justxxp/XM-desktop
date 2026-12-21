@@ -194,12 +194,16 @@ onMounted(() => {
 .main {
   flex: 1;
   min-width: 0;
-  background: var(--panel);
+  /* QUE 的 mainContent 用的是 secondaryColor —— 跟侧栏同一个色（main.qml:491）。
+     只有里面的卡片才浮起来（primaryColor）。所以这里不能用 --panel。 */
+  background: var(--shell);
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--card-border);
-  border-radius: 14px;
   overflow: hidden;
+}
+/* 玻璃模式下整窗只有 .app 一层玻璃；内容区再叠一层 0.82 会变实、又跟四周有色差 */
+:root[data-glass='1'] .main {
+  background: transparent;
 }
 .main-row {
   flex: 1;
@@ -218,7 +222,8 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--sep);
-  background: var(--panel);
+  /* 右侧栏同属页面层，跟侧栏/内容区一个底 */
+  background: transparent;
 }
 .side-head {
   height: 44px;
