@@ -103,12 +103,19 @@ onMounted(async () => {
   } catch {
     /* 没有记忆就按默认 */
   }
-  // 配置全量拉取（唯一配置通道）
+  // 主窗口设置一变就推一份快照过来，透明度/字号/颜色即时生效；
+  // 下面的轮询只作兜底（跨进程事件丢了也能对齐）。
+  offs.push(
+    await listen<Record<string, unknown>>('dl-settings', e => {
+      const p = e.payload
+      if (p && typeof p === 'object') Object.assign(settings, p)
+    }),
+  )
   const poll = setInterval(() => {
     api.storeGet<Record<string, unknown>>('settings')
       .then(s => s && Object.assign(settings, s))
       .catch(() => {})
-  }, 2500)
+  }, 8000)
   offs.push(() => clearInterval(poll))
   // 挂载完成主动要一次状态：开窗比 dl-song 慢，不握手就空白
   void import('@tauri-apps/api/event').then(({ emit }) => emit('dl-request')).catch(() => {})

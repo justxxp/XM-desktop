@@ -15,6 +15,7 @@ import { current, next, prev, seek, player, toggle } from './stores/player'
 import { api, img, isTauri } from './lib/api'
 import { applyCoverTint } from './lib/tint'
 import { settings } from './stores/settings'
+import { emit as emitToWindows } from '@tauri-apps/api/event'
 import { ui } from './stores/ui'
 
 const route = useRoute()
@@ -33,6 +34,21 @@ watch(
       if (content.value) content.value.scrollTop = scrollMemo.get(path) ?? 0
     })
   },
+)
+
+// 设置一变就把快照推给桌面歌词窗，透明度/字号/颜色立即生效（那边还有 8s 轮询兜底）。
+// 80ms 节流：拖动滑条时不会一次拖动压满 IPC。
+let settingsPush: ReturnType<typeof setTimeout> | undefined
+watch(
+  settings,
+  () => {
+    if (!isTauri) return
+    clearTimeout(settingsPush)
+    settingsPush = setTimeout(() => {
+      void emitToWindows('dl-settings', { ...settings }).catch(() => {})
+    }, 80)
+  },
+  { deep: true },
 )
 
 // 玻璃取色 = 跟随时，换一次封面算一次主色（只在开启磨砂 + 跟随封面时才发图请求）
