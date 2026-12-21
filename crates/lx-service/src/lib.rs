@@ -963,9 +963,8 @@ impl Service {
         }
 
         // Tags are best-effort: a file that plays without them still beats a
-        // failed download. Pure-Rust lofty path.
-        // One platform lyric fetch feeds both the embedded USLT/LYRICS tag and
-        // the sidecar files, so a per-word lyric also lands next to the track.
+        // failed download. Pure-Rust lofty path. The lyric goes *inside* the
+        // file only — no sidecar .lrc/.alrc beside the track.
         let linfo = self.lyric_info(song).await;
         {
             let lyric = linfo.as_ref().map(|l| l.lyric.clone()).filter(|s| !s.trim().is_empty());
@@ -979,9 +978,6 @@ impl Service {
             dl.release_path(&target);
             dl.fail(id, format!("无法移动到下载目录：{e}"));
             return Ok(());
-        }
-        if let Some(l) = &linfo {
-            download::write_sidecars(&target, Some(&l.lyric), l.lxlyric.as_deref());
         }
         dl.succeed(id, &target, &ext);
         Ok(())
