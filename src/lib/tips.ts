@@ -21,7 +21,7 @@ function ensureBox(): HTMLElement {
   return box
 }
 
-function place(el: HTMLElement) {
+function place(el: HTMLElement, ax: number, ay: number) {
   const b = ensureBox()
   const r = el.getBoundingClientRect()
   b.style.visibility = 'hidden'
@@ -30,9 +30,13 @@ function place(el: HTMLElement) {
   const gap = 7
   const vw = document.documentElement.clientWidth
   const vh = document.documentElement.clientHeight
-  let x = r.left + r.width / 2 - w / 2
-  let y = r.top - h - gap
-  if (y < 6) y = r.bottom + gap // 上方放不下就翻到下面
+  /* 侧栏那条拖拽手柄高七百多像素，按「元素正上方」算出来的位置会落在
+     屏幕底部外面（翻到它下方 = 786+7）。凡是比半屏还高的元素，改成挂在
+     鼠标位置右下方，跟着指针走。 */
+  const tall = r.height > vh * 0.45
+  let x = tall ? ax + 14 : r.left + r.width / 2 - w / 2
+  let y = tall ? ay + 16 : r.top - h - gap
+  if (!tall && y < 6) y = r.bottom + gap // 上方放不下就翻到下面
   x = Math.min(Math.max(6, x), vw - w - 6)
   y = Math.min(Math.max(6, y), vh - h - 6)
   b.style.left = `${Math.round(x)}px`
@@ -40,11 +44,11 @@ function place(el: HTMLElement) {
   b.style.visibility = ''
 }
 
-function show(el: HTMLElement, text: string) {
+function show(el: HTMLElement, text: string, ax: number, ay: number) {
   const b = ensureBox()
   b.textContent = text
   shown = el
-  place(el)
+  place(el, ax, ay)
   b.classList.add('on')
 }
 
@@ -87,6 +91,8 @@ function onOver(e: Event) {
   const text = saved.get(el)
   if (!text) return hide()
 
+  const ax = (e as MouseEvent).clientX ?? 0
+  const ay = (e as MouseEvent).clientY ?? 0
   hide()
   pending = el
   timer = window.setTimeout(() => {
@@ -94,7 +100,7 @@ function onOver(e: Event) {
     pending = null
     // 元素可能已经被卸载，或者鼠标早就走了
     if (!el.isConnected) return
-    show(el, text)
+    show(el, text, ax, ay)
   }, DELAY)
 }
 
