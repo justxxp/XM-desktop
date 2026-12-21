@@ -16,14 +16,17 @@
   --sidebar: transparent;
   --toolbar: transparent;
   --card: #ffffff;
-  --card-border: #f1f3f6;
+  /* 浅色原来这套描边（#f1f3f6）跟底 #f2f4f7 只差 2 个色阶，等于没有线：
+     通体一色后侧栏和内容区糊在一起。照暗色那套「非常淡但看得见」的做法重给，
+     只压深 6~10 档，不变成硬边框。 */
+  --card-border: #e7eaef;
   --lcd: #f6f7f9;
-  --lcd-border: #eef0f3;
-  --fill: #f3f5f8;
-  --fill-strong: #e8eaef;
+  --lcd-border: #e9ecf1;
+  --fill: #eaeef3;
+  --fill-strong: #dfe4eb;
   --row-alt: #fafbfc;
-  --row-hover: #f4f6f9;
-  --sep: #f0f1f4;
+  --row-hover: #eff2f6;
+  --sep: #e6e9ee;
   --text: #1d1d1f;
   --text-2: #6e6e73;
   --text-3: #a3a3a8;
