@@ -7,6 +7,7 @@ import { DL_COLORS } from '../lib/lyricColors'
 import type { Quality, Source } from '../lib/types'
 import { QUALITY_NAMES, SOURCES, SOURCE_NAMES } from '../lib/types'
 import { downloadQualityLabel, downloadQualityValue, settings } from '../stores/settings'
+import { weightName } from '../lib/format'
 import { handOffToLite } from '../stores/player'
 import {
   enabledOf,
@@ -1052,6 +1053,18 @@ onMounted(() => {
               class="slider"
               @change="applyLyricsSize"
             />
+          </div>
+          <div class="row">
+            <span class="label">字重<span class="muted"> · {{ weightName(settings.dlWeight) }} {{ settings.dlWeight }}</span></span>
+            <input v-model.number="settings.dlWeight" type="range" min="300" max="900" step="100" class="slider" />
+          </div>
+          <div class="row">
+            <span class="label">显示翻译<span class="muted"> · 只影响桌面歌词</span></span>
+            <input v-model="settings.dlShowTranslation" type="checkbox" class="switch" />
+          </div>
+          <div class="row">
+            <span class="label">显示罗马音<span class="muted"> · 只影响桌面歌词</span></span>
+            <input v-model="settings.dlShowRoma" type="checkbox" class="switch" />
           </div>
           <div class="row">
             <span class="label">宽度<span class="muted"> · {{ settings.dlWidth }}px</span></span>          <input

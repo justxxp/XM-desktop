@@ -9,7 +9,7 @@ import { BACK_MODES, buildPalette, COLOR_SCHEMES, DEFAULT_COLORS, hexToHsv, hsva
 import type { BackMode, ColorScheme } from '../lib/palette'
 import { setWindowBackdrop, toCssUrl } from '../lib/backdrop'
 
-export const SETTINGS_SCHEMA_VERSION = 4
+export const SETTINGS_SCHEMA_VERSION = 5
 
 /** CY 的 LiquidGlassMode：none（关闭）/ standard（标准）/ ultra（增强） */
 export type LiquidGlass = 'none' | 'standard' | 'ultra'
@@ -61,7 +61,8 @@ export interface Settings {
   desktopLyrics: boolean
   /** 桌面歌词样式：字号 / 粗体 / 对齐 / 颜色预设 / 透明度 / 行数 / 当前行放大 / 双色 / 桌图层 */
   dlFontSize: number
-  dlBold: boolean
+  /** 桌面歌词字重（300–900，滑块连续可调；原来那个 dlBold 开关已并入这里） */
+  dlWeight: number
   dlAlign: 'left' | 'center' | 'right'
   dlColor: string
   dlWidth: number
@@ -80,6 +81,10 @@ export interface Settings {
   dlTransPos: 'below' | 'above'
   /** 桌面歌词行距（px） */
   dlLineGap: number
+  /** 桌面歌词自己的一套翻译 / 罗马音开关：和主界面歌词分开，
+   * 主界面关了不该连带桌面歌词也关（两边看的是不同场景：一个贴窗口内，一个贴桌面） */
+  dlShowTranslation: boolean
+  dlShowRoma: boolean
   /** AMLL 参数（对齐 YAQMC 暴露集） */
   dlSpring: boolean
   dlHidePassed: boolean
@@ -87,9 +92,11 @@ export interface Settings {
   dlAlignPos: number
   /** 设置结构版本：字段改名/结构调整走显式迁移，旧数据永久兼容 */
   schemaVersion: number
-  /** 歌词外观（主界面歌词与桌面歌词共用同一套 LyricsView） */
+  /** 歌词外观（主界面歌词与桌面歌词共用同一套 LyricsView，但配置各自独立） */
   lyricColor: string
   lyricFontSize: number
+  /** 主界面歌词字重（300–900） */
+  lyricWeight: number
   lyricLineGap: number
   lyricAlign: 'left' | 'center' | 'right'
 }
@@ -123,7 +130,7 @@ export const settings = reactive<Settings>({
   searchHistory: [],
   desktopLyrics: false,
   dlFontSize: 24,
-  dlBold: true,
+  dlWeight: 700,
   dlAlign: 'center',
   dlColor: 'gold',
   dlWidth: 720,
@@ -135,6 +142,8 @@ export const settings = reactive<Settings>({
   dlDesktopLayer: false,
   dlTransPos: 'below',
   dlLineGap: 4,
+  dlShowTranslation: true,
+  dlShowRoma: false,
   dlSpring: true,
   dlHidePassed: false,
   dlWordFade: 0.5,
@@ -142,6 +151,7 @@ export const settings = reactive<Settings>({
   schemaVersion: SETTINGS_SCHEMA_VERSION,
   lyricColor: 'theme',
   lyricFontSize: 22,
+  lyricWeight: 700,
   lyricLineGap: 0,
   lyricAlign: 'left',
 })
@@ -167,6 +177,15 @@ const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {
     if (s.animatedBackground === true && s.artVariant === 'flow') s.npFlow = true
     if (s.animatedBackground === false) s.npFlow = false
     for (const k of ['glass', 'glassStyle', 'glassTint', 'animatedBackground', 'artVariant']) delete s[k]
+  },
+  // v4 → v5：桌面歌词的「粗体」开关换成和字号同一排的字重滑块；翻译/罗马音从
+  // 主界面那对全局开关拆成桌面歌词自己的两个开关（拆开的默认值沿用原来的全局值，
+  // 这样升级前后画面看不出变化）。
+  4: s => {
+    if (s.dlBold === false && s.dlWeight == null) s.dlWeight = 400
+    if (s.dlShowTranslation == null && s.showTranslation != null) s.dlShowTranslation = s.showTranslation
+    if (s.dlShowRoma == null && s.showRoma != null) s.dlShowRoma = s.showRoma
+    delete s.dlBold
   },
   // v3 → v4：胶囊液态玻璃从开关变成三档强度（CY 的 none / standard / ultra），
   // 老的开着的就当 standard，别让人升级后效果消失。

@@ -670,7 +670,9 @@ setInterval(() => {
   pushDesktopTime()
 }, 100)
 watch(
-  () => [player.playing, settings.desktopLyrics, settings.showTranslation, settings.showRoma] as const,
+  // 桌面歌词的翻译/罗马音已经是它自己的一套（dlShowTranslation / dlShowRoma），
+  // 主界面那对开关不再影响浮窗，重推跟着 dl* 走。
+  () => [player.playing, settings.desktopLyrics, settings.dlShowTranslation, settings.dlShowRoma] as const,
   () => {
     if (isFloatWin) return
     pushDesktopSong()

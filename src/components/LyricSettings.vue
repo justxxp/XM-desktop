@@ -5,6 +5,7 @@ import { computed } from 'vue'
 import Icon from './Icon.vue'
 import { DL_COLORS } from '../lib/lyricColors'
 import { settings } from '../stores/settings'
+import { weightName } from '../lib/format'
 import { openMenu } from '../stores/ui'
 
 /* 原生 <select> 的展开列表是系统画的（Windows 上是一块灰白方块），跟这套深色玻璃
@@ -57,6 +58,11 @@ function pickAlign(e: MouseEvent) {
     <div class="r">
       <span class="k">字号<span class="h"> · {{ settings.lyricFontSize }}px</span></span>
       <input v-model.number="settings.lyricFontSize" type="range" min="16" max="56" step="2" class="rng" />
+    </div>
+
+    <div class="r">
+      <span class="k">字重<span class="h"> · {{ weightName(settings.lyricWeight) }} {{ settings.lyricWeight }}</span></span>
+      <input v-model.number="settings.lyricWeight" type="range" min="300" max="900" step="100" class="rng" />
     </div>
 
     <div class="r">

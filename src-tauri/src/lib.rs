@@ -58,6 +58,7 @@ fn spawn_lite_watchdog(app: tauri::AppHandle) {
                         if let Some(w) = hh.get_webview_window("main") {
                             let _ = w.destroy();
                         }
+                        hh.state::<AppFlags>().lite.store(true, Ordering::Relaxed);
                         refresh_tray_menu(&hh);
                     });
                 });
@@ -68,6 +69,12 @@ fn spawn_lite_watchdog(app: tauri::AppHandle) {
 
 struct AppFlags {
     quitting: AtomicBool,
+    /// 是不是在轻量模式里。
+    ///
+    /// 别用 `!has_main()` 现算：`destroy()` 只是把销毁任务投递给主线程的事件循环，
+    /// 回到托盘菜单构建那一刻窗口可能还挂在管理器里，算出来永远是 false ——
+    /// 这就是「进了轻量模式，托盘菜单却没有对勾」的原因。改成显式标记。
+    lite: AtomicBool,
 }
 
 /// 前端推过来的一个歌单：菜单只用到 id/name，轻量模式要在没有 webview 的情况下
@@ -137,9 +144,9 @@ fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Resul
         pls.iter().map(|i| i as &dyn IsMenuItem<tauri::Wry>).collect();
     let playlists = Submenu::with_items(app, "播放列表", true, &pl_refs)?;
 
-    // 轻量模式：窗口销毁了就是「在轻量模式里」，勾上；窗口还在就不勾。
-    // 开关只能在这里和设置页两个入口，勾选状态跟着窗口在不在走，不另存状态。
-    let in_lite = !has_main(app);
+    // 轻量模式：勾选状态看显式标记（见 AppFlags::lite 的注释，不能拿 has_main 现问）。
+    // 和 Clash Verge 一样，右键菜单一眼能看出来现在是不是轻量模式。
+    let in_lite = app.state::<AppFlags>().lite.load(Ordering::Relaxed);
     let lite = CheckMenuItem::with_id(app, "lite", "轻量模式", true, in_lite, None::<&str>)?;
 
     let quit = MenuItem::with_id(app, "quit", "退出 XM", true, None::<&str>)?;
@@ -218,6 +225,7 @@ fn ensure_main(app: &tauri::AppHandle) -> Result<(), String> {
     // 否则重建窗口（退出轻量模式）会再走一遍「白一下」的闪屏。
     let _ = win;
     // 窗口建回来 = 已经不在轻量模式，托盘里那项取消打勾
+    app.state::<AppFlags>().lite.store(false, Ordering::Relaxed);
     refresh_tray_menu(app);
     Ok(())
 }
@@ -308,7 +316,8 @@ fn lite_enter(app: tauri::AppHandle) -> Result<bool, String> {
                 eprintln!("lite destroy: {e}");
             }
         }
-        // 托盘菜单里的「轻量模式」要跟着打勾 —— 状态按「主窗口在不在」判断
+        // 托盘菜单里的「轻量模式」要跟着打勾
+        handle.state::<AppFlags>().lite.store(true, Ordering::Relaxed);
         refresh_tray_menu(&handle);
     })
     .map_err(|e| format!("投递销毁任务失败：{e}"))?;
@@ -327,6 +336,32 @@ fn show_main(app: &tauri::AppHandle) {
     {
         let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
         let _ = app.set_dock_visibility(true);
+    }
+    // 轻量模式是把主窗口 destroy 掉的，这之后 get_webview_window 拿不到东西 ——
+    // 以前的实现就什么也不做，表现为「进了轻量模式以后，从桌面快捷方式/托盘都唤不回来，
+    // 只能从任务栏那个残留图标点」。所以这里发现窗口没了就重建一个。
+    if !has_main(app) {
+        if let Err(e) = ensure_main(app) {
+            eprintln!("show_main ensure_main: {e}");
+            return;
+        }
+        // 重建的窗口是 visible:false，等前端首帧配色落定自己 show；
+        // 万一前端加载慢/出错，1.5s 后强制露脸，不能又变成「点了没反应」
+        let h = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let hh = h.clone();
+            let _ = h.run_on_main_thread(move || {
+                if let Some(w) = hh.get_webview_window("main") {
+                    if !w.is_visible().unwrap_or(true) {
+                        let _ = w.show();
+                    }
+                    let _ = w.set_focus();
+                    refresh_tray_menu(&hh);
+                }
+            });
+        });
+        return;
     }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -694,7 +729,10 @@ pub fn run() {
         // 拿到锁之前就跑去初始化别的插件了。
         // 行为：已经有进程时，直接 show + unminimize + set_focus 把旧窗口拉起来。
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            show_main(app);
+            // 第二次从快捷方式启动会走到这里。回调不在主线程，而建窗口只能主线程做，
+            // 所以整段丢回 run_on_main_thread（轻量模式里窗口是没的，见 show_main）
+            let h = app.clone();
+            let _ = app.run_on_main_thread(move || show_main(&h));
         }))
         .plugin(thumbar_init())
         // lximg://localhost/?u=<cover url>[&s=<source>&px=<size>]  — covers through the Rust cache, with CORS so
@@ -798,7 +836,7 @@ pub fn run() {
             }
             app.manage(audio::Lite::new(svc.clone(), lite_dir));
             app.manage(svc.clone());
-            app.manage(AppFlags { quitting: AtomicBool::new(false) });
+            app.manage(AppFlags { quitting: AtomicBool::new(false), lite: AtomicBool::new(false) });
             tauri::async_runtime::spawn(async move { svc.restore().await });
 
             app.manage(TrayStore::default());
@@ -873,7 +911,7 @@ pub fn run() {
                     // 轻量模式开关：勾上时窗口还活着 → 先让前端交接队列再销毁窗口；
                     // 已在轻量里 → 重建窗口回来。
                     "lite" => {
-                        if has_main(app) {
+                        if !app.state::<AppFlags>().lite.load(Ordering::Relaxed) {
                             // 前端收到后做 handOffToLite + liteEnter（它自己 destroy 窗口），
                             // Rust 只负责说一声，避免把前端正在播的队列丢掉
                             let _ = app.emit("tray-lite", true);

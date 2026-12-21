@@ -76,6 +76,11 @@ async function applyLock(v: boolean, persist = true) {
 onMounted(async () => {
   document.documentElement.style.background = 'transparent'
   document.body.style.background = 'transparent'
+  // 兜底清一次窗口材质：旧版本会把「应用背景=模糊窗口」的 Acrylic 设到本窗口
+  // 自己身上（根因见 lib/backdrop.ts 里 win.label 那段注释），那层 DWM 材质铺满
+  // 整窗就是用户说的「桌面歌词后面一个大框」。光靠改 backdrop.ts 只防新增，
+  // 已经设上的得在这里主动撤掉。
+  void win.setEffects({ effects: [] }).catch(() => {})
   offs.push(
     await listen<DlSong>('dl-song', e => {
       const p = e.payload

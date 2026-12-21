@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { fmtTime } from '../lib/format'
-import { QUALITY_NAMES, SOURCE_NAMES } from '../lib/types'
+import { QUALITY_NAMES, SOURCE_NAMES, trackQualities } from '../lib/types'
 import type { Quality } from '../lib/types'
 import { isLiked, toggleLike } from '../stores/library'
 import { current, next, player, prev, requalify, seek, toggle } from '../stores/player'
@@ -46,13 +46,21 @@ function cycleMode() {
 }
 
 // 音质/平台：胶囊右区一个两排徽标（上排平台、下排音质），只在鼠标进胶囊时出现
+/* 胶囊上的音质短标签：逐条照搬 CyShineMusic 的 desktopQualityBadgeText ——
+   Master / Atmos+ / Atmos / Hi-Res / 24-bit / WAV / APE / FLAC / 320K / 192K / 128K。
+   一两个词能塞进 46px 宽的小格子，中文「全景声 Plus」那类塞不进去。 */
 const QUALITY_SHORT: Record<string, string> = {
-  master: '母带', hires: 'Hi-Res', atmos: '全景声', atmos_plus: '全景声+',
-  '192k': '192k', wav: 'WAV', ape: 'APE',
-  '128k': '标准',
-  '320k': 'HQ',
-  flac: '无损',
-  flac24bit: 'Hi-Res',
+  master: 'Master',
+  atmos_plus: 'Atmos+',
+  atmos: 'Atmos',
+  hires: 'Hi-Res',
+  flac24bit: '24-bit',
+  wav: 'WAV',
+  ape: 'APE',
+  flac: 'FLAC',
+  '320k': '320K',
+  '192k': '192K',
+  '128k': '128K',
 }
 const qualityLabel = computed(() => {
   // 实际取链命中的音质优先（PlayerBar 就是唯一权威显示处，别处不许再算一套）
@@ -84,11 +92,6 @@ const badgeWho = computed(() => viaAlias.value || platformName.value)
 const badgeQ = computed(() => qualityLabel.value.replace(/\*$/, ''))
 /** 星号 = 还没拿到实际音质，现在显示的是设定值（压小、变淡，别抢主语） */
 const badgeEstimated = computed(() => qualityLabel.value.endsWith('*'))
-const badgeText = computed(() => {
-  const q = badgeQ.value
-  if (!badgeWho.value) return q
-  return q ? `${badgeWho.value}·${q}` : badgeWho.value
-})
 /* 平台徽标的 tooltip：模板属性里不能嵌套反引号，只能搬到脚本里拼 */
 const platformBadgeTitle = computed(() => {
   const via = viaAlias.value ? `（音源：${viaAlias.value}）` : ''
@@ -99,14 +102,24 @@ const badgeTitle = computed(() => {
   const via = player.via ? `音源 ${player.via}` : ''
   return [via, qualityTitle.value, '点击换音质重取'].filter(Boolean).join(' · ')
 })
+/* 点音质徽标：照 CY 的 buildDesktopCapsuleQualityMenuItems ——
+   只列这首歌**真实带的**档位，每档后面跟音源给的真实大小，当前档打勾且不再触发重取。
+   （以前这里写死 flac24bit/flac/320k/128k 四档、也没有大小，和下载菜单对不上。） */
 function pickQuality(e: MouseEvent) {
-  if (!current.value) return
-  const list: Quality[] = ['flac24bit', 'flac', '320k', '128k']
+  const one = current.value
+  if (!one) return
+  const track = trackQualities(one.meta)
+  const list: { q: Quality; size: string | null }[] = track.length
+    ? track
+    : (['flac24bit', 'flac', '320k', '128k'] as Quality[]).map(q => ({ q, size: null }))
   openMenu(
     e,
-    list.map(q => ({
-      label: `${player.quality === q ? '✓ ' : ''}${QUALITY_NAMES[q]}`,
-      action: () => void requalify(q),
+    list.map(({ q, size }) => ({
+      label: `${player.quality === q ? '✓ ' : ''}${QUALITY_NAMES[q]}${size ? ` · ${size}` : ''}`,
+      action: () => {
+        if (player.quality === q) return
+        void requalify(q)
+      },
     })),
   )
 }
@@ -265,12 +278,17 @@ function arcFraction(p: Pt, w: number, h: number) {
   const m = arcMetrics(w, h)
   if (m.total <= 0) return 0
   const half = Math.PI / 2
+  const dy = p.y - m.cy
   if (p.x < m.cxL) {
-    const th = Math.min(half, Math.max(0, Math.atan2(-(p.y - m.cy), -(p.x - m.cxL))))
+    // 圆角段的下半边（圆心以下）直接算 0：不然手往下一滑，atan2 的角度会顶到
+    // 90°，气泡从「左端」瞬移到「弧顶左侧」，看着像沿圆心竖着跳了一下
+    if (dy >= 0) return 0
+    const th = Math.min(half, Math.atan2(-dy, -(p.x - m.cxL)))
     return clamp01((th * m.r) / m.total)
   }
   if (p.x > m.cxR) {
-    const th = Math.min(half, Math.max(0, Math.atan2(p.x - m.cxR, -(p.y - m.cy))))
+    if (dy >= 0) return 1
+    const th = Math.min(half, Math.atan2(p.x - m.cxR, -dy))
     return clamp01((m.arcLen + m.straight + th * m.r) / m.total)
   }
   return clamp01((m.arcLen + (p.x - m.cxL)) / m.total)
@@ -306,7 +324,9 @@ const hoverHint = computed(() => {
   const g = geo.value
   if (f == null || !g) return null
   const p = arcPoint(f, g.w, g.h)
-  return { x: Math.min(g.w - 26, Math.max(26, p.x)), y: p.y, time: player.duration * f }
+  // 照 CY desktop_capsule_progress_arc：气泡宽 48，只在贴边时被夹住，其余时间跟着弧点走
+  const half = 24
+  return { x: Math.min(g.w - half, Math.max(half, p.x)), y: p.y, time: player.duration * f }
 })
 function localPt(e: PointerEvent): Pt | null {
   const el = pill.value
@@ -330,9 +350,14 @@ function onPillMove(e: PointerEvent) {
 /* 点击/拖动：落点和气泡用同一个 fraction（CY 的 GestureDetector.onTapDown / onPanUpdate） */
 function onSeekDown(e: PointerEvent) {
   if (settings.playerStyle === 'bottom' || !(player.duration > 0)) return
+  // 只有「按钮/输入控件」不吃这次按下；其余位置（含两端圆角、封面左边）都按弧长换算，
+  // 所以最左/最右按下去也不会掉进另一套线性坐标里
+  if ((e.target as HTMLElement | null)?.closest('button, input, .volcard, .left')) return
   const p = localPt(e)
   const g = geo.value
-  if (!p || !g || !onArcBand(p, g.w, g.h)) return
+  if (!p || !g) return
+  // 中线以下留给封面和控件，不抢
+  if (p.y > g.h / 2 + CAP_END_Y) return
   // 落在弧带里就吃掉这次按下（CY 的 scrubber 铺在控件之上，靠 hitTest 只认那条带）
   e.preventDefault()
   e.stopPropagation()
@@ -451,14 +476,17 @@ function onSeekUp(e: PointerEvent) {
       <span v-if="current && badgeWho" class="badge src hover-only" :title="platformBadgeTitle">
         {{ platformName }}
       </span>
-      <!-- 音源 + 音质徽标：「洛雪·无损」，点它换音质重取链 -->
+      <!-- 音质徽标：照 CyShineMusic 的 DesktopCapsuleLabeledButton ——
+           图标在上、短标签在下（Master / Atmos+ / Hi-Res / 24-bit / FLAC / 320K…），
+           平时无底色，鼠标压上去才有一层极淡的底。点它换音质重取链 -->
       <button
         v-if="current && badgeQ"
-        class="badge q hover-only"
+        class="qbadge hover-only"
         :title="badgeTitle"
         @click="pickQuality"
       >
-        <span class="btxt">{{ badgeWho !== platformName ? `${badgeWho}·` : '' }}{{ badgeQ }}<i v-if="badgeEstimated" class="est" title="还没取到实际音质，显示的是设定值">*</i></span>
+        <Icon class="qico" name="chart" :size="17" :stroke="2" />
+        <span class="qtext">{{ badgeQ }}<i v-if="badgeEstimated" class="est" title="还没取到实际音质，显示的是设定值">*</i></span>
       </button>
       <div class="vol" @mouseenter="volIn" @mouseleave="volOut">
         <button class="ic volbtn hover-only" :class="{ on: volOpen }" @click="toggleMute" @wheel.prevent="volWheel">
@@ -803,9 +831,44 @@ function onSeekUp(e: PointerEvent) {
   background: color-mix(in srgb, var(--text) 7%, transparent);
   box-shadow: none;
 }
-.badge.q {
-  /* 两个徽标各自独立：不再负 margin 贴在一起 */
-  margin-left: 0;
+/* 音质徽标：宽 46 高 44（CY _kLabeledButtonWidth/Height），图标在上、标签在下，
+   默认完全透明，hover 才浮一层 8% 的前景色 */
+.qbadge {
+  flex: none;
+  width: 46px;
+  height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.qbadge:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+.qbadge .qico {
+  display: block;
+}
+.qbadge .qtext {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.qbadge .est {
+  font-style: normal;
+  margin-left: 1px;
+  opacity: 0.55;
 }
 /* 平台徽标只是标识：鼠标压上去不变色（.badge:hover 的通用规则在这要压回去），
    但 title 还在，悬停仍然看得到这歌是从哪个平台取出来的 */

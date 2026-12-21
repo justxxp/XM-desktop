@@ -44,8 +44,15 @@ function measure() {
   dotsTop.value = dotsEl.value?.offsetTop ?? 0
   height.value = box.value?.clientHeight ?? 600
 }
+// 桌面歌词和主界面歌词的翻译/罗马音开关是分开的两对（settings.dlShowTranslation /
+// dlShowRoma 与 showTranslation / showRoma），这里按 scope 取，别互相牵连。
+const showTrans = computed(() =>
+  props.scope === 'desktop' ? settings.dlShowTranslation : settings.showTranslation,
+)
+const showRomaOn = computed(() => (props.scope === 'desktop' ? settings.dlShowRoma : settings.showRoma))
+
 watch(
-  () => [lines.value, settings.showTranslation, settings.showRoma, props.compact],
+  () => [lines.value, showTrans.value, showRomaOn.value, props.compact],
   async () => {
     lineEls.value = []
     idx.value = -1
@@ -341,9 +348,11 @@ const rootStyle = computed(() => {
   const size = desk ? settings.dlFontSize : settings.lyricFontSize
   const gap = desk ? settings.dlLineGap : settings.lyricLineGap
   const align = desk ? settings.dlAlign : settings.lyricAlign
+  const weight = Math.min(900, Math.max(300, Math.round(desk ? settings.dlWeight : settings.lyricWeight)))
   const s: Record<string, string> = {
     '--size': `${Math.round(size)}px`,
     '--gap': `${Math.round(gap)}px`,
+    '--w': String(weight),
     textAlign: align,
     '--origin': align === 'left' ? 'left' : align === 'right' ? 'right' : 'center',
   }
@@ -359,7 +368,7 @@ const rootStyle = computed(() => {
 </script>
 
 <template>
-  <div ref="box" class="lyrics" :class="{ light, compact, manual }" :style="rootStyle" @wheel.prevent="onWheel">
+  <div ref="box" class="lyrics" :class="{ light, compact, manual, desk: scope === 'desktop' }" :style="rootStyle" @wheel.prevent="onWheel">
     <div v-if="!current" class="state">没有在播放</div>
     <div v-else-if="player.lyric.loading" class="state"><span class="spin" /></div>
     <div v-else-if="!lines.length" class="state">{{ player.lyric.error || '暂无歌词' }}</div>
@@ -388,8 +397,8 @@ const rootStyle = computed(() => {
           </template>
           <template v-else>{{ l.text }}</template>
         </div>
-        <div v-if="settings.showTranslation && l.trans" class="sub">{{ l.trans }}</div>
-        <div v-if="settings.showRoma && l.roma" class="sub roma">{{ l.roma }}</div>
+        <div v-if="showTrans && l.trans" class="sub">{{ l.trans }}</div>
+        <div v-if="showRomaOn && l.roma" class="sub roma">{{ l.roma }}</div>
       </div>
       <div v-if="player.lyric.credits.length" class="credits" :style="lineStyle(lines.length)">
         <div v-for="c in player.lyric.credits" :key="c">{{ c }}</div>
@@ -440,7 +449,8 @@ const rootStyle = computed(() => {
   border-radius: 12px;
   font-family: var(--font-display);
   font-size: var(--size);
-  font-weight: 700;
+  /* 字重由 rootStyle 的 --w 给（主界面 / 桌面歌词各自一套） */
+  font-weight: var(--w, 700);
   line-height: 1.22;
   letter-spacing: -0.012em;
   color: var(--dim);
@@ -452,6 +462,11 @@ const rootStyle = computed(() => {
 }
 .line:hover {
   background: rgba(127, 127, 127, 0.1);
+}
+/* 桌面歌词窗里只有字：那层 hover 灰底（主界面用来提示「点这行可跳到这句」）
+   在这里既没用、又会在鼠标扫过时浮出一个整行宽的方块 —— 就是用户说的「框」。 */
+.desk .line:hover {
+  background: transparent;
 }
 .light .line:hover {
   background: rgba(255, 255, 255, 0.08);

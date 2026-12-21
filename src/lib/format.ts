@@ -31,3 +31,21 @@ export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number)
 export function uid(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 }
+
+/** 歌词字重滑块的档位名（300–900，跟 CSS font-weight 的常驻档对齐） */
+const WEIGHT_NAMES: Record<number, string> = {
+  300: '细',
+  400: '常规',
+  500: '中等',
+  600: '半粗',
+  700: '粗体',
+  800: '特粗',
+  900: '极粗',
+}
+
+/** 字重数值 → 中文档位名（不在九档上的按就近取） */
+export function weightName(w: number): string {
+  const keys = Object.keys(WEIGHT_NAMES).map(Number)
+  const near = keys.reduce((a, b) => (Math.abs(b - w) < Math.abs(a - w) ? b : a), 700)
+  return WEIGHT_NAMES[near]
+}

@@ -30,13 +30,21 @@ export function toCssUrl(p: string): string {
  */
 export async function setWindowBackdrop(mode: string, dark: boolean) {
   if (!isTauri) return
+  const { getCurrentWindow } = await import('@tauri-apps/api/window')
+  const win = getCurrentWindow()
+  // 只有主窗口吃「应用背景」。
+  //
+  // 桌面歌词是 transparent 的独立窗口，它的前端也在跑同一套 settings store
+  // （LyricsFloat 每 2.5/8 秒 storeGet 合并一次 → watch → applyTheme → applyPalette），
+  // 于是「模糊窗口」这一档会把 Acrylic 设到歌词窗口自己身上：整窗被 DWM 铺成
+  // 一块毛玻璃矩形 —— 就是「桌面歌词后面那个很大的框」。默认背景时 want 为 null，
+  // 只清效果不设材质，所以那档看着没框。
+  if (win.label !== 'main') return
   const want: EffectName | null = mode === 'mica' ? 'mica' : mode === 'blur' ? 'acrylic' : null
   const key = want ? `${want}:${dark ? 'd' : 'l'}` : 'none'
   if (key === lastApplied) return
   lastApplied = key
   try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window')
-    const win = getCurrentWindow()
     if (!want) {
       // 清效果：传空列表即可（Tauri 会把 DWM 属性还原）
       await win.setEffects({ effects: [] })
