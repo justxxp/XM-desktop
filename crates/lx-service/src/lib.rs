@@ -859,7 +859,7 @@ impl Service {
         }
         // Partial files live in a hidden subfolder so the music library never
         // shows a half-written track.
-        let tmp_dir = dir.join(".lx-tmp");
+        let tmp_dir = dir.join(".xm-tmp");
         let _ = std::fs::create_dir_all(&tmp_dir);
         let stem = download::file_stem(&song.name, &song.singer, dl.file_name_template());
         let id_owned = id.to_string();
