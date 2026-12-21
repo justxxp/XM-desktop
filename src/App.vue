@@ -104,6 +104,15 @@ onMounted(() => {
     // 窗口能重建起来本身就说明已经不在轻量里了，设置页的开关要跟着弹回去。
     settings.liteMode = false
     void adoptLiteSession()
+    // 进轻量时 Rust 把桌面歌词窗口一起销毁了（它也是 webview），按开关状态重建
+    if (settings.desktopLyrics) {
+      void (async () => {
+        const g = await api
+          .storeGet<{ x?: number; y?: number; width?: number; height?: number }>('lyricsWindow')
+          .catch(() => null)
+        await api.lyricsOpen(g ?? undefined).catch(() => {})
+      })()
+    }
     // 最小化 N 分钟后自动进轻量：分钟数交给 Rust 看门狗（0 = 关闭），
     // 之后改设置要跟着推。看门狗到点只发 `tray-lite`，交接逻辑和托盘菜单完全共用。
     void api.liteAuto(settings.liteAutoMin).catch(() => {})

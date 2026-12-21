@@ -47,6 +47,8 @@ function cycleMode() {
 
 // 音质/平台：胶囊右区一个两排徽标（上排平台、下排音质），只在鼠标进胶囊时出现
 const QUALITY_SHORT: Record<string, string> = {
+  master: '母带', hires: 'Hi-Res', atmos: '全景声', atmos_plus: '全景声+',
+  '192k': '192k', wav: 'WAV', ape: 'APE',
   '128k': '标准',
   '320k': 'HQ',
   flac: '无损',
@@ -67,7 +69,8 @@ const platformName = computed(() => {
   return (SOURCE_NAMES as Record<string, string>)[src] || src.toUpperCase()
 })
 const qualityTitle = computed(() => {
-  const actual = player.quality ? QUALITY_NAMES[player.quality] : ''
+  // 本地文件探测出来的是真实码率（可能是 256k/192k，不在 QUALITY_NAMES 里），原样显示
+  const actual = player.quality ? QUALITY_NAMES[player.quality] ?? player.quality : ''
   const want = QUALITY_NAMES[settings.quality]
   const head = platformName.value ? `${platformName.value}` : ''
   if (actual) return `${head ? head + ' · ' : ''}实际 ${actual}（设定 ${want}）`
@@ -180,9 +183,8 @@ function measure() {
   const el = pill.value
   if (!el) return
   box.value = { w: el.clientWidth, h: el.clientHeight }
-  // 弧和鼠标比例都按 border box 算；气泡是 pill 的绝对定位子元素，坐标原点在 padding box，
-  // 所以要把 padding-left 折回来（不写死 8，改 CSS 时不用记着改这里）。
-  padLeft.value = parseFloat(getComputedStyle(el).paddingLeft) || 0
+  // 弧、命中区、气泡一律用 border box 坐标。绝对定位子元素的包含块是 padding box，
+  // 而 padding box 的左上角就等于 border box 左上角（pill 没有 border），所以不用折 padding。
 }
 
 onMounted(async () => {
@@ -232,32 +234,130 @@ const arc = computed(() => {
 const dash = computed(() => `${arc.value.len} ${arc.value.len}`)
 const offset = computed(() => arc.value.len * (1 - progress.value))
 
-/* 鼠标滑在胶囊上沿 = 弧进度刻度（照 CyShineMusic 的 DesktopCapsuleArcScrubber：
-   一个跟手的圆点 + 该点对应的时间气泡）。 */
+/* —— 弧进度刻度：逐条移植 CyShineMusic 的 DesktopCapsuleArcScrubber ——
+   源码 lib/features/shell/widgets/desktop_capsule_progress_arc.dart
+   ① 命中区是**贴着上沿的一条弧带**，不是整块胶囊：直段 = 上沿往下 10px（外扩 8px），
+      两端 = 到圆心的距离落在 [r-9, r+8] 的环带，且不超过中线下方 6px
+      （_isPointOnCapsuleArcHitBand / _kArcTopInnerSlop / _kArcCurveInnerSlop / _kArcEndYSlop）；
+   ② 百分比按**弧长**解析求解（_capsuleArcFractionForPoint）：圆角段用 atan2 反解角度，
+      不是把 x 直接线性映射，所以「环的描边、圆点、气泡、点下去的落点」永远同一个数；
+   ③ 圆点和气泡画在**弧上的那个点**（_capsuleArcPoint），不是鼠标正下方；
+   ④ 点击与拖动共用这套 fraction。 */
+const CAP_INSET = stroke // _kArcInset
+const CAP_OUTER = 8 // 命中带外扩，CY 取 max(outerHitMargin, 8)
+const CAP_TOP_IN = 10 // 直段内侧
+const CAP_CURVE_IN = 9 // 圆角内侧
+const CAP_END_Y = 6 // 圆角段只认到中线下方 6px
+
+type Pt = { x: number; y: number }
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+function arcMetrics(w: number, h: number) {
+  const r = h / 2 - CAP_INSET
+  const cxL = CAP_INSET + r
+  const cxR = Math.max(cxL, w - CAP_INSET - r)
+  const cy = h / 2
+  const arcLen = (Math.PI / 2) * r
+  const straight = Math.max(0, cxR - cxL)
+  return { r, cxL, cxR, cy, arcLen, straight, total: arcLen * 2 + straight }
+}
+function arcFraction(p: Pt, w: number, h: number) {
+  if (w <= h) return w > 0 ? clamp01(p.x / w) : 0
+  const m = arcMetrics(w, h)
+  if (m.total <= 0) return 0
+  const half = Math.PI / 2
+  if (p.x < m.cxL) {
+    const th = Math.min(half, Math.max(0, Math.atan2(-(p.y - m.cy), -(p.x - m.cxL))))
+    return clamp01((th * m.r) / m.total)
+  }
+  if (p.x > m.cxR) {
+    const th = Math.min(half, Math.max(0, Math.atan2(p.x - m.cxR, -(p.y - m.cy))))
+    return clamp01((m.arcLen + m.straight + th * m.r) / m.total)
+  }
+  return clamp01((m.arcLen + (p.x - m.cxL)) / m.total)
+}
+function arcPoint(f: number, w: number, h: number): Pt {
+  const m = arcMetrics(w, h)
+  const s = clamp01(f) * m.total
+  if (s <= m.arcLen) {
+    const phi = Math.PI + s / m.r
+    return { x: m.cxL + m.r * Math.cos(phi), y: m.cy + m.r * Math.sin(phi) }
+  }
+  const s2 = s - m.arcLen
+  if (s2 <= m.straight) return { x: m.cxL + s2, y: m.cy - m.r }
+  const phi = 1.5 * Math.PI + (s2 - m.straight) / m.r
+  return { x: m.cxR + m.r * Math.cos(phi), y: m.cy + m.r * Math.sin(phi) }
+}
+function onArcBand(p: Pt, w: number, h: number) {
+  if (w <= h) return false
+  const m = arcMetrics(w, h)
+  if (p.x >= m.cxL && p.x <= m.cxR) {
+    return p.y >= CAP_INSET - CAP_OUTER && p.y <= CAP_INSET + CAP_TOP_IN
+  }
+  if (p.y > m.cy + CAP_END_Y) return false
+  const cx = p.x < m.cxL ? m.cxL : m.cxR
+  const d = Math.hypot(p.x - cx, p.y - m.cy)
+  return d >= m.r - CAP_CURVE_IN && d <= m.r + CAP_OUTER
+}
+
 const hoverFrac = ref<number | null>(null)
-const padLeft = ref(0)
-/* 气泡必须「跟手」：横向就是鼠标的 x（时间也按同一个横向比例算，和 Slider 点下去的
-   落点完全一致），只有钻进左右圆角那一段时沿圆把点抬回上沿，不至于飘到玻璃外面。
-   上一版把 x 也按弧长参数化（107 个采样点里 72 个挤在两个圆角上），所以鼠标划过
-   中段时点几乎不动、进了圆角又乱跑 —— 这就是「数字不跟手」。 */
+const dragging = ref(false)
 const hoverHint = computed(() => {
   const f = hoverFrac.value
   const g = geo.value
   if (f == null || !g) return null
-  const { r, x: ox, y: oy, w2 } = g
-  const px = ox + f * w2
-  const cxL = ox + r
-  const cxR = ox + w2 - r
-  let py = oy
-  const dx = px < cxL ? (px - cxL) / r : px > cxR ? (px - cxR) / r : 0
-  if (dx) py = oy + r - r * Math.sqrt(Math.max(0, 1 - dx * dx))
-  return { x: px - padLeft.value, y: py, time: player.duration * f }
+  const p = arcPoint(f, g.w, g.h)
+  return { x: Math.min(g.w - 26, Math.max(26, p.x)), y: p.y, time: player.duration * f }
 })
-function onSeekHover(e: PointerEvent) {
+function localPt(e: PointerEvent): Pt | null {
+  const el = pill.value
+  if (!el) return null
+  const r = el.getBoundingClientRect()
+  if (r.width <= 0) return null
+  return { x: e.clientX - r.left, y: e.clientY - r.top }
+}
+/* 悬停：只有落在弧带里才出刻度（CY 的 MouseRegion.onHover）；拖拽中不受带宽限制 */
+function onPillMove(e: PointerEvent) {
   if (settings.playerStyle === 'bottom') return
-  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  if (r.width <= 0) return
-  hoverFrac.value = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
+  const p = localPt(e)
+  const g = geo.value
+  if (!p || !g) return
+  if (!dragging.value && !onArcBand(p, g.w, g.h)) {
+    hoverFrac.value = null
+    return
+  }
+  hoverFrac.value = arcFraction(p, g.w, g.h)
+}
+/* 点击/拖动：落点和气泡用同一个 fraction（CY 的 GestureDetector.onTapDown / onPanUpdate） */
+function onSeekDown(e: PointerEvent) {
+  if (settings.playerStyle === 'bottom' || !(player.duration > 0)) return
+  const p = localPt(e)
+  const g = geo.value
+  if (!p || !g || !onArcBand(p, g.w, g.h)) return
+  // 落在弧带里就吃掉这次按下（CY 的 scrubber 铺在控件之上，靠 hitTest 只认那条带）
+  e.preventDefault()
+  e.stopPropagation()
+  dragging.value = true
+  const f = arcFraction(p, g.w, g.h)
+  hoverFrac.value = f
+  scrub.value = f * player.duration
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+}
+function onSeekMove(e: PointerEvent) {
+  if (!dragging.value) return
+  e.stopPropagation()
+  const p = localPt(e)
+  const g = geo.value
+  if (!p || !g) return
+  const f = arcFraction(p, g.w, g.h)
+  hoverFrac.value = f
+  scrub.value = f * player.duration
+}
+function onSeekUp(e: PointerEvent) {
+  if (!dragging.value) return
+  e.stopPropagation()
+  dragging.value = false
+  if (scrub.value != null) seek(scrub.value)
+  scrub.value = null
 }
 </script>
 
@@ -268,6 +368,12 @@ function onSeekHover(e: PointerEvent) {
       class="pill"
       :style="settings.playerStyle === 'pill' ? { width: settings.playerWidth + '%' } : null"
       @contextmenu.prevent="onArtMenu"
+      @pointermove="onPillMove"
+      @pointerleave="hoverFrac = null"
+      @pointerdown.capture="onSeekDown"
+      @pointermove.capture="onSeekMove"
+      @pointerup.capture="onSeekUp"
+      @pointercancel.capture="onSeekUp"
     >
       <!-- 环绕进度：沿胶囊轮廓描边，进度越长绕得越远（CyShineMusic 的做法） -->
       <svg v-if="geo && settings.playerStyle !== 'bottom'" class="ring" :viewBox="`0 0 ${geo.w} ${geo.h}`" aria-hidden="true">
@@ -280,17 +386,14 @@ function onSeekHover(e: PointerEvent) {
           :stroke-dashoffset="offset"
         />
       </svg>
-      <!-- 贴着上沿的透明拖动带：点胶囊上沿就能跳进度（和环共用同一份时间）；
-           滑过时出圆点 + 时间气泡 -->
-      <div class="seek-wrap" @pointermove="onSeekHover" @pointerleave="hoverFrac = null">
+      <!-- 透明拖动层：铺满整个胶囊（含两端圆角），点哪儿都能跳进度，和环共用同一份时间 -->
+      <div class="seek-wrap">
         <Slider
           class="seek"
           :value="shownTime"
           :max="player.duration"
           :buffered="player.buffered"
           :thick="2"
-          @input="v => (scrub = v)"
-          @change="v => { seek(v); scrub = null }"
         />
       </div>
       <div v-if="hoverHint" class="seek-hint" :style="{ left: hoverHint.x + 'px', top: hoverHint.y + 'px' }" aria-hidden="true">
@@ -520,26 +623,29 @@ function onSeekHover(e: PointerEvent) {
 /* 命中区：透明的滑杆铺在胶囊上沿，拖动位置和环的起点一致。
    外面再包一层 18px 的捕获带，鼠标进来才够得着（12px 太窄、容易滑过去） */
 .seek-wrap {
+  /* 铺满整个胶囊（inset:0 相对 padding box，pill 无 border 所以正好等于胶囊），
+     但「算不算命中」由 JS 里的弧带判断决定（照 CY 的 _CapsuleArcHitRegion），
+     CSS 这一层只负责接指针。 */
   position: absolute;
-  top: 0;
-  /* 抵消 pill 的 padding（0 16px 0 8px）：滑杆必须铺满整个胶囊宽度，
-     否则悬停比例是按内宽算的，和环/气泡的 border-box 坐标差一截（越靠右差越多） */
-  left: -8px;
-  right: -16px;
-  height: 18px;
-  z-index: 4;
+  inset: 0;
+  z-index: 1;
   cursor: pointer;
+  touch-action: none;
 }
-.seek {
+/* Slider 只留在那儿显示，指针全部交给父层按弧长算，避免它自己按 x 线性算一遍 */
+.seek-wrap,
+.seek-wrap > .seek {
+  /* 只做视觉（Slider 不可见也没关系），指针事件由 pill 在捕获阶段按弧带判断，
+     判定在带内才吃掉 —— 否则会挡住播放键、封面 */
+  pointer-events: none;
+}
+.seek-wrap > .seek {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 12px;
+  inset: 0;
+  height: 100%;
   padding: 0;
   opacity: 0;
 }
-/* hover 刻度：7px 圆点 + 上方的黑色时间气泡（尺寸照 CY 的 7/11/7） */
 .seek-hint {
   position: absolute;
   z-index: 6;
@@ -579,6 +685,18 @@ function onSeekHover(e: PointerEvent) {
   align-items: center;
   gap: 12px;
   min-width: 0;
+  /* 浮在 seek-wrap（z 1）之上，但容器本身透明不挡：空白处仍然能拖进度，
+     只有真正的控件接指针（照 CyShineMusic，整条胶囊都可 scrub） */
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+.left > * {
+  pointer-events: auto;
+}
+/* 歌名那块是纯文字，别挡住拖动层 */
+.left > .meta {
+  pointer-events: none;
 }
 .art {
   position: relative;
@@ -752,6 +870,14 @@ function onSeekHover(e: PointerEvent) {
   align-items: center;
   gap: 8px;
   justify-self: center;
+  /* 浮在 seek-wrap（z 1）之上，但容器本身透明不挡：空白处仍然能拖进度，
+     只有真正的控件接指针（照 CyShineMusic，整条胶囊都可 scrub） */
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+.center > * {
+  pointer-events: auto;
 }
 .ctl {
   /* CY 的胶囊按钮是 40×40 / 圆角 12（desktop_capsule_controls.dart:8-10），
@@ -800,6 +926,18 @@ function onSeekHover(e: PointerEvent) {
   gap: 4px;
   justify-self: end;
   min-width: 0;
+  /* 浮在 seek-wrap（z 1）之上，但容器本身透明不挡：空白处仍然能拖进度，
+     只有真正的控件接指针（照 CyShineMusic，整条胶囊都可 scrub） */
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+.right > * {
+  pointer-events: auto;
+}
+/* 右下角那串时间也是纯显示，让位给拖动层 */
+.right > .prog {
+  pointer-events: none;
 }
 /* 进度时间：胶囊最右，只有数字 */
 .prog {

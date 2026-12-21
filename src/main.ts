@@ -32,18 +32,23 @@ if (isFloatWin) {
 /* 主窗口在 tauri.conf 里是 visible:false。挂载后等两帧，让 palette 把最终配色
    （深色 / 磨砂 / 图片背景）真正画进第一帧，再把窗口露出来 —— 之前是窗口先出、
    设置随后异步到达，肉眼看到「白一下 → 变深色」连闪两下。 */
-function revealWindow() {
-  const show = () => {
-    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
-      const w = getCurrentWindow()
-      void w.show()
-      void w.setFocus()
-    })
-  }
-  requestAnimationFrame(() => requestAnimationFrame(show))
-  // 兜底：万一帧回调没来（首帧被打断），1.2s 后也要露脸
-  setTimeout(show, 1200)
+function showMainWindow() {
+  void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
+    const w = getCurrentWindow()
+    void w.show()
+    void w.setFocus()
+  })
 }
+function revealWindow() {
+  requestAnimationFrame(() => requestAnimationFrame(showMainWindow))
+  // 兜底：万一帧回调没来（首帧被打断），1.2s 后也要露脸
+  setTimeout(showMainWindow, 1200)
+}
+
+/* 冷启动保险：revealWindow 挂在 loadSettings/loadLibrary 之后，那两个 promise 只要
+   有一个迟迟不落地，窗口就一直是 hidden —— 冷启动只剩任务栏一个图标，得再点一下才出来。
+   这不依赖任何数据，到点就 show（Rust 侧 3s 还有一层同样的兜底）。 */
+if (isTauri && !isFloatWin) setTimeout(showMainWindow, 2000)
 
 Promise.allSettled([loadSettings(), loadLibrary()]).then(() => {
   createApp(App).use(router).mount('#app')

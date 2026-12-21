@@ -174,6 +174,8 @@ export const api = {
   /** 本地文件的内嵌封面（data URL）与歌词（内嵌优先，其次同目录 .lrc/.txt） */
   localPic: (path: string) => call<string | null>('localPic', { path }),
   localLyric: (path: string) => call<string | null>('localLyric', { path }),
+  /** 本地文件的真实音质（读文件头，不是设置里那个预设值） */
+  localQuality: (path: string) => call<string | null>('audioQuality', { path }),
   downloadAdd: (songs: MusicInfo[], quality: Quality | 'best') =>
     call<{ ids: string[]; queued: number }>('downloadAdd', { songs, quality }),
   downloadList: () => call<DownloadList>('downloadList'),

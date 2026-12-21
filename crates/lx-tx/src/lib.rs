@@ -115,6 +115,21 @@ fn to_music_info(item: &Value) -> Option<MusicInfo> {
             m.push_quality(ty, Some(size_format(size)), None);
         }
     }
+    // 母带 / 全景声 / 全景声 Plus 不在 `size_*` 里，走并行的 `size_new` + `vs`：
+    // QQ 定义 master=size_new[0]、atmos(2.0)=size_new[1]、atmos(5.1)=size_new[2]，
+    // 旧版客户端分别配 vs[3]、vs[4]、vs[4]；`vs` 里那串就是该档位的媒体 mid，
+    // 为空说明这歌没有这一档。移植自 CY `tx_quality.dart::parseTxQualityOptions`。
+    let vs = item["vs"].as_array().cloned().unwrap_or_default();
+    let size_new = file["size_new"].as_array().cloned().unwrap_or_default();
+    let mid_at = |i: usize| vs.get(i).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let size_at = |i: usize| size_new.get(i).and_then(Value::as_u64);
+    for (ty, size_i, vs_i) in [("master", 0, 3), ("atmos", 1, 4), ("atmos_plus", 2, 4)] {
+        let (Some(size), Some(mid)) = (size_at(size_i), mid_at(vs_i)) else { continue };
+        if size == 0 {
+            continue;
+        }
+        m.push_quality(ty, Some(size_format(size)), Some(mid));
+    }
     Some(m)
 }
 
@@ -181,6 +196,32 @@ fn search_id() -> String {
     let mut rng = rand::thread_rng();
     let guid: String = (0..32).map(|_| format!("{:X}", rng.gen_range(0..16u8))).collect();
     format!("{guid}{:05}", rng.gen_range(0..100_000u32))
+}
+
+/// Android 客户端的搜索请求体。**必须用 Mobile 版**：Desktop 版回的
+/// `body.song.list[]` 里没有 `vs` / `size_new`，母带与全景声根本无从判断。
+/// `comm` 那套设备字段照抄 CY `tx_sdk.dart::_doSearchRequest`。
+fn mobile_search_body(keyword: &str, page: u32, limit: u32) -> Value {
+    json!({
+        "comm": {
+            "ct": "11", "cv": "14090508", "v": "14090508", "tmeAppID": "qqmusic",
+            "phonetype": "EBG-AN10", "deviceScore": "553.47", "devicelevel": "50",
+            "newdevicelevel": "20", "rom": "HuaWei/EMOTION/EmotionUI_14.2.0", "os_ver": "12",
+            "OpenUDID": "0", "OpenUDID2": "0", "QIMEI36": "0", "udid": "0", "chid": "0",
+            "aid": "0", "oaid": "0", "taid": "0", "tid": "0", "wid": "0", "uid": "0", "sid": "0",
+            "modeSwitch": "6", "teenMode": "0", "ui_mode": "2", "nettype": "1020", "v4ip": "",
+        },
+        "req": {
+            "module": "music.search.SearchCgiService",
+            "method": "DoSearchForQQMusicMobile",
+            "param": {
+                "search_type": 0, "searchid": search_id(), "query": keyword,
+                "page_num": page, "num_per_page": limit,
+                "highlight": 0, "nqc_flag": 0, "multi_zhida": 0,
+                "cat": 2, "grp": 1, "sin": 0, "sem": 0,
+            },
+        },
+    })
 }
 
 /// Catalogue search — artists / albums / playlists.
@@ -294,22 +335,7 @@ pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult
     let limit = if limit == 0 { 50 } else { limit };
     let mut last_err = anyhow!("tx search failed");
     for _ in 0..4 {
-        let data = json!({
-            "comm": {
-                "_channelid": "0", "_os_version": "6.2.9200-2", "ct": "19", "cv": "2151",
-                "guid": "1F70E520B2EAA7D25E11760783C53CA9", "patch": "118",
-                "psrf_access_token_expiresAt": 0, "psrf_qqaccess_token": "", "psrf_qqopenid": "", "psrf_qqunionid": "",
-                "tmeAppID": "qqmusic", "tmeLoginType": 0, "uin": "0", "wid": "7223299733393904640",
-            },
-            "music.search.SearchCgiService": {
-                "module": "music.search.SearchCgiService",
-                "method": "DoSearchForQQMusicDesktop",
-                "param": {
-                    "grp": 1, "num_per_page": limit, "page_num": page, "query": keyword,
-                    "remoteplace": "txt.newclient.top", "search_type": 0, "searchid": search_id(),
-                },
-            },
-        });
+        let data = mobile_search_body(keyword, page, limit);
         let body = match signed_request(&data).await {
             Ok(b) => b,
             Err(e) => {
@@ -317,7 +343,7 @@ pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult
                 continue;
             }
         };
-        let req = &body["music.search.SearchCgiService"];
+        let req = &body["req"];
         if !code_ok(&body) || !code_ok(req) {
             last_err = anyhow!("tx search: code {} / {}", body["code"], req["code"]);
             continue;
@@ -325,7 +351,7 @@ pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult
         let d = &req["data"];
         let total = d["meta"].u("sum");
         return Ok(SearchResult {
-            list: to_music_list(&d["body"]["song"]["list"]),
+            list: to_music_list(&d["body"]["item_song"]),
             all_page: total.div_ceil(limit as u64) as u32,
             total,
             limit,
@@ -918,6 +944,36 @@ pub fn resize_pic(url: &str, px: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 搜索从 Desktop 换成 Mobile 后，`vs` / `size_new` 才在，母带与全景声
+    /// 靠这两个数组定位。数值取自 2026-12 真实响应（《晴天》）。
+    #[test]
+    fn parses_master_and_atmos_from_size_new() {
+        let item: Value = serde_json::from_str(
+            r#"{"id":97773,"mid":"0039MnYb0qxYhV","title":"晴天","interval":269,
+                "singer":[{"mid":"0025NhlN2yWrP4","name":"周杰伦"}],
+                "album":{"mid":"000MkMni19ClKG","name":"叶惠美"},
+                "vs":["064YyRNb0gDV4P","","","001diEF43yBtZk","001MvKtb0pqYPR",""],
+                "file":{"media_mid":"003Qui1q2u1Zho","size_128mp3":4317292,"size_320mp3":10792943,
+                        "size_flac":55397039,"size_hires":0,
+                        "size_new":[186980254,31168013,80437198,10331568]}}"#,
+        )
+        .unwrap();
+        let m = to_music_info(&item).expect("song");
+        let tys: Vec<&str> = m.meta.qualitys.iter().map(|q| q.ty.as_str()).collect();
+        assert_eq!(tys, ["128k", "320k", "flac", "master", "atmos", "atmos_plus"]);
+        // 母带取 vs[3] 作该档媒体 mid，size 是真实大小
+        assert_eq!(m.meta._qualitys["master"].hash.as_deref(), Some("001diEF43yBtZk"));
+        assert_eq!(m.meta._qualitys["master"].size.as_deref(), Some("178.32MB"));
+        // 没有 vs 档位时不能凭空造母带
+        let plain: Value = serde_json::from_str(
+            r#"{"id":1,"mid":"m","title":"t","singer":[],"album":{"mid":"a","name":"al"},
+                "file":{"media_mid":"mm","size_128mp3":100}}"#,
+        )
+        .unwrap();
+        let p = to_music_info(&plain).expect("plain");
+        assert_eq!(p.meta.qualitys.len(), 1);
+    }
 
     #[test]
     fn sign_shape() {

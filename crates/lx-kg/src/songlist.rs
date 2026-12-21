@@ -166,7 +166,9 @@ pub async fn detail(id: &str, _page: u32) -> Result<SongListDetail> {
         .transpose()
         .context("kg songlist global.data")?
         .unwrap_or_default();
-    let list = music_infos(&raw).await?;
+    let mut list = music_infos(&raw).await?;
+    // 歌单这几档和搜索一样只有 128/320/flac/high，母带与全景声要补
+    crate::privilege::enrich(&mut list).await;
     let (name, img) = LIST_INFO_RE
         .captures(&html)
         .map(|c| (decode_name(&c[1]), cover(&c[2]).unwrap_or_default()))

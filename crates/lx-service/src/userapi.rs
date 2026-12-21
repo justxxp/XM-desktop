@@ -14,7 +14,13 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-const QUALITY_ORDER: [&str; 4] = ["flac24bit", "flac", "320k", "128k"];
+/// 音质从高到低。前四档是洛雪脚本的约定（128k/320k/flac/flac24bit），
+/// 后面几档是 CyShineMusic 那套扩展档位——脚本 `init` 里声明了
+/// `master`/`hires`/`192k` 之类就原样透传，不再被白名单吃掉。
+const QUALITY_ORDER: [&str; 11] =
+    ["master", "atmos_plus", "atmos", "hires", "flac24bit", "wav", "ape", "flac", "320k", "192k", "128k"];
+/// 不认识的 `want` 就当「无损」起，和以前的行为一致。
+const QUALITY_DEFAULT_RANK: usize = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,7 +170,11 @@ fn pick_qualities(info: &MusicInfo, want: &str, caps: &[String]) -> Vec<String> 
     let has = |q: &str| info.meta._qualitys.contains_key(q) || info.meta.qualitys.iter().any(|x| x.ty == q);
     // "best" = 不管设置、直接从该源能给的最高档往下试（下载的「最高（自动）」用）。
     let best = want == "best";
-    let start = if best { 0 } else { QUALITY_ORDER.iter().position(|q| *q == want).unwrap_or(2) };
+    let start = if best {
+        0
+    } else {
+        QUALITY_ORDER.iter().position(|q| *q == want).unwrap_or(QUALITY_DEFAULT_RANK)
+    };
     QUALITY_ORDER[start..]
         .iter()
         .filter(|q| caps.iter().any(|c| c == *q) && (info.meta.qualitys.is_empty() || has(q)))
@@ -535,5 +545,17 @@ mod tests {
         assert_eq!(pick_qualities(&info, "128k", &all), vec!["128k"]);
         // A source with only 128k still gets asked for it.
         assert_eq!(pick_qualities(&info, "flac", &["128k".to_string()]), vec!["128k"]);
+    }
+
+    #[test]
+    fn qualities_pass_extended_tiers_through() {
+        // 脚本 `init` 里声明了母带/192k 时，按扩展档位走，而不是被 4 档白名单吃掉
+        let mut info = MusicInfo::online("kw", "1", "a", "b");
+        for q in ["master", "flac24bit", "320k", "128k"] {
+            info.push_quality(q, None, None);
+        }
+        let caps: Vec<String> = ["master", "flac", "320k", "128k"].iter().map(|q| q.to_string()).collect();
+        assert_eq!(pick_qualities(&info, "master", &caps), vec!["master", "320k"]);
+        assert_eq!(pick_qualities(&info, "best", &caps), vec!["master", "320k", "128k"]);
     }
 }

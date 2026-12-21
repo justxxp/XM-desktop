@@ -517,6 +517,8 @@ onMounted(() => {
 }
 .wc {
   flex: none;
+  /* 三颗键再往窗口右边缘贴一点（顶栏本身还有 16px 右内边距） */
+  margin-right: -8px;
 }
 .spacer {
   width: 62px;

@@ -6,6 +6,7 @@
 //! `meta.song_id` is the audio id, `meta.hash` the 128k hash, and every quality carries its own hash.
 
 mod lyric;
+mod privilege;
 mod songlist;
 
 use lx_core::http::{get_json, post_json, ValueExt};
@@ -352,6 +353,8 @@ pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult
             }
         }
     }
+    // 搜索接口只给四档，母带/全景声要再问一次特权接口（失败就算了）
+    privilege::enrich(&mut list).await;
     let total = data.u("total");
     Ok(SearchResult { list, all_page: total.div_ceil(limit as u64) as u32, total, limit, source: SOURCE.into() })
 }

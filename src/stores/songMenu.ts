@@ -1,5 +1,5 @@
 import type { Router } from 'vue-router'
-import { QUALITY_NAMES } from '../lib/types'
+import { QUALITY_NAMES, trackQualities } from '../lib/types'
 import type { MusicInfo, Quality } from '../lib/types'
 import { addToList, createPlaylist, isLiked, library, removeFromList, toggleLike } from './library'
 import { addToQueue, playNext, playSong } from './player'
@@ -53,7 +53,11 @@ export function songMenu(
       })),
     ],
   })
-  const qualities: Quality[] = ['128k', '320k', 'flac', 'flac24bit']
+  // 按这首歌**真实带的档位**列（平台/脚本没声明 master 之类就不会出现），
+  // 每档后面直接跟上音源给的真实文件大小，没有就不显示——和 CY 一个逻辑。
+  const track = trackQualities(one?.meta)
+  const qualities: Quality[] = track.length ? track.map(t => t.q) : ['128k', '320k', 'flac', 'flac24bit']
+  const sizeOf = (q: Quality) => track.find(t => t.q === q)?.size ?? null
   // 「当前音质」必须是这首歌真的在放的音质（后端取链命中的那一档），
   // 不是设置里的偏好。菜单对象不是当前播放曲时，回落到「默认下载音质」。
   const liveQ = one && current.value?.id === one.id ? player.quality : null
@@ -64,7 +68,10 @@ export function songMenu(
     children: [
       { label: headLabel, action: () => void queue(headQ) },
       { divider: true, label: '' },
-      ...qualities.map(q => ({ label: QUALITY_NAMES[q], action: () => void queue(q) })),
+      ...qualities.map(q => {
+        const sz = sizeOf(q)
+        return { label: sz ? `${QUALITY_NAMES[q]} · ${sz}` : QUALITY_NAMES[q], action: () => void queue(q) }
+      }),
     ],
   })
   if (opts.listId) {

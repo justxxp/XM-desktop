@@ -1,6 +1,24 @@
 // Mirrors crates/lx-core/src/models.rs (LX Music v2 shapes).
 export type Source = 'kw' | 'kg' | 'tx' | 'wy' | 'mg'
-export type Quality = '128k' | '320k' | 'flac' | 'flac24bit'
+// 前四个是洛雪脚本的约定档位；后面几个是扩展档位（CyShineMusic 那套），
+// 只有当音源脚本 `init` 里真的声明了它们时才会出现。
+export type Quality =
+  | 'master'
+  | 'atmos_plus'
+  | 'atmos'
+  | 'hires'
+  | 'flac24bit'
+  | 'flac'
+  | 'wav'
+  | 'ape'
+  | '320k'
+  | '192k'
+  | '128k'
+
+/** 音质从高到低（和 CY 的 kQualityRank 一致）。 */
+export const QUALITY_RANK: Quality[] = [
+  'master', 'atmos_plus', 'atmos', 'hires', 'flac24bit', 'wav', 'ape', 'flac', '320k', '192k', '128k',
+]
 
 export interface QualityInfo { type: Quality; size: string | null; hash?: string }
 
@@ -99,7 +117,23 @@ export const SOURCE_NAMES: Record<Source, string> = {
 }
 export const SOURCES: Source[] = ['kw', 'kg', 'tx', 'wy', 'mg']
 export const QUALITY_NAMES: Record<Quality, string> = {
-  '128k': '标准 128k', '320k': '高品质 320k', flac: '无损 FLAC', flac24bit: 'Hi-Res 24bit',
+  master: '母带', atmos_plus: '全景声 Plus', atmos: '全景声', hires: 'Hi-Res',
+  flac24bit: 'Hi-Res 24bit', flac: '无损 FLAC', wav: 'WAV', ape: 'APE',
+  '320k': '高品质 320k', '192k': '192k', '128k': '标准 128k',
+}
+
+/** 一首歌真实带了哪些档位、各自多大（平台给的，没有就不显示）。 */
+export function trackQualities(meta: MusicMeta | null | undefined): { q: Quality; size: string | null }[] {
+  if (!meta) return []
+  const seen = new Set<string>()
+  const out: { q: Quality; size: string | null }[] = []
+  for (const it of meta.qualitys ?? []) {
+    const q = it.type as Quality
+    if (seen.has(q) || !QUALITY_RANK.includes(q)) continue
+    seen.add(q)
+    out.push({ q, size: (it.size ?? meta._qualitys?.[q]?.size ?? null) || null })
+  }
+  return out.sort((a, b) => QUALITY_RANK.indexOf(a.q) - QUALITY_RANK.indexOf(b.q))
 }
 
 export type DownloadState = 'pending' | 'running' | 'done' | 'failed'
@@ -113,6 +147,8 @@ export interface DownloadJob {
   album: string
   source: Source
   quality: Quality
+  /** 实际下到的音质（源返回的），有就优先显示它，而不是当初选的 */
+  actualQuality?: string
   state: DownloadState
   total: number
   done: number

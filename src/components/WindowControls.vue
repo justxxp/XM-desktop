@@ -55,7 +55,7 @@ onBeforeUnmount(() => unlisten?.())
   gap: 2px;
   height: 100%;
   /* 原来三颗各占 46px 满高、方角，和左边 30px 的圆形导航键完全是两套语言 */
-  padding-right: 4px;
+  padding-right: 0;
 }
 button {
   width: var(--ibtn);

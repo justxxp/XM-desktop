@@ -443,6 +443,14 @@ impl Service {
                 Some(p) => Ok(Value::String(format!("http://127.0.0.1:{p}"))),
                 None => Ok(Value::Null),
             },
+            "audioQuality" => {
+                // 本地文件：读文件头判断真实编码/码率，胶囊和下载列表都靠它
+                let path: String = arg(&args, "path")?;
+                Ok(match tag::detect_quality(std::path::Path::new(&path)) {
+                    Some(q) => Value::String(q),
+                    None => Value::Null,
+                })
+            }
             "downloadAdd" => {
                 let songs: Vec<MusicInfo> = arg(&args, "songs")?;
                 let quality: String = arg_or(&args, "quality", "320k".to_string());
@@ -903,6 +911,11 @@ impl Service {
             }
         };
         let url = got.get("url").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        // 源回的实际音质（不是任务创建时那个「最高（自动）」），落库给下载列表显示
+        let real_quality = got.get("quality").and_then(|v| v.as_str()).map(|s| s.to_string());
+        if let Some(q) = real_quality.as_deref() {
+            dl.note_quality(id, q);
+        }
         if url.is_empty() {
             dl.fail(id, "源返回了空链接".into());
             return Ok(());
@@ -957,7 +970,7 @@ impl Service {
         if dl.skip_existing() {
             let existing = dl.dir().join(format!("{stem}.{ext}"));
             if std::fs::metadata(&existing).map(|m| m.len() > 1024).unwrap_or(false) {
-                dl.succeed(id, &existing, &ext);
+                dl.succeed(id, &existing, &ext, real_quality.clone());
                 return Ok(());
             }
         }
@@ -967,19 +980,28 @@ impl Service {
         // file only — no sidecar .lrc/.alrc beside the track.
         let linfo = self.lyric_info(song).await;
         {
-            let lyric = linfo.as_ref().map(|l| l.lyric.clone()).filter(|s| !s.trim().is_empty());
-            if let Err(e) = crate::tag::write_tags(&tmp, song, lyric).await {
+            // 优先把逐字版（洛雪 lxlyric → 增强 LRC）写进去，没有就退回普通 LRC
+            let (lyric, alrc) = match linfo.as_ref() {
+                Some(l) => (
+                    Some(l.lyric.clone()).filter(|s| !s.trim().is_empty()),
+                    l.lxlyric.as_deref().and_then(crate::tag::to_enhanced_lrc),
+                ),
+                None => (None, None),
+            };
+            if let Err(e) = crate::tag::write_tags(&tmp, song, lyric, alrc).await {
                 eprintln!("tag: {e:#}");
             }
         }
 
+        // 写标签的同时把文件本身量一遍：下载列表要显示真正下到的音质
+        let detected = crate::tag::detect_quality(&tmp);
         let target = dl.reserve_path(&stem, &ext);
         if let Err(e) = std::fs::rename(&tmp, &target) {
             dl.release_path(&target);
             dl.fail(id, format!("无法移动到下载目录：{e}"));
             return Ok(());
         }
-        dl.succeed(id, &target, &ext);
+        dl.succeed(id, &target, &ext, detected.or(real_quality.clone()));
         Ok(())
     }
 }

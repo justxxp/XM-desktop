@@ -13,6 +13,12 @@ use tauri::{Emitter, Manager};
 /// `auto_light_weight_minutes`：前端设置一变就推过来，看门狗每秒读一次。
 static AUTO_LITE_SECS: AtomicU64 = AtomicU64::new(3 * 60);
 
+/// 主窗口在 tauri.conf.json 里挂的 additionalBrowserArgs。
+/// WebView2 的 Environment 是「按 user data 目录单例」的，参数只在第一个窗口创建时生效，
+/// 之后再用不同的参数去建第二个 webview 会直接失败：HRESULT 0x8007139F（ERROR_INVALID_STATE）。
+/// 所以桌面歌词窗口必须传一模一样的字符串（顺序也不能变），否则歌词窗口建不出来。
+const BROWSER_ARGS: &str = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
+
 /// 看门狗：主窗口最小化满 N 秒就自动进轻量。
 ///
 /// 为什么用轮询 `is_minimized()` 而不是监听窗口事件：最小化在 Windows 上不保证
@@ -290,6 +296,13 @@ fn lite_queue(app: tauri::AppHandle) -> Vec<lx_core::MusicInfo> {
 fn lite_enter(app: tauri::AppHandle) -> Result<bool, String> {
     let handle = app.clone();
     app.run_on_main_thread(move || {
+        // 桌面歌词也是独立 webview：不一起拆掉，WebView2 的渲染子进程和显存都留着，
+        // 「轻量」就只是个空壳。退出轻量后前端会按开关状态把它重建回来（App.vue onMounted）。
+        if let Some(w) = handle.get_webview_window("lyrics") {
+            if let Err(e) = w.destroy() {
+                eprintln!("lite destroy lyrics: {e}");
+            }
+        }
         if let Some(w) = handle.get_webview_window("main") {
             if let Err(e) = w.destroy() {
                 eprintln!("lite destroy: {e}");
@@ -601,6 +614,8 @@ async fn lyrics_window_open(
     // 高度上限放宽：多行显示随高度自适应（6 行大字号也放得下）
     .max_inner_size(1100.0, 520.0)
     .shadow(false)
+    // 必须与主窗口（tauri.conf.json 的 additionalBrowserArgs）逐字一致，见 BROWSER_ARGS
+    .additional_browser_args(BROWSER_ARGS)
     .inner_size(width, height);
     if let Some((x, y)) = pos {
         builder = builder.position(x, y);
@@ -788,6 +803,26 @@ pub fn run() {
 
             app.manage(TrayStore::default());
             spawn_lite_watchdog(app.handle().clone());
+            // 冷启动兜底：主窗口是 visible:false，正常由前端等首帧配色落定再 show
+            // （避免「白一下 → 变深色」连闪）。但那个 show 挂在 loadSettings/loadLibrary
+            // 之后，一旦后端初始化慢或者某个 promise 不落地，窗口就永远隐身 —— 表现就是
+            // 只有任务栏一个图标，点了才出来。3 秒还没露脸就直接 show，宁可闪一下。
+            {
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    let hh = h.clone();
+                    let _ = h.run_on_main_thread(move || {
+                        if let Some(w) = hh.get_webview_window("main") {
+                            if !w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false) {
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                                refresh_tray_menu(&hh);
+                            }
+                        }
+                    });
+                });
+            }
             let menu = tray_menu(app.handle(), &[] as &[(String, String)])?;
             let mut tray = TrayIconBuilder::with_id("menu-bar")
                 .menu(&menu)

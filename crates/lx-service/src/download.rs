@@ -117,6 +117,10 @@ pub struct Job {
     pub album: String,
     pub source: String,
     pub quality: String,
+    /// 实际下到的音质（脚本/接口回给的那个）。设的「最高（自动）」可能落到 320k，
+    /// 列表上要显示真下到的那个，而不是当初选的那个。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual_quality: Option<String>,
     pub state: State,
     /// Bytes expected (0 until the response header arrives).
     pub total: u64,
@@ -359,6 +363,7 @@ impl Downloads {
                 album: s.meta.album_name.clone(),
                 source: s.source.clone(),
                 quality: quality.to_string(),
+                actual_quality: None,
                 state: State::Pending,
                 total: 0,
                 done: 0,
@@ -405,12 +410,17 @@ impl Downloads {
         });
     }
 
-    pub fn succeed(&self, id: &str, path: &Path, ext: &str) {
+    pub fn succeed(&self, id: &str, path: &Path, ext: &str, actual_quality: Option<String>) {
         self.reserved.lock().unwrap().remove(&path.to_string_lossy().to_lowercase());
         self.update(id, |j| {
             j.state = State::Done;
             j.path = Some(path.to_string_lossy().into_owned());
             j.ext = ext.to_string();
+            if let Some(q) = actual_quality {
+                if !q.is_empty() {
+                    j.actual_quality = Some(q);
+                }
+            }
             if j.total == 0 {
                 j.total = j.done;
             }
@@ -418,6 +428,17 @@ impl Downloads {
             j.error = None;
         });
         self.save();
+    }
+
+    /// 取链成功时先把「实际要下的档位」记上，下载中就能看到真值；
+    /// 传文件本身，等文件落地后由 detect_quality 覆盖成真正的编码/码率。
+    pub fn note_quality(&self, id: &str, quality: &str) {
+        if quality.is_empty() {
+            return;
+        }
+        self.update(id, |j| {
+            j.actual_quality = Some(quality.to_string());
+        });
     }
 
     pub fn fail(&self, id: &str, err: String) {

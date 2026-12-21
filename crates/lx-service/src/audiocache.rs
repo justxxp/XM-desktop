@@ -12,7 +12,9 @@ const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_FILE: u64 = 300 * 1024 * 1024;
 const MIN_FILE: u64 = 8 * 1024;
 pub(crate) const RANGE_SLICE: u64 = 2 * 1024 * 1024;
-const QUALITY_ORDER: [&str; 4] = ["flac24bit", "flac", "320k", "128k"];
+/// 和 `userapi::QUALITY_ORDER` 保持一致，缓存挑「最接近的档位」时按这个顺序。
+const QUALITY_ORDER: [&str; 11] =
+    ["master", "atmos_plus", "atmos", "hires", "flac24bit", "wav", "ape", "flac", "320k", "192k", "128k"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

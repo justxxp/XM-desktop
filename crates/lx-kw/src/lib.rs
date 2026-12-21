@@ -72,6 +72,11 @@ fn quality_rank(bitrate: &str) -> Option<(u8, &'static str)> {
         "320" => Some((2, "320k")),
         "2000" => Some((3, "flac")),
         "4000" => Some((4, "flac24bit")),
+        // 酷我把这些高音质档就写在同一条 N_MINFO 里（带 size），不用额外请求，
+        // 所以有就解析出来、没有也不影响原来的四档。
+        "20201" => Some((5, "atmos")),
+        "20501" => Some((6, "atmos_plus")),
+        "20900" => Some((7, "master")),
         _ => None,
     }
 }
@@ -950,5 +955,22 @@ mod tests {
         let tys: Vec<_> = m.meta.qualitys.iter().map(|q| q.ty.as_str()).collect();
         assert_eq!(tys, ["128k", "320k", "flac", "flac24bit"]);
         assert_eq!(m.meta.qualitys[0].size.as_deref(), Some("3.86MB"));
+    }
+
+    #[test]
+    fn minfo_keeps_master_and_atmos() {
+        // 同一条 N_MINFO 里带母带/全景声时也要解析出来，且排在无损之上
+        let mut m = MusicInfo::online(SOURCE, "1", "a", "b");
+        push_minfo(
+            &mut m,
+            "level:p,bitrate:320,format:mp3,size:9.64Mb;level:h,bitrate:128,format:mp3,size:3.86Mb;\
+             level:ff,bitrate:2000,format:flac,size:48.38Mb;level:hr,bitrate:4000,format:flac,size:120.1Mb;\
+             level:at,bitrate:20201,format:flac,size:130.2Mb;level:atp,bitrate:20501,format:flac,size:135.4Mb;\
+             level:mv,bitrate:20900,format:flac,size:210.7Mb",
+        );
+        let tys: Vec<_> = m.meta.qualitys.iter().map(|q| q.ty.as_str()).collect();
+        assert_eq!(tys, ["128k", "320k", "flac", "flac24bit", "atmos", "atmos_plus", "master"]);
+        let master = m.meta.qualitys.last().unwrap();
+        assert_eq!(master.size.as_deref(), Some("210.7MB"));
     }
 }

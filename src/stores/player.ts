@@ -247,6 +247,14 @@ async function load(index: number, autoplay = true) {
       player.via = ''
       player.fallback = false
       loadedUrlFor = song.id
+      // 本地文件也一样要显示真实音质：先拿设置值兜底，读到文件头再覆盖
+      // （以前直接写 settings.quality，播一首 128k 的 mp3 也挂「Hi-Res」）
+      void api
+        .localQuality(pick.meta.localPath)
+        .then(q => {
+          if (q && current.value?.id === song.id) player.quality = q as Quality
+        })
+        .catch(() => {})
       // 内嵌封面（data URL）异步补上，列表/胶囊/播放页都用同一个 player.cover
       player.cover = song.meta.picUrl || ''
       if (!player.cover) {

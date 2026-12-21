@@ -4,6 +4,7 @@
 
 mod crypto;
 mod lyric;
+mod quality;
 
 use futures::future::try_join_all;
 use lx_core::http::{client, get_json, post_form, ValueExt};
@@ -193,6 +194,9 @@ pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult
                 .collect()
         })
         .unwrap_or_default();
+    let mut list = list;
+    // 搜索只带 l/h/sq/hr，母带与全景声（jm/je/sk）要问一次歌曲详情
+    quality::enrich(&mut list).await;
     let total = result.u("songCount");
     Ok(SearchResult { list, all_page: total.div_ceil(limit as u64) as u32, total, limit, source: SOURCE.into() })
 }
