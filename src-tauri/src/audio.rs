@@ -272,7 +272,9 @@ impl Engine {
 
     /// 取一份能直接喂解码器的本地文件：先查播放缓存，没有再取链下载。
     fn fetch(&mut self, info: &MusicInfo) -> Result<PathBuf, String> {
-        if let Some(hit) = self.svc.audio_cache().lookup(&info.id, &self.quality) {
+        // exact = false：这里是按设置档位播放，允许拿「最接近的档位」的缓存顶上
+        // （手动选档走 requalify 那条路，那边才是 exact = true）
+        if let Some(hit) = self.svc.audio_cache().lookup(&info.id, &self.quality, false) {
             let p = PathBuf::from(&hit.path);
             if p.is_file() {
                 return Ok(p);
