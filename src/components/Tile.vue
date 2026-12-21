@@ -6,6 +6,8 @@ withDefaults(
   defineProps<{
     title: string
     subtitle?: string
+    /** 标题行尾的小文字徽标（平台上/来源），排行榜卡片用它代替第二行平台名 */
+    tag?: string
     src?: string | null
     source?: string
     badge?: string
@@ -13,7 +15,7 @@ withDefaults(
     big?: boolean
     playable?: boolean
   }>(),
-  { subtitle: '', badge: '', seed: '', big: false, playable: true },
+  { subtitle: '', tag: '', badge: '', seed: '', big: false, playable: true },
 )
 const emit = defineEmits<{ (e: 'open'): void; (e: 'play'): void }>()
 </script>
@@ -31,7 +33,10 @@ const emit = defineEmits<{ (e: 'open'): void; (e: 'play'): void }>()
       </div>
       <span v-if="badge" class="badge"><Icon name="play" :size="9" />{{ badge }}</span>
     </div>
-    <div class="t ellipsis" :title="title">{{ title }}</div>
+    <div class="t">
+      <span class="tt ellipsis" :title="title">{{ title }}</span>
+      <span v-if="tag" class="tag">{{ tag }}</span>
+    </div>
     <div v-if="subtitle" class="s ellipsis">{{ subtitle }}</div>
   </div>
 </template>
@@ -110,8 +115,26 @@ const emit = defineEmits<{ (e: 'open'): void; (e: 'play'): void }>()
 }
 .t {
   margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   font-size: 13px;
   font-weight: 500;
+}
+.tt {
+  min-width: 0;
+}
+/* 和搜索结果行尾那个平台徽标同一套（10.5px / 圆角 4 / 前景色 7%） */
+.tag {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.5;
 }
 .s {
   font-size: 13px;

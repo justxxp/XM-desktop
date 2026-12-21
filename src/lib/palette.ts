@@ -404,6 +404,10 @@ export function buildPalette({ dark, seed, scheme, translucent }: PaletteOptions
     '--fill-strong': css(fillStrong),
     '--row-alt': css(mix(opaquePanel, shell, t(0.06))),
     '--row-hover': css(q.hoverColor[3] > 0 ? q.hoverColor : fill),
+    /* 控件悬停底色：CY 的 InkWell hoverColor 就是「前景色 4%~7%」这一档
+       （app_theme.dart:169 onSurface 0.04；胶囊里 desktop_capsule_controls.dart:268 是 0.07）。
+       之前组件里写的 var(--hover) 根本没定义，一悬停背景直接变透明 —— 那个「灰框」就是这么丢的。 */
+    '--hover': css(q.hoverColor[3] > 0 ? q.hoverColor : fill),
 
     '--text': css(q.fontColor),
     '--text-2': css(q.textColor),

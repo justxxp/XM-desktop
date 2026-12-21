@@ -190,14 +190,19 @@ const rootStyle = computed(() => ({
   overflow: hidden;
   position: relative;
   border-radius: 12px;
-  /* 未锁定时给一层淡背景 + 内描边（不用外阴影：外阴影会外扩重绘区，
-     在逐帧变化的透明窗口里很贵）；锁定/穿透后完全隐形 */
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
-  background: rgba(0, 0, 0, calc(0.3 * var(--dl-op, 1)));
+  /* 平时完全透明，只有字（用户要的是「歌词贴在桌面上」而不是一个卡片框）。
+     鼠标进来才给一层极淡底，方便拖位置时看清边界；移开就消失。
+     不用外阴影：外阴影会外扩重绘区，在逐帧变化的透明窗口里很贵。 */
+  background: transparent;
+  box-shadow: none;
+  transition: background 0.16s ease;
+}
+.float:hover {
+  background: rgba(0, 0, 0, calc(0.26 * var(--dl-op, 1)));
 }
 .float.locked {
   cursor: not-allowed;
-  background: transparent;
+  background: transparent !important;
   box-shadow: none;
 }
 .lyrics-wrap {

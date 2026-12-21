@@ -31,14 +31,21 @@ const orderedPlats = computed<Source[]>(() => {
   return out
 })
 
-const LONG_PRESS_MS = 800
+const LONG_PRESS_MS = 500
 const dragId = ref<Source | null>(null)
-const dragDx = ref(0)
+/** 跟手的幽灵：被拖的 chip 在流里留空位（透明），真正跟鼠标的是这颗 fixed 副本。
+    直接给流里的 chip 写 translateX 会被 TransitionGroup 重排时替换 DOM 打断。 */
+const ghost = ref<{ left: number; top: number; w: number; h: number } | null>(null)
 let lpTimer: number | undefined
 let pressX = 0
 let pressY = 0
 let pressSource: Source | null = null
 let dragCx: Array<{ id: Source; cx: number }> = []
+/* 拖拽跟手的关键：translateX 必须相对**当前布局位置**算。
+   重排后 chip 会被 TransitionGroup 挪到新槽位，如果还按「按下时的位移」写，
+   视觉位置 = 新槽位 + 旧位移，就会突然跑到鼠标很远的一侧。 */
+let dragGrab = 0 // 指针在幽灵内的横向抓取点
+let dragGrabY = 0
 let suppressClick = false
 
 function onPlatDown(e: PointerEvent, s: Source) {
@@ -58,12 +65,17 @@ function onPlatDown(e: PointerEvent, s: Source) {
 function beginPlatDrag() {
   if (!pressSource) return
   dragId.value = pressSource
-  dragDx.value = 0
   suppressClick = true
   dragCx = Array.from(document.querySelectorAll<HTMLElement>('.plats .plat')).map(el => {
     const r = el.getBoundingClientRect()
     return { id: el.dataset.source as Source, cx: r.x + r.width / 2 }
   })
+  const el = document.querySelector<HTMLElement>(`.plats .plat[data-source="${pressSource}"]`)
+  const r0 = el?.getBoundingClientRect()
+  if (!r0) return
+  dragGrab = pressX - r0.left
+  dragGrabY = pressY - r0.top
+  ghost.value = { left: r0.left, top: r0.top, w: r0.width, h: r0.height }
   window.addEventListener('pointermove', onPlatDragMove)
 }
 
@@ -78,13 +90,13 @@ function onPlatPressMove(e: PointerEvent) {
 }
 
 function onPlatDragMove(e: PointerEvent) {
-  if (!dragId.value) return
-  dragDx.value = e.clientX - pressX
+  if (!dragId.value || !ghost.value) return
+  ghost.value = { ...ghost.value, left: e.clientX - dragGrab, top: e.clientY - dragGrabY }
+  // 落点用「幽灵中心」和每枚 chip 的初始中心比 —— 初始中心不随重排变化，比较单调不抖
+  const cx = ghost.value.left + ghost.value.w / 2
   const list = orderedPlats.value.slice()
   const from = list.indexOf(dragId.value)
-  const self = dragCx.find(g => g.id === dragId.value)
-  if (from < 0 || !self) return
-  const cx = self.cx + dragDx.value
+  if (from < 0) return
   let to = 0
   for (const g of dragCx) if (g.id !== dragId.value && g.cx < cx) to++
   if (to !== from) {
@@ -100,8 +112,9 @@ function onPlatUp() {
   window.removeEventListener('pointermove', onPlatPressMove)
   window.removeEventListener('pointermove', onPlatDragMove)
   if (dragId.value) {
+    // 先让流里的 chip 回到可见，再撤幽灵，避免中间空一帧
     dragId.value = null
-    dragDx.value = 0
+    ghost.value = null
     dragCx = []
   }
   pressSource = null
@@ -217,10 +230,9 @@ onMounted(() => {
         v-for="s in orderedPlats"
         :key="s"
         class="plat"
-        :class="{ on: settings.source === s, lifting: dragId === s }"
+        :class="{ on: settings.source === s, lifting: dragId === s, ghosted: dragId === s }"
         :data-source="s"
         :title="SOURCE_NAMES[s]"
-        :style="dragId === s ? { transform: `translateX(${dragDx}px) scale(1.06)` } : undefined"
         @pointerdown="onPlatDown($event, s)"
         @click="pickSource(s)"
       >
@@ -228,6 +240,17 @@ onMounted(() => {
         <span class="pname">{{ SOURCE_NAMES[s] }}</span>
       </button>
     </TransitionGroup>
+
+    <!-- 被拎起来的那一枚的替身：fixed 跟手，不在 TransitionGroup 里，重排碰不到它 -->
+    <button
+      v-if="ghost && dragId"
+      class="plat ghost"
+      :class="{ on: settings.source === dragId }"
+      :style="{ left: ghost.left + 'px', top: ghost.top + 'px', width: ghost.w + 'px', height: ghost.h + 'px' }"
+    >
+      <PlatformIcon :source="dragId" :size="14" />
+      <span class="pname">{{ SOURCE_NAMES[dragId] }}</span>
+    </button>
 
     <!-- 全站共用这一颗搜索框：搜索页也用它的，页面里不再放第二颗 -->
     <div class="search-wrap" data-tauri-drag-region>
@@ -341,11 +364,28 @@ onMounted(() => {
 .plat-move {
   transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.05);
 }
-/* 长按到位后浮起来的那一枚：跟手 + 一层投影，不加任何手柄/角标 */
+/* 被拖起的那一枚必须零延迟跟手，不能吃让位过渡 */
 .plat.lifting {
-  z-index: 3;
-  transition: none;
+  transition: none !important;
+}
+/* 流里那一枚被拎起来时只留位置，不再显示（视觉交给下面的幽灵） */
+.plat.ghosted {
+  opacity: 0;
+  transition: none !important;
+  pointer-events: none;
+}
+/* 幽灵：fixed 跟手 + 一点抬升感，不加任何手柄/角标 */
+.plat.ghost {
+  position: fixed;
+  z-index: 60;
+  margin: 0;
+  /* width 取的是原 chip 的外框宽度，必须是 border-box，否则 padding 会再撑出去/挤爆文字 */
+  box-sizing: border-box;
+  white-space: nowrap;
+  flex: none;
+  pointer-events: none;
   cursor: grabbing;
+  transform: scale(1.06);
   box-shadow: 0 10px 24px rgba(16, 24, 40, 0.18),
     0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
 }

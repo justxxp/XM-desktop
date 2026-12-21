@@ -76,11 +76,17 @@ export interface ScriptStatus {
   ok: number
   fail: number
 }
+export interface InitSources {
+  sources: Partial<Record<Source | 'local', { type: string; actions: string[]; qualitys: Quality[] }>>
+}
+
 export interface UserApiStatus {
   activeId: string | null
   status: 'none' | 'loading' | 'ok' | 'error'
   message: string | null
-  sources: { sources: Partial<Record<Source | 'local', { type: string; actions: string[]; qualitys: Quality[] }>> } | null
+  sources: InitSources | null
+  /** 已加载脚本各自的能力表（id → init），供设置页逐行展开 */
+  allSources?: Record<string, InitSources>
   alert: { log: string; updateUrl?: string | null } | null
   logs: { level: string; message: string }[]
   scripts: ScriptStatus[]

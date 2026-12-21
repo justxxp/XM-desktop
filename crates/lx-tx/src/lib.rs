@@ -122,6 +122,33 @@ fn to_music_list(list: &Value) -> Vec<MusicInfo> {
     list.as_array().map(|a| a.iter().filter_map(to_music_info).collect()).unwrap_or_default()
 }
 
+/// 专辑详情里的曲目是另一套字段（`songmid/songname/size128…`），搜索那边是
+/// `mid/title/file.*`。直接丢给 `to_music_info` 会因缺 `mid` 每首都被丢掉 ——
+/// 这就是「QQ 音乐点专辑进去什么都没有」的原因。
+fn album_track_to_info(item: &Value, album_mid: &str, album_name: &str, singer: &str) -> Option<MusicInfo> {
+    let mid = item.s("songmid");
+    if mid.is_empty() {
+        return None;
+    }
+    let mut m = MusicInfo::online(SOURCE, mid, item.s("songname"), singer);
+    let secs = item.u("interval");
+    m.interval = (secs > 0).then(|| format_play_time(secs));
+    m.meta.pic_url = Some(album_pic(album_mid));
+    m.meta.album_name = album_name.to_string();
+    m.meta.album_id = Some(album_mid.to_string());
+    m.meta.album_mid = Some(album_mid.to_string());
+    m.meta.tx_id = item["songid"].as_i64();
+    let media = item.s("strMediaMid");
+    m.meta.str_media_mid = (!media.is_empty()).then_some(media);
+    for (key, ty) in [("size128", "128k"), ("size320", "320k"), ("sizeflac", "flac")] {
+        let size = item.u(key);
+        if size != 0 {
+            m.push_quality(ty, Some(size_format(size)), None);
+        }
+    }
+    Some(m)
+}
+
 fn album_pic(album_mid: &str) -> String {
     format!("https://y.gtimg.cn/music/photo_new/T002R500x500M000{album_mid}.jpg")
 }
@@ -802,7 +829,12 @@ pub async fn album_detail(id: &str, _page: u32) -> Result<SongListDetail> {
         bail!("tx album {id}: code {}", body["code"]);
     }
     let data = &body["data"];
-    let list = to_music_list(&data["list"]);
+    let album_name = data.s("name");
+    let singer = data.s("singername");
+    let list: Vec<MusicInfo> = data["list"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|i| album_track_to_info(i, id, &album_name, &singer)).collect())
+        .unwrap_or_default();
     Ok(SongListDetail {
         page: 1,
         limit: list.len() as u32 + 1,
@@ -810,10 +842,10 @@ pub async fn album_detail(id: &str, _page: u32) -> Result<SongListDetail> {
         list,
         source: SOURCE.into(),
         info: SongListInfo {
-            name: data.s("name"),
+            name: album_name,
             img: album_pic(id),
             desc: None,
-            author: data.s("singername"),
+            author: singer,
             play_count: String::new(),
         },
     })

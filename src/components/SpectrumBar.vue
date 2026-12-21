@@ -128,8 +128,9 @@ watch(
 .spectrum {
   --wave: var(--accent, #3481fa);
   display: block;
-  width: 520px;
-  max-width: 56vw;
+  /* CY 的 DesktopBottomSpectrum 按 pitch 铺满整条可用宽度（
+     count = floor(width / pitch)），这里同样交给容器定宽，不再写死 520px。 */
+  width: 100%;
   height: 152px;
   pointer-events: none;
 }

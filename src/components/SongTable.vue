@@ -223,7 +223,7 @@ function menu(e: MouseEvent, s: MusicInfo) {
   font-size: 10.5px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: var(--fill);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-2);
 }
 .sub {

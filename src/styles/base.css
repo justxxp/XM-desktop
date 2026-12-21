@@ -43,9 +43,11 @@
   --toolbar-h: 48px;
   /* 图标按钮一把尺：尺寸、圆角、悬停底色全站只认这三个值，
      别再出现 30 圆点 / 32 圆角方 / 40×42 大方块 / 46 全高方块混着来 */
-  --ibtn: 30px;
+  --ibtn: 34px;
   --ibtn-r: 9px;
-  --ibtn-hover: var(--fill);
+  /* 悬停底 = 前景色 4%（浅）/6%（深），palette 会覆盖成 CY 那档；这里只是兜底 */
+  --hover: rgba(0, 0, 0, 0.045);
+  --ibtn-hover: var(--hover);
 
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'PingFang SC', 'Hiragino Sans GB',
     'Noto Sans CJK SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;

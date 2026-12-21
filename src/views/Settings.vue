@@ -282,7 +282,15 @@ const cacheInfo = ref({ bytes: 0, count: 0, label: '0B' })
 const fileInput = ref<HTMLInputElement>()
 const showLogs = ref(false)
 const st = computed(() => userApiState.status)
-const caps = computed(() => st.value.sources?.sources ?? {})
+/** 某个源的能力表：优先用它自己加载出来的 init，退回首选源那份 */
+function capsOf(id: string) {
+  return st.value.allSources?.[id]?.sources ?? (st.value.activeId === id ? (st.value.sources?.sources ?? {}) : null)
+}
+/** 能力徽标默认全收，点行展开 */
+const capsOpen = ref<Record<string, boolean>>({})
+function toggleCaps(id: string) {
+  capsOpen.value = { ...capsOpen.value, [id]: !capsOpen.value[id] }
+}
 const scriptById = computed(() => Object.fromEntries((st.value.scripts ?? []).map(s => [s.id, s])))
 const enabledSources = computed(() => orderedSources.value.filter(a => enabledOf(a.id)))
 const disabledSources = computed(() => orderedSources.value.filter(a => !enabledOf(a.id)))
@@ -720,7 +728,7 @@ onMounted(() => {
             </svg>
           </button>
           <input class="switch" type="checkbox" checked :disabled="busy" :title="'停用'" @change="toggle(a.id, false)" />
-          <div class="api-info">
+          <div class="api-info" :class="{ clickable: true }" @click="toggleCaps(a.id)">
             <div class="api-name">
               <!-- 别名排最前面：它是播放条上露脸的那两个字的「正名」，比成功率和脚本长名都好认 -->
               <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
@@ -730,12 +738,14 @@ onMounted(() => {
               <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
               <span class="sname">{{ a.name }}</span>
               <span v-if="a.version" class="ver">v{{ a.version }}</span>
+              <Icon name="chevronDown" :size="13" class="caret" :class="{ on: capsOpen[a.id] }" />
               <input
                 v-if="aliasEditing === a.id"
                 v-model="aliasDraft"
                 class="text-input alias-input"
                 placeholder="两字别名，如 洛雪"
                 maxlength="4"
+                @click.stop
                 @keydown.enter="commitAlias"
                 @blur="commitAlias"
               />
@@ -745,10 +755,13 @@ onMounted(() => {
             </div>
             <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
             <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
-            <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
-              <span v-for="sc in SOURCES" :key="sc" class="cap" :class="{ off: !caps[sc] }">
-                {{ SOURCE_NAMES[sc] }}<template v-if="caps[sc]"> · {{ caps[sc]!.qualitys.join('/') }}</template>
-              </span>
+            <div v-if="capsOpen[a.id]" class="caps">
+              <template v-if="capsOf(a.id)">
+                <span v-for="sc in SOURCES" :key="sc" class="cap" :class="{ off: !capsOf(a.id)![sc] }">
+                  {{ SOURCE_NAMES[sc] }}<template v-if="capsOf(a.id)![sc]"> · {{ capsOf(a.id)![sc]!.qualitys.join('/') }}</template>
+                </span>
+              </template>
+              <span v-else class="cap off">未加载，启用后才有能力表</span>
             </div>
           </div>
           <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
@@ -787,7 +800,7 @@ onMounted(() => {
             </svg>
           </button>
           <input class="switch" type="checkbox" checked :disabled="busy" :title="'停用'" @change="toggle(a.id, false)" />
-          <div class="api-info">
+          <div class="api-info" :class="{ clickable: true }" @click="toggleCaps(a.id)">
             <div class="api-name">
               <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
               <span v-if="st.activeId === a.id && st.status === 'loading'" class="status">加载中</span>
@@ -796,12 +809,14 @@ onMounted(() => {
               <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
               <span class="sname">{{ a.name }}</span>
               <span v-if="a.version" class="ver">v{{ a.version }}</span>
+              <Icon name="chevronDown" :size="13" class="caret" :class="{ on: capsOpen[a.id] }" />
               <input
                 v-if="aliasEditing === a.id"
                 v-model="aliasDraft"
                 class="text-input alias-input"
                 placeholder="两字别名，如 洛雪"
                 maxlength="4"
+                @click.stop
                 @keydown.enter="commitAlias"
                 @blur="commitAlias"
               />
@@ -811,10 +826,13 @@ onMounted(() => {
             </div>
             <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
             <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
-            <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
-              <span v-for="sc in SOURCES" :key="sc" class="cap" :class="{ off: !caps[sc] }">
-                {{ SOURCE_NAMES[sc] }}<template v-if="caps[sc]"> · {{ caps[sc]!.qualitys.join('/') }}</template>
-              </span>
+            <div v-if="capsOpen[a.id]" class="caps">
+              <template v-if="capsOf(a.id)">
+                <span v-for="sc in SOURCES" :key="sc" class="cap" :class="{ off: !capsOf(a.id)![sc] }">
+                  {{ SOURCE_NAMES[sc] }}<template v-if="capsOf(a.id)![sc]"> · {{ capsOf(a.id)![sc]!.qualitys.join('/') }}</template>
+                </span>
+              </template>
+              <span v-else class="cap off">未加载，启用后才有能力表</span>
             </div>
           </div>
           <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
@@ -853,7 +871,7 @@ onMounted(() => {
             </svg>
           </button>
           <input class="switch" type="checkbox"  :disabled="busy" :title="'启用'" @change="toggle(a.id, true)" />
-          <div class="api-info">
+          <div class="api-info" :class="{ clickable: true }" @click="toggleCaps(a.id)">
             <div class="api-name">
               <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
               <span v-if="st.activeId === a.id && st.status === 'loading'" class="status">加载中</span>
@@ -862,12 +880,14 @@ onMounted(() => {
               <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
               <span class="sname">{{ a.name }}</span>
               <span v-if="a.version" class="ver">v{{ a.version }}</span>
+              <Icon name="chevronDown" :size="13" class="caret" :class="{ on: capsOpen[a.id] }" />
               <input
                 v-if="aliasEditing === a.id"
                 v-model="aliasDraft"
                 class="text-input alias-input"
                 placeholder="两字别名，如 洛雪"
                 maxlength="4"
+                @click.stop
                 @keydown.enter="commitAlias"
                 @blur="commitAlias"
               />
@@ -877,10 +897,13 @@ onMounted(() => {
             </div>
             <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
             <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
-            <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
-              <span v-for="sc in SOURCES" :key="sc" class="cap" :class="{ off: !caps[sc] }">
-                {{ SOURCE_NAMES[sc] }}<template v-if="caps[sc]"> · {{ caps[sc]!.qualitys.join('/') }}</template>
-              </span>
+            <div v-if="capsOpen[a.id]" class="caps">
+              <template v-if="capsOf(a.id)">
+                <span v-for="sc in SOURCES" :key="sc" class="cap" :class="{ off: !capsOf(a.id)![sc] }">
+                  {{ SOURCE_NAMES[sc] }}<template v-if="capsOf(a.id)![sc]"> · {{ capsOf(a.id)![sc]!.qualitys.join('/') }}</template>
+                </span>
+              </template>
+              <span v-else class="cap off">未加载，启用后才有能力表</span>
             </div>
           </div>
           <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
@@ -1499,11 +1522,29 @@ onMounted(() => {
   color: #e5383b;
   user-select: text;
 }
+.api-info.clickable {
+  cursor: pointer;
+}
+/* 展开指示：极淡的小三角，展开时转半圈 */
+.caret {
+  flex: none;
+  margin-left: 1px;
+  color: var(--text-3);
+  opacity: 0.65;
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+.api-info:hover .caret {
+  opacity: 1;
+}
+.caret.on {
+  transform: rotate(180deg);
+}
 .caps {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
+  cursor: default;
 }
 .cap {
   font-size: 11px;

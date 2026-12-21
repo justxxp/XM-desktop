@@ -42,7 +42,12 @@ pub fn music_dir() -> PathBuf {
 
 /// 同目录同名外挂歌词（很多人把歌词放在歌边上）。
 fn sidecar_lyric(path: &Path) -> Option<PathBuf> {
-    for ext in ["lrc", "LRC", "txt", "TXT"] {
+    // 逐字格式排在前：下载器现在同时写 `.lrc`（逐行）和 `.alrc`（Enhanced LRC，
+    // 逐字），两个都在时必须先命中逐字那份，否则本地库只剩逐行效果。
+    // `.lxlyric` 是旧版留下的文件名，继续读；`.yrc/.qrc/.krc` 是各家客户端导出的。
+    for ext in [
+        "alrc", "ALRC", "lxlyric", "LXLYRIC", "yrc", "YRC", "qrc", "QRC", "krc", "KRC", "lrc", "LRC", "txt", "TXT",
+    ] {
         let mut p = path.to_path_buf();
         p.set_extension(ext);
         if p.is_file() {

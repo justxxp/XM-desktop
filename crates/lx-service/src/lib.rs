@@ -846,18 +846,12 @@ fn open_folder(dir: &std::path::Path) -> Result<()> {
 }
 
 impl Service {
-    /// Lyrics as plain LRC, for embedding. A missing lyric is not an error.
-    async fn lyric_for_tag(&self, song: &MusicInfo) -> Option<String> {
+    /// Platform lyric, cache first. `None` when the platform has none.
+    async fn lyric_info(&self, song: &MusicInfo) -> Option<lx_core::LyricInfo> {
         let cached = self.lyric_cache.lock().unwrap().get(&song.id).cloned();
-        let info = match cached {
+        match cached {
             Some(l) => Some(l),
             None => self.fetch_lyric(song).await.ok(),
-        }?;
-        let text = info.lyric.clone();
-        if text.trim().is_empty() {
-            None
-        } else {
-            Some(text)
         }
     }
 
@@ -970,8 +964,11 @@ impl Service {
 
         // Tags are best-effort: a file that plays without them still beats a
         // failed download. Pure-Rust lofty path.
+        // One platform lyric fetch feeds both the embedded USLT/LYRICS tag and
+        // the sidecar files, so a per-word lyric also lands next to the track.
+        let linfo = self.lyric_info(song).await;
         {
-            let lyric = self.lyric_for_tag(song).await;
+            let lyric = linfo.as_ref().map(|l| l.lyric.clone()).filter(|s| !s.trim().is_empty());
             if let Err(e) = crate::tag::write_tags(&tmp, song, lyric).await {
                 eprintln!("tag: {e:#}");
             }
@@ -982,6 +979,9 @@ impl Service {
             dl.release_path(&target);
             dl.fail(id, format!("无法移动到下载目录：{e}"));
             return Ok(());
+        }
+        if let Some(l) = &linfo {
+            download::write_sidecars(&target, Some(&l.lyric), l.lxlyric.as_deref());
         }
         dl.succeed(id, &target, &ext);
         Ok(())

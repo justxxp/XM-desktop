@@ -693,6 +693,132 @@ pub fn referer_for(url: &str) -> String {
     parsed.map(|u| format!("{}://{}/", u.scheme(), u.host_str().unwrap_or(""))).unwrap_or_default()
 }
 
+/// Sidecar lyric files beside a finished track, both in portable formats:
+///
+/// * `.lrc` — plain line-level LRC. Every player reads it.
+/// * `.alrc` — Enhanced LRC (the LRC A2 extension): `[mm:ss.xx]<mm:ss.xx>字…`,
+///   one absolute timestamp per word. Players that understand it show
+///   word-by-word (Symfonium, Medoly, KaraFun, Rockbox…); the rest fall back to
+///   line display, so the file stays harmless.
+///
+/// The platform's per-word lyric arrives in the internal LX shape
+/// (`[mm:ss.xx]<offset,dur>字`), which no third-party player knows — hence the
+/// conversion. Best effort by contract: a lyric that fails to write must not
+/// fail the download.
+pub fn write_sidecars(track: &Path, lyric: Option<&str>, lxlyric: Option<&str>) {
+    let put = |ext: &str, body: Option<&str>| {
+        let Some(body) = body.map(str::trim).filter(|s| !s.is_empty()) else { return };
+        let path = track.with_extension(ext);
+        if let Err(e) = std::fs::write(&path, format!("{body}\n")) {
+            eprintln!("lyric sidecar {}: {e}", path.display());
+        }
+    };
+    put("lrc", lyric);
+    let alrc = lxlyric.map(str::trim).filter(|s| !s.is_empty()).map(to_enhanced_lrc);
+    put("alrc", alrc.as_deref());
+}
+
+/// `ms` as `mm:ss.cc` (centiseconds — the shape Enhanced LRC tools emit).
+fn ts(ms: u64) -> String {
+    let cs = ms / 10;
+    format!("{:02}:{:02}.{:02}", cs / 6000, (cs / 100) % 60, cs % 100)
+}
+
+/// `[mm:ss.xx]` or `[mm:ss.xxx]` prefix -> (milliseconds, rest). Header lines such
+/// as `[ti:…]` return `None` and are copied through untouched.
+fn split_lrc_head(line: &str) -> Option<(u64, &str)> {
+    let rest = line.strip_prefix('[')?;
+    let close = rest.find(']')?;
+    let inner = &rest[..close];
+    let mut it = inner.split(':');
+    let mm: u64 = it.next()?.trim().parse().ok()?;
+    let sec = it.next()?.trim();
+    if it.next().is_some() {
+        return None;
+    }
+    let (secs, frac) = match sec.find(['.', ':']) {
+        Some(p) => (&sec[..p], &sec[p + 1..]),
+        None => (sec, ""),
+    };
+    let ss: u64 = secs.trim().parse().ok()?;
+    let sub = if frac.is_empty() {
+        0
+    } else {
+        let digits: u64 = frac.trim().parse().ok()?;
+        match frac.trim().len() {
+            1 => digits * 100,
+            2 => digits * 10,
+            _ => digits.min(999),
+        }
+    };
+    Some((mm * 60_000 + ss * 1000 + sub, &rest[close + 1..]))
+}
+
+/// Internal per-word lyric (LX `[mm:ss.xx]<offset,dur>字…`, offsets relative to
+/// the line) -> Enhanced LRC / LRC A2 (`[mm:ss.xx]<mm:ss.xx>字…`, absolute).
+///
+/// Lines without word tags pass through verbatim, so credit lines and plain LRC
+/// mixed into the same file stay readable.
+pub fn to_enhanced_lrc(lxlyric: &str) -> String {
+    let mut out = String::with_capacity(lxlyric.len() + lxlyric.len() / 4 + 16);
+    for raw in lxlyric.lines() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((base, body)) = split_lrc_head(line) else {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        };
+        // `<offset,dur>文字` 序列；`<` 后面不是 `数字,数字` 的一律当正文
+        let mut words: Vec<(u64, &str)> = Vec::new();
+        let bytes = body.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            // 只在 ASCII 的 `<` 处切片：逐字节前进时 i 可能落在汉字中间，
+            // 那时绝不能用 &body[i..]（会 panic on char boundary）
+            if bytes[i] != b'<' {
+                i += 1;
+                continue;
+            }
+            let tag = body[i..].strip_prefix('<').and_then(|r| r.find('>').map(|e| (r, e)));
+            if let Some((inner, _)) = tag.map(|(r, e)| (&r[..e], e)) {
+                let mut it = inner.split(',');
+                let off: Option<u64> = it.next().and_then(|v| v.trim().parse().ok());
+                let dur: Option<u64> = it.next().and_then(|v| v.trim().parse().ok());
+                if let (Some(off), Some(_)) = (off, dur) {
+                    let text_at = i + 1 + inner.len() + 1;
+                    let next = body[text_at..].find('<').map(|p| text_at + p).unwrap_or(body.len());
+                    let text = &body[text_at..next];
+                    if !text.is_empty() {
+                        words.push((base + off, text));
+                    }
+                    i = next;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        if words.is_empty() {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        out.push('[');
+        out.push_str(&ts(base));
+        out.push(']');
+        for (ms, text) in words {
+            out.push('<');
+            out.push_str(&ts(ms));
+            out.push('>');
+            out.push_str(text);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// 这个版本不再支持流式源。m3u8/mpd 是一个播放列表（清单 + 一堆小分片），
 /// 普通 HTTP 只能下到几百字节的清单文本，写进音乐库就是一个放不响的假文件，
 /// 所以这里提前认出来、明确报错，别让用户以为下成功了。
@@ -759,5 +885,34 @@ mod tests {
         assert_eq!(ext_for_mime("audio/flac"), "flac");
         assert_eq!(ext_for_mime("audio/mp4"), "m4a");
         assert_eq!(ext_for_mime("audio/mpeg"), "mp3");
+    }
+}
+
+#[cfg(test)]
+mod sidecar_tests {
+    use super::*;
+
+    #[test]
+    fn lx_to_enhanced_lrc() {
+        // 行首 12.570s，行内偏移是相对行首的毫秒
+        let lx = "[ti:歌名]\n[00:12.570]<0,250>难<250,300>以<550,370>忘\n[00:20.00]<0,400>第二次";
+        let s = to_enhanced_lrc(lx);
+        assert_eq!(
+            s,
+            "[ti:歌名]\n[00:12.57]<00:12.57>难<00:12.82>以<00:13.12>忘\n[00:20.00]<00:20.00>第二次\n"
+        );
+    }
+
+    #[test]
+    fn plain_lines_pass_through() {
+        let s = to_enhanced_lrc("作词: 张三\n[00:01.00]普通一行");
+        assert_eq!(s, "作词: 张三\n[00:01.00]普通一行\n");
+    }
+
+    #[test]
+    fn ts_format() {
+        assert_eq!(ts(0), "00:00.00");
+        assert_eq!(ts(12_570), "00:12.57");
+        assert_eq!(ts(3_723_450), "62:03.45");
     }
 }

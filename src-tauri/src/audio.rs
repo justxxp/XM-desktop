@@ -38,8 +38,12 @@ pub struct Status {
 }
 
 pub enum Cmd {
-    /// 换队列并从 index 开始放（quality 是这条链路的音质，和播放设置同源）
-    Play(Vec<MusicInfo>, i64, String),
+    /// 换队列并从 index 开始放（quality 是这条链路的音质，和播放设置同源；
+    /// volume 必须一起带过来 —— rodio 的 Sink 默认是 1.0，不传就会比界面里设置的
+    /// 音量响一大截，真机上表现为「一进轻量模式声音突然变大」）
+    Play(Vec<MusicInfo>, i64, String, f32),
+    /// 轻量模式下调音量（0–1，和 webview 的 audio.volume 同一量纲）
+    Volume(f32),
     Toggle,
     Next,
     Prev,
@@ -90,6 +94,7 @@ fn run(svc: Arc<Service>, dir: PathBuf, rx: mpsc::Receiver<Cmd>, state: Arc<Mute
         queue: Vec::new(),
         idx: -1,
         quality: "320k".to_string(),
+        volume: 1.0,
         loading: false,
         duration: 0.0,
     };
@@ -98,8 +103,9 @@ fn run(svc: Arc<Service>, dir: PathBuf, rx: mpsc::Receiver<Cmd>, state: Arc<Mute
         // 有命令就执行；没命令也每 250ms 醒一次，把进度刷出去、看有没有播完
         match rx.recv_timeout(TICK) {
             Ok(cmd) => match cmd {
-                Cmd::Play(list, index, quality) => {
+                Cmd::Play(list, index, quality, volume) => {
                     eng.quality = if quality.is_empty() { "320k".to_string() } else { quality };
+                    eng.volume = volume.clamp(0.0, 1.0);
                     eng.queue = list;
                     *queue.lock().unwrap() = eng.queue.clone();
                     {
@@ -111,6 +117,12 @@ fn run(svc: Arc<Service>, dir: PathBuf, rx: mpsc::Receiver<Cmd>, state: Arc<Mute
                     eng.idx = if eng.queue.is_empty() { -1 } else { index.max(0) };
                     if let Err(e) = eng.play_index(eng.idx) {
                         state.lock().unwrap().error = e;
+                    }
+                }
+                Cmd::Volume(v) => {
+                    eng.volume = v.clamp(0.0, 1.0);
+                    if let Some(s) = &eng.sink {
+                        s.set_volume(eng.volume);
                     }
                 }
                 Cmd::Toggle => {
@@ -167,6 +179,8 @@ struct Engine {
     queue: Vec<MusicInfo>,
     idx: i64,
     quality: String,
+    /// 0–1，和界面音量滑块同一量纲（Sink 默认 1.0，必须显式同步）
+    volume: f32,
     /// 正在取链/下载：界面据此显示「缓冲中」
     loading: bool,
     /// 当前这首的总时长（解码器报的，秒）
@@ -247,6 +261,7 @@ impl Engine {
             old.stop();
         }
         let sink = Sink::connect_new(out.mixer());
+        sink.set_volume(self.volume);
         sink.append(src);
         self.sink = Some(sink);
         self.idx = i;

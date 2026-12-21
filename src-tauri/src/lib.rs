@@ -133,17 +133,25 @@ fn ensure_main(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .build()
         .map_err(|e| e.to_string())?;
-    let _ = win.show();
-    let _ = win.set_focus();
+    // 不在这里 show：主窗口配置是 visible:false，由前端等首帧配色落定后再露脸，
+    // 否则重建窗口（退出轻量模式）会再走一遍「白一下」的闪屏。
+    let _ = win;
     // 窗口建回来 = 已经不在轻量模式，托盘里那项取消打勾
     refresh_tray_menu(app);
     Ok(())
 }
 
 #[tauri::command]
-fn lite_play(app: tauri::AppHandle, items: Vec<lx_core::MusicInfo>, index: i64, quality: String) -> Result<bool, String> {
-    app.state::<audio::Lite>().send(audio::Cmd::Play(items, index, quality));
+fn lite_play(app: tauri::AppHandle, items: Vec<lx_core::MusicInfo>, index: i64, quality: String, volume: Option<f32>) -> Result<bool, String> {
+    app.state::<audio::Lite>()
+        .send(audio::Cmd::Play(items, index, quality, volume.unwrap_or(1.0)));
     Ok(true)
+}
+
+#[tauri::command]
+fn lite_volume(app: tauri::AppHandle, volume: f32) -> bool {
+    app.state::<audio::Lite>().send(audio::Cmd::Volume(volume));
+    true
 }
 
 #[tauri::command]
@@ -190,11 +198,20 @@ fn lite_queue(app: tauri::AppHandle) -> Vec<lx_core::MusicInfo> {
 /// 用 destroy 而不是 close —— close 会走 CloseRequested，被「最小化到任务栏」拦下来。
 #[tauri::command]
 fn lite_enter(app: tauri::AppHandle) -> Result<bool, String> {
-    if let Some(w) = app.get_webview_window("main") {
-        w.destroy().map_err(|e| e.to_string())?;
-    }
-    // 托盘菜单里的「轻量模式」要跟着打勾 —— 它按「主窗口在不在」判断状态
-    refresh_tray_menu(&app);
+    // 关键：这条 IPC 是 webview 自己发出来的，在它里面同步 destroy 自己，
+    // 响应发不回去、销毁也常常不落地（真机表现：任务管理器里 webview 还在，
+    // 内存没降，声音两路叠加）。所以先返回，再在后台线程里延迟销毁。
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(260));
+        if let Some(w) = handle.get_webview_window("main") {
+            if let Err(e) = w.destroy() {
+                eprintln!("lite destroy: {e}");
+            }
+        }
+        // 托盘菜单里的「轻量模式」要跟着打勾 —— 它按「主窗口在不在」判断状态
+        refresh_tray_menu(&handle);
+    });
     Ok(true)
 }
 
@@ -808,6 +825,7 @@ pub fn run() {
             taskbar_sync,
             tray_playlists,
             lite_play,
+            lite_volume,
             lite_toggle,
             lite_next,
             lite_prev,

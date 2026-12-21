@@ -185,20 +185,43 @@ function clearWaves() {
   waves = []
 }
 
-/** shift = 列表这一步整体上移/下移了多少；每行先反向偏这么多，再弹回去。 */
+/**
+ * shift = 列表这一步整体上移/下移了多少；每行先反向偏这么多，再弹回去。
+ *
+ * 覆盖范围与延迟基准都照 CY（karaoke_lyrics_view.dart:585-620 +
+ * lyric_line.dart:96-113）：
+ *  - 不是「当前行上下各几行」，而是**可视区里的每一行**，否则视口边缘会有一行
+ *    不带反向偏移直接跳到新位置 —— 那一下就是肉眼看到的「闪」；
+ *  - 延迟基准是 `_firstVisibleLyricIndex()`（首个可见行），不是 activeIndex；
+ *  - 位移小于 0.5px 直接归零（CY 的 `start.abs() < 0.5` 分支）。
+ */
 function startStagger(shift: number) {
   clearWaves()
   const abs = Math.abs(shift)
-  if (abs < 1 || abs > 400) return
+  if (abs < 0.5 || abs > 400) return
   const els = lineEls.value
-  const first = Math.max(0, idx.value - 2)
-  const last = Math.min(els.length - 1, idx.value + 9)
-  for (let k = first; k <= last; k++) {
+  const topsArr = tops.value
+  const H = height.value || 600
+  const anchorY = shownY // 跳之前的落点
+  // 首个可见行：跳之后落在视口里的第一行（含顶部略微露出的一行）
+  let visibleStart = -1
+  for (let k = 0; k < els.length; k++) {
+    const y = (topsArr[k] ?? 0) + baseY.value
+    if (y > -H * 0.25 && y < H) {
+      visibleStart = k
+      break
+    }
+  }
+  if (visibleStart < 0) visibleStart = Math.max(0, idx.value - 2)
+  for (let k = 0; k < els.length; k++) {
     const el = els[k]
     if (!el) continue
+    // 略超出视口一屏的行也带上：拖动/高亮时边缘不会露馅
+    const y = (topsArr[k] ?? 0) + anchorY
+    if (y < -H || y > H * 2) continue
     let delay = 0
     let step = STAG_DELAY0
-    for (let d = Math.abs(k - first); d > 0; d--) {
+    for (let d = Math.abs(k - visibleStart); d > 0; d--) {
       delay += step
       step /= STAG_DECAY
     }
@@ -271,7 +294,7 @@ function tick() {
 
   // 列表直接落位（CY 的 jumpTo），位移手感全交给每行的 stagger 波浪
   const target = baseY.value - (manual.value ? manualOffset.value : 0)
-  if (!Number.isNaN(shownY) && Math.abs(target - shownY) > 0.75 && !manual.value) {
+  if (!Number.isNaN(shownY) && Math.abs(target - shownY) > 0.5 && !manual.value) {
     startStagger(shownY - target)
   }
   shownY = target
@@ -456,8 +479,11 @@ const rootStyle = computed(() => {
 .w {
   display: inline-block;
   white-space: pre;
-  /* --ph: 0 = 已唱完（回位、全亮）；1 = 还没唱到（下沉 0.1em、暗） */
-  --ph: 0;
+  /* --ph: 0 = 已唱完（回位、全亮）；1 = 还没唱到（下沉 0.1em、暗）。
+     默认必须是 1：新行切进来的第一帧，span 才刚挂进 DOM、paintWave 还没写值，
+     如果默认是 0 就会先整行「全亮 + 回位」闪一帧，下一帧才变暗下沉 ——
+     真机上换行那一下的「闪」就是它。 */
+  --ph: 1;
   color: color-mix(in srgb, var(--hl) calc((1 - var(--ph)) * 100%), var(--dim));
   transform: translateY(calc(var(--ph) * 0.1em));
   will-change: transform;

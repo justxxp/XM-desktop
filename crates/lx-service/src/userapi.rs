@@ -9,7 +9,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use lx_core::{anyhow, bail, MusicInfo, Result};
 use lx_userapi::{parse_script_info, InitInfo, LogLine, ScriptMeta, UpdateAlert, UserApiRuntime};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -48,6 +48,10 @@ pub struct UserApiStatus {
     pub status: String,
     pub message: Option<String>,
     pub sources: Option<InitInfo>,
+    /// 所有「已加载」脚本各自的能力表（id → init）。status.sources 只有首选那个，
+    /// 设置页要能逐行点开看每个源支持哪些平台/音质，所以这里给全量。
+    #[serde(default)]
+    pub all_sources: BTreeMap<String, InitInfo>,
     pub alert: Option<UpdateAlert>,
     pub logs: Vec<LogLine>,
     #[serde(default)]
@@ -422,7 +426,10 @@ impl UserApis {
     pub fn status(&self) -> UserApiStatus {
         let mut s = self.status.lock().unwrap().clone();
         s.scripts = self.script_snapshot();
-        let runtimes: Vec<Arc<UserApiRuntime>> = self.runtimes.lock().unwrap().values().cloned().collect();
+        let guard = self.runtimes.lock().unwrap();
+        s.all_sources = guard.iter().map(|(id, rt)| (id.clone(), rt.init.clone())).collect();
+        let runtimes: Vec<Arc<UserApiRuntime>> = guard.values().cloned().collect();
+        drop(guard);
         if let Some(rt) = self.active() {
             s.alert = rt.update_alert();
         }

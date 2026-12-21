@@ -221,8 +221,9 @@ export const api = {
     uiCall<boolean>('tray_playlists', { items, quality }),
 
   // ---- 轻量模式的 Rust 播放后端 ----
-  litePlay: (items: unknown[], index: number, quality: string) =>
-    uiCall<boolean>('lite_play', { items, index, quality }),
+  litePlay: (items: unknown[], index: number, quality: string, volume: number) =>
+    uiCall<boolean>('lite_play', { items, index, quality, volume }),
+  liteVolume: (volume: number) => uiCall<boolean>('lite_volume', { volume }),
   liteToggle: () => uiCall<boolean>('lite_toggle'),
   liteNext: () => uiCall<boolean>('lite_next'),
   litePrev: () => uiCall<boolean>('lite_prev'),

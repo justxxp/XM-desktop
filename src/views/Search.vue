@@ -279,7 +279,10 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
       <template v-else-if="cat === 'songs'">
         <SongTable v-if="songs.length" :songs="songs" show-source />
         <div v-else-if="loading" class="rows"><div v-for="i in 6" :key="i" class="skeleton row" /></div>
-        <div v-else class="empty"><b>没有结果</b>换个关键词或换个平台试试。</div>
+        <div v-else class="empty">
+          <b>{{ error ? '搜索出错了' : '没有结果' }}</b>
+          {{ error ? `${onlySource ? SOURCE_NAMES[onlySource] + '：' : ''}${error}` : '换个关键词或换个平台试试。' }}
+        </div>
       </template>
 
       <!-- 艺人 -->
@@ -374,12 +377,15 @@ const go = (t: string) => router.push({ path: '/search', query: { q: t } })
           <button class="chip ghost" @click="settings.searchHistory = []">清除</button>
         </div>
       </div>
+      <!-- 没有任何平台返回热搜时整块不出现（别留一个空标题） -->
+      <template v-if="hot.length">
       <h2 class="section-title">热门搜索</h2>
       <div class="hot">
         <button v-for="(t, i) in hot.slice(0, 30)" :key="t" class="hot-item" @click="go(t)">
           <span class="rank" :class="{ top: i < 3 }">{{ i + 1 }}</span><span class="ellipsis">{{ t }}</span>
         </button>
       </div>
+      </template>
       <div ref="sentinel" />
     </template>
   </div>

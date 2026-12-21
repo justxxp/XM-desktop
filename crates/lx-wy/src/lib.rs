@@ -159,38 +159,41 @@ async fn song_details(ids: &[String]) -> Result<Vec<MusicInfo>> {
 // ---------------------------------------------------------------- search
 
 /// Song search. `page` starts at 1.
+///
+/// 走明文 `cloudsearch/pc`（和下面的 catalogue 搜索同一个接口，type=1 是歌曲）。
+/// 之前那条 `eapi` 的 `/api/search/song/list/page` 在真机上直接报错（加密参数
+/// 随客户端版本变），而这个明文接口实测可用、字段也没差。
 pub async fn search(keyword: &str, page: u32, limit: u32) -> Result<SearchResult> {
     let page = page.max(1);
     let limit = if limit == 0 { SEARCH_PAGE_MAX } else { limit.min(SEARCH_PAGE_MAX) };
-    let data = json!({
-        "keyword": keyword,
-        "needCorrect": "1",
-        "channel": "typing",
-        "offset": limit * (page - 1),
-        "scene": "normal",
-        "total": page == 1,
-        "limit": limit,
-    });
+    let url = format!(
+        "https://music.163.com/api/cloudsearch/pc?s={}&type=1&limit={limit}&offset={}",
+        lx_core::urlencoding::encode(keyword),
+        (page - 1) * limit,
+    );
     let body = retry(3, || async {
-        let b = ok_body(eapi_post(EAPI_BATCH, "/api/search/song/list/page", &data, None).await?, "search")?;
-        if !b["data"].is_object() {
-            bail!("wy search: no data");
+        let b = get_json(&url, &[("Referer", "https://music.163.com/"), ("Cookie", "appver=2.0.2")]).await?;
+        let code = b.get("code").and_then(Value::as_i64).unwrap_or(0);
+        if code != 200 {
+            let msg = b.s("message");
+            if code == -462 || code == -460 {
+                bail!("网易云风控（{code}），等一会儿再试");
+            }
+            bail!("wy search: code {code}{}", if msg.is_empty() { String::new() } else { format!(": {msg}") });
         }
         Ok(b)
     })
     .await?;
-    let list: Vec<MusicInfo> = body["data"]["resources"]
+    let result = &body["result"];
+    let list: Vec<MusicInfo> = result["songs"]
         .as_array()
         .map(|a| {
             a.iter()
-                .filter_map(|r| {
-                    let song = &r["baseInfo"]["simpleSongData"];
-                    to_music_info(song, song.get("privilege").filter(|p| p.is_object()))
-                })
+                .filter_map(|s| to_music_info(s, s.get("privilege").filter(|p| p.is_object())))
                 .collect()
         })
         .unwrap_or_default();
-    let total = body["data"].u("totalCount");
+    let total = result.u("songCount");
     Ok(SearchResult { list, all_page: total.div_ceil(limit as u64) as u32, total, limit, source: SOURCE.into() })
 }
 
@@ -295,9 +298,18 @@ pub async fn tip_search(keyword: &str) -> Result<Vec<String>> {
 }
 
 /// Hot search keywords.
+///
+/// 同上是明文接口：`/api/search/chart/detail?id=HOT_SEARCH_SONG#@#`（实测 200，
+/// 返回 data.itemList[].searchWord）。eapi 那条在真机上拿不到数据，热门区就一片空。
 pub async fn hot_search() -> Result<Vec<String>> {
+    let url = "https://music.163.com/api/search/chart/detail?id=HOT_SEARCH_SONG%23%40%23";
     let body = retry(3, || async {
-        ok_body(eapi_post(EAPI_BATCH, "/api/search/chart/detail", &json!({ "id": "HOT_SEARCH_SONG#@#" }), None).await?, "hot search")
+        let b = get_json(url, &[("Referer", "https://music.163.com/"), ("Cookie", "appver=2.0.2")]).await?;
+        let code = b.get("code").and_then(Value::as_i64).unwrap_or(0);
+        if code != 200 {
+            bail!("wy hot search: code {code}");
+        }
+        Ok(b)
     })
     .await?;
     Ok(body["data"]["itemList"]
@@ -309,16 +321,35 @@ pub async fn hot_search() -> Result<Vec<String>> {
 // ---------------------------------------------------------------- lyric / pic
 
 /// Lyrics for a song from this platform.
+///
+/// `lv`/`yv` must be `-1`, not `0`: with `0` the API answers the newer JSON
+/// rich-text body and leaves `yrc` empty, so the per-word lyric (YRC) never
+/// arrives. `-1` returns plain LRC plus the timed YRC lines — the same source
+/// QueMusic reads, with no user api script in the path.
 pub async fn lyric(info: &MusicInfo) -> Result<LyricInfo> {
     let id = &info.meta.song_id;
-    let data = json!({ "id": id, "cp": false, "tv": 0, "lv": 0, "rv": 0, "kv": 0, "yv": 0, "ytv": 0, "yrv": 0 });
-    let body = ok_body(eapi_post(EAPI_LYRIC, "/api/song/lyric/v1", &data, None).await?, "lyric")?;
-    if body["lrc"]["lyric"].as_str().unwrap_or("").is_empty() {
-        bail!("wy lyric: no lyric for {id}");
-    }
+    const FIELDS: &str = "cp=false&lv=-1&tv=-1&rv=-1&kv=-1&yv=-1&ytv=-1&yrv=-1";
+    // Plain endpoint first (verified 200 with yrc); the encrypted eapi path is
+    // kept as a fallback because its key chain has gone stale before.
+    let plain = format!("https://music.163.com/api/song/lyric/v1?id={id}&{FIELDS}");
+    let hdrs = [
+        ("User-Agent", UA_LINUX),
+        ("Referer", "https://music.163.com/"),
+        ("Cookie", "appver=2.0.2"),
+    ];
+    let body = match get_json(&plain, &hdrs).await {
+        Ok(b) if b.u("code") == 200 => b,
+        _ => {
+            let data = json!({
+                "id": id, "cp": false, "lv": -1, "tv": -1, "rv": -1, "kv": -1, "yv": -1, "ytv": -1, "yrv": -1,
+            });
+            ok_body(eapi_post(EAPI_LYRIC, "/api/song/lyric/v1", &data, Some("appver=2.0.2")).await?, "lyric")?
+        }
+    };
     let p = lyric::from_body(&body);
-    if p.lyric.trim().is_empty() {
-        bail!("wy lyric: empty lyric for {id}");
+    // A few songs carry only a per-word lyric and no plain `lrc` body at all.
+    if p.lyric.trim().is_empty() && p.lxlyric.trim().is_empty() {
+        bail!("wy lyric: no lyric for {id}");
     }
     let keep = |s: String| Some(s).filter(|s| lyric::has_text(s));
     Ok(LyricInfo {

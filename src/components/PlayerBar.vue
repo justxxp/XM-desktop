@@ -12,7 +12,6 @@ import { aliasOf } from '../stores/userapi'
 import { openMenu, ui } from '../stores/ui'
 import Cover from './Cover.vue'
 import Icon from './Icon.vue'
-import PlatformIcon from './PlatformIcon.vue'
 import Slider from './Slider.vue'
 
 const scrub = ref<number | null>(null)
@@ -229,6 +228,42 @@ const arc = computed(() => {
 })
 const dash = computed(() => `${arc.value.len} ${arc.value.len}`)
 const offset = computed(() => arc.value.len * (1 - progress.value))
+
+/* 鼠标滑在胶囊上沿 = 弧进度刻度（照 CyShineMusic 的 DesktopCapsuleArcScrubber：
+   一个跟手的圆点 + 该点对应的时间气泡，填充同时变亮）。位置沿弧长参数化，
+   时间用横向比例算 —— 和 .seek 点击后真正跳到的位置是同一个数，不会对不上。 */
+const hoverFrac = ref<number | null>(null)
+const arcLUT = computed(() => {
+  const g = geo.value
+  const pts: { x: number; y: number }[] = []
+  if (!g) return pts
+  const { r, x, y, w2 } = g
+  const right = x + w2
+  const N = 36
+  for (let i = 0; i <= N; i++) {
+    const t = Math.PI + (Math.PI / 2) * (i / N)
+    pts.push({ x: x + r + r * Math.cos(t), y: y + r + r * Math.sin(t) })
+  }
+  for (let i = 1; i < N; i++) pts.push({ x: x + r + ((w2 - 2 * r) * i) / N, y })
+  for (let i = 0; i <= N; i++) {
+    const t = 1.5 * Math.PI + (Math.PI / 2) * (i / N)
+    pts.push({ x: right - r + r * Math.cos(t), y: y + r + r * Math.sin(t) })
+  }
+  return pts
+})
+const hoverHint = computed(() => {
+  const f = hoverFrac.value
+  const pts = arcLUT.value
+  if (f == null || !pts.length) return null
+  const pt = pts[Math.min(pts.length - 1, Math.max(0, Math.round(f * (pts.length - 1))))]
+  return { x: pt.x, y: pt.y, time: player.duration * f }
+})
+function onSeekHover(e: PointerEvent) {
+  if (settings.playerStyle === 'bottom') return
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  if (r.width <= 0) return
+  hoverFrac.value = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
+}
 </script>
 
 <template>
@@ -250,16 +285,23 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
           :stroke-dashoffset="offset"
         />
       </svg>
-      <!-- 贴着上沿的透明拖动带：点胶囊上沿就能跳进度（和环共用同一份时间） -->
-      <Slider
-        class="seek"
-        :value="shownTime"
-        :max="player.duration"
-        :buffered="player.buffered"
-        :thick="2"
-        @input="v => (scrub = v)"
-        @change="v => { seek(v); scrub = null }"
-      />
+      <!-- 贴着上沿的透明拖动带：点胶囊上沿就能跳进度（和环共用同一份时间）；
+           滑过时出圆点 + 时间气泡 -->
+      <div class="seek-wrap" @pointermove="onSeekHover" @pointerleave="hoverFrac = null">
+        <Slider
+          class="seek"
+          :value="shownTime"
+          :max="player.duration"
+          :buffered="player.buffered"
+          :thick="2"
+          @input="v => (scrub = v)"
+          @change="v => { seek(v); scrub = null }"
+        />
+      </div>
+      <div v-if="hoverHint" class="seek-hint" :style="{ left: hoverHint.x + 'px', top: hoverHint.y + 'px' }" aria-hidden="true">
+        <i class="sd" />
+        <span class="st">{{ fmtTime(hoverHint.time) }}</span>
+      </div>
 
     <div class="left">
       <button
@@ -290,26 +332,26 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
         title="喜欢"
         @click="toggleLike(current)"
       >
-        <Icon :name="isLiked(current) ? 'heartFill' : 'heart'" :size="17" />
+        <Icon :name="isLiked(current) ? 'heartFill' : 'heart'" :size="21" />
       </button>
       <span v-if="player.error" class="err ellipsis" :title="player.error">{{ player.error }}</span>
     </div>
 
     <div class="center">
       <button class="ctl small hover-only" :class="{ on: mode !== 'repeatAll' }" :title="MODE_LABEL[mode]" @click="cycleMode">
-        <Icon :name="MODE_ICON[mode]" :size="17" />
+        <Icon :name="MODE_ICON[mode]" :size="21" />
       </button>
-      <button class="ctl" title="上一首" @click="prev"><Icon name="prev" :size="20" /></button>
+      <button class="ctl" title="上一首" @click="prev"><Icon name="prev" :size="22" /></button>
       <button class="ctl play" :title="player.playing ? '暂停' : '播放'" @click="toggle">
-        <Icon :name="player.playing ? 'pause' : 'play'" :size="22" />
+        <Icon :name="player.playing ? 'pause' : 'play'" :size="26" />
       </button>
-      <button class="ctl" title="下一首" @click="next()"><Icon name="next" :size="20" /></button>
+      <button class="ctl" title="下一首" @click="next()"><Icon name="next" :size="22" /></button>
     </div>
 
     <div class="right">
       <!-- 平台徽标：只认「这首歌是从哪个平台取的」，纯标识，不可点 -->
       <span v-if="current && badgeWho" class="badge src hover-only" :title="platformBadgeTitle">
-        <PlatformIcon :source="current.source as string" :size="14" />
+        {{ platformName }}
       </span>
       <!-- 音源 + 音质徽标：「洛雪·无损」，点它换音质重取链 -->
       <button
@@ -322,7 +364,7 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
       </button>
       <div class="vol" @mouseenter="volIn" @mouseleave="volOut">
         <button class="ic volbtn hover-only" :class="{ on: volOpen }" @click="toggleMute" @wheel.prevent="volWheel">
-          <Icon :name="volIcon" :size="17" />
+          <Icon :name="volIcon" :size="19" />
         </button>
         <Transition name="vpop">
           <div v-if="volOpen" class="volcard" @mouseenter="volIn" @mouseleave="volOut">
@@ -353,7 +395,7 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
         title="播放列表"
         @click.stop="ui.queueOpen = !ui.queueOpen"
       >
-        <Icon name="queue" :size="18" />
+        <Icon name="queue" :size="22" />
       </button>
       <!-- 进度时间：胶囊最右，唯一常显的一项（进度本身画在胶囊上半圈的描边上） -->
       <div class="prog" :title="`${fmtTime(shownTime)} / ${fmtTime(player.duration)}`">
@@ -389,7 +431,7 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   padding: 0;
 }
 .dock.flat .pill {
-  height: 76px;
+  height: 82px;
   max-width: none;
   /* 贴底条必须通栏：内容区现在是全高的，条只要缺一角就会有内容从边上漏出来 */
   width: 100%;
@@ -418,20 +460,20 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   height: 10px;
 }
 .dock.flat .art {
-  width: 48px;
-  height: 48px;
+  width: 54px;
+  height: 54px;
   border-radius: 10px;
 }
 .dock.flat .art :deep(.cover) {
-  width: 48px;
-  height: 48px;
+  width: 54px;
+  height: 54px;
   border-radius: 10px;
 }
 .pill {
   position: relative;
   /* CY 的浮动胶囊是 64、封面 48（_kCapsuleHeight / _kCapsuleCoverSize）；
-     这边封面是 44，等比往上提一档到 70 / 50，视觉厚度才对得上。 */
-  height: 70px;
+     这边封面是 54，等比推到 82 才是同一档厚度（用户两次嫌 70 不够高）。 */
+  height: 82px;
   max-width: 1400px;
   margin: 0 auto;
   display: grid;
@@ -475,7 +517,17 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   stroke: var(--accent);
   transition: stroke-dashoffset 0.26s var(--ease-spring);
 }
-/* 命中区：透明的滑杆铺在胶囊上沿，拖动位置和环的起点一致 */
+/* 命中区：透明的滑杆铺在胶囊上沿，拖动位置和环的起点一致。
+   外面再包一层 18px 的捕获带，鼠标进来才够得着（12px 太窄、容易滑过去） */
+.seek-wrap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 18px;
+  z-index: 4;
+  cursor: pointer;
+}
 .seek {
   position: absolute;
   top: 0;
@@ -485,6 +537,41 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   padding: 0;
   opacity: 0;
 }
+/* hover 刻度：7px 圆点 + 上方的黑色时间气泡（尺寸照 CY 的 7/11/7） */
+.seek-hint {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.seek-hint .sd {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.seek-hint .st {
+  position: absolute;
+  left: 50%;
+  bottom: 13px;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.15;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 有刻度的瞬间进度填充提亮（CY：0.65 → 0.92） */
+.pill:hover .ring-fill {
+  stroke: color-mix(in srgb, var(--accent) 92%, #000);
+}
 .left {
   display: flex;
   align-items: center;
@@ -493,8 +580,8 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 }
 .art {
   position: relative;
-  width: 50px;
-  height: 50px;
+  width: 54px;
+  height: 54px;
   flex: none;
   border-radius: 50%;
   overflow: hidden;
@@ -502,8 +589,8 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   box-shadow: var(--shadow-art);
 }
 .art :deep(.cover) {
-  width: 50px;
-  height: 50px;
+  width: 54px;
+  height: 54px;
   border-radius: 50%;
 }
 .art-idle {
@@ -568,7 +655,7 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   width: 46px;
   height: 36px;
   border-radius: 9px;
-  background: var(--fill);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-2);
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -587,12 +674,14 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 }
 /* 音源 + 音质合成的小胶囊：图标 +「洛雪·无损」 */
 .badge.src {
-  /* 只有一枚图标，靠底色和内描边撑成一个独立的小胶囊。
+  /* 平台名文字徽标（和搜索结果行尾那个 .src 一个路数，只是这里稍大一档）。
      它只是标识，不参与点击 —— 所以没有 pointer，也不做悬停变色 */
-  padding: 0 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
   cursor: default;
-  background: var(--fill-strong);
-  box-shadow: inset 0 0 0 1px var(--card-border);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  box-shadow: none;
 }
 .badge.q {
   /* 两个徽标各自独立：不再负 margin 贴在一起 */
@@ -601,7 +690,7 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 /* 平台徽标只是标识：鼠标压上去不变色（.badge:hover 的通用规则在这要压回去），
    但 title 还在，悬停仍然看得到这歌是从哪个平台取出来的 */
 .badge.src:hover {
-  background: var(--fill-strong);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-2);
 }
 .badge {
@@ -613,7 +702,9 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   padding: 0 8px 0 6px;
   border: 0;
   border-radius: 8px;
-  background: var(--fill);
+  /* 徽标底一律「前景色 7%」，不掺主题色 —— CY 的胶囊里根本没有带色底的标签，
+     深色下 --fill-strong + 白描边会亮成一块白，看着像强调了某个平台 */
+  background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-2);
   font-size: 11px;
   font-weight: 650;
@@ -622,7 +713,7 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   white-space: nowrap;
 }
 .badge:hover {
-  background: var(--hover);
+  background: color-mix(in srgb, var(--text) 13%, transparent);
   color: var(--text);
 }
 .badge .btxt {
@@ -642,7 +733,7 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   padding: 0 7px;
   border: 0;
   border-radius: 7px;
-  background: var(--fill);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-2);
   font-size: 10px;
   font-weight: 700;
@@ -651,7 +742,7 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   transition: background 0.15s, color 0.15s;
 }
 .via:hover {
-  background: var(--hover);
+  background: color-mix(in srgb, var(--text) 13%, transparent);
   color: var(--text);
 }
 .center {
@@ -661,22 +752,24 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   justify-self: center;
 }
 .ctl {
-  width: 34px;
-  height: 34px;
+  /* CY 的胶囊按钮是 40×40 / 圆角 12（desktop_capsule_controls.dart:8-10），
+     原来 34 的框配 20 的图标在 70 高的胶囊里显得抠抠缩缩 */
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
-  border-radius: 12px;
+  border-radius: 13px;
   color: var(--text);
   transition: background 0.15s, color 0.15s, transform 0.15s var(--ease-spring);
 }
 .ctl:hover {
-  background: var(--fill);
+  background: var(--hover);
 }
 .ctl:active {
   transform: scale(0.95);
 }
 .ctl.small {
-  width: 32px;
+  width: 38px;
   color: var(--text-2);
 }
 .ctl.small.on {
@@ -687,15 +780,18 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 }
 /* 播放键：CY 的 44 方形圆角按钮（kDesktopCapsulePlayButtonExtent/Radius） */
 .ctl.play {
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   margin: 0 2px;
   border-radius: 12px;
-  background: var(--fill);
+  /* 浅色胶囊是近白面板，纯 --fill 的播放键会「消失」；压 5% 前景色让它高一级 */
+  background: color-mix(in srgb, var(--text) 5%, var(--fill));
   color: var(--text);
 }
 .ctl.play:hover {
-  background: var(--fill-strong);
+  /* CY 的悬停是 InkWell 叠一层前景色（0.04~0.07）；这里压在自身底色上叠 9% 前景，
+     浅色变深一档、深色变亮一档，两套主题都自洽，不会像 --fill-strong 那样整块跳色 */
+  background: color-mix(in srgb, var(--text) 11%, var(--fill));
 }
 .right {
   display: flex;
@@ -711,7 +807,7 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   font-variant-numeric: tabular-nums;
 }
 .ptime {
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1;
   color: var(--text-2);
   white-space: nowrap;

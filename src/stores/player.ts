@@ -516,7 +516,8 @@ export async function handOffToLite(quality: string) {
   const pos = player.time
   const index = player.index
   audio.pause()
-  await api.litePlay(player.queue, index, quality)
+  // 音量一起交过去：rodio 的 Sink 默认 1.0，不带的话一进轻量模式就比界面里响一大截
+  await api.litePlay(player.queue, index, quality, settings.volume)
   if (pos > 0.5) await api.liteSeek(pos).catch(() => false)
   return true
 }
