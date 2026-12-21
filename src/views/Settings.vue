@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { emit } from '@tauri-apps/api/event'
 import { api, isWebUrl, openExternal } from '../lib/api'
@@ -344,6 +344,29 @@ async function clearCache() {
   await refreshCache()
   toast('已清除音频缓存')
 }
+// 设置页被 <KeepAlive> 缓存，切回来不会重新 mount：不刷新就永远停在启动那一刻，
+// 成功率胶囊看不见、缓存数也不动。切回即拉一次。
+let beat: ReturnType<typeof setInterval> | undefined
+function stopBeat() {
+  if (beat) clearInterval(beat)
+  beat = undefined
+}
+// 停在「自定义源」这一节不动时也要能看到刚播完那几首的变化；8s 一次，只读内存，代价可忽略。
+function startBeat() {
+  stopBeat()
+  if (tab.value !== 'source') return
+  void refreshUserApi()
+  beat = setInterval(() => void refreshUserApi(), 8000)
+}
+onActivated(() => {
+  void refreshUserApi()
+  void refreshCache()
+  startBeat()
+})
+onDeactivated(stopBeat)
+onUnmounted(stopBeat)
+watch(tab, startBeat)
+
 onMounted(() => {
   void refreshUserApi()
   void refreshCache()
