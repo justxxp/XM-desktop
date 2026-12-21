@@ -123,31 +123,15 @@ function more(e: MouseEvent) {
   if (current.value) songMenu(e, [current.value], { router })
 }
 
-/* 封面的三种点击：单击/右键出歌单菜单，双击才打开播放页。
-   单击要等 220ms 再决定是不是双击 —— 否则双击会先弹一次菜单。 */
-let artTimer: number | null = null
-function artMenu(x: number, y: number) {
+/* 封面：左键直接进播放页（不放菜单，避免延迟），右键在鼠标位置出歌单菜单 */
+function openPlaying() {
   if (!current.value) return
-  more({ clientX: x, clientY: y } as MouseEvent)
-}
-function onArtClick(e: MouseEvent) {
-  if (!current.value) return
-  if (artTimer) return
-  const { clientX: x, clientY: y } = e
-  artTimer = window.setTimeout(() => {
-    artTimer = null
-    artMenu(x, y)
-  }, 220)
-}
-function onArtDbl() {
-  if (artTimer) {
-    clearTimeout(artTimer)
-    artTimer = null
-  }
   ui.nowPlaying = true
 }
+/* 必须把真事件传下去：songMenu → openMenu 里要调 e.preventDefault()，
+   早先拆成 {clientX, clientY} 的假对象，右键就直接抛 TypeError 了。 */
 function onArtMenu(e: MouseEvent) {
-  artMenu(e.clientX, e.clientY)
+  more(e)
 }
 
 
@@ -245,9 +229,8 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
     <div class="left">
       <button
         class="art"
-        :title="current ? '单击出菜单 · 右键同 · 双击打开播放页' : ''"
-        @click="onArtClick"
-        @dblclick="onArtDbl"
+        :title="current ? '单击打开播放页 · 右键更多' : ''"
+        @click="openPlaying"
         @contextmenu.prevent="onArtMenu"
       >
         <template v-if="current">
