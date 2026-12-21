@@ -25,17 +25,33 @@ struct TrayEntry {
 
 /// 托盘「播放列表」子菜单的数据源。轻量模式把主窗口销毁后，这里就是唯一的
 /// 歌单图鉴：点菜单项直接从 `songs` 里取队列开播。
-#[derive(Default)]
 struct TrayStore {
     lists: std::sync::Mutex<Vec<(String, String)>>,
     songs: std::sync::Mutex<std::collections::HashMap<String, Vec<lx_core::MusicInfo>>>,
     /// 轻量模式的取链音质（跟着播放设置走，前端推过来）
     quality: std::sync::Mutex<String>,
+    /// 轻量模式的音量（同源播放设置；不跟着推的话托盘点歌单开播会跳回 1.0）
+    volume: std::sync::Mutex<f32>,
+}
+
+impl Default for TrayStore {
+    fn default() -> Self {
+        Self {
+            lists: Default::default(),
+            songs: Default::default(),
+            quality: Default::default(),
+            // 音量默认 1.0，不能吃 f32 的 0.0 —— 前端还没推过就点托盘歌单会静音
+            volume: std::sync::Mutex::new(1.0),
+        }
+    }
 }
 
 impl TrayStore {
     fn lists(&self) -> Vec<(String, String)> {
         self.lists.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+    fn volume(&self) -> f32 {
+        self.volume.lock().map(|v| *v).unwrap_or(1.0)
     }
     fn songs_of(&self, id: &str) -> Vec<lx_core::MusicInfo> {
         self.songs.lock().ok().and_then(|m| m.get(id).cloned()).unwrap_or_default()
@@ -91,7 +107,12 @@ fn refresh_tray_menu(app: &tauri::AppHandle) {
 
 /// 前端推歌单清单（含歌曲内容）：轻量模式下没有 webview 可查，只能靠这份。
 #[tauri::command]
-fn tray_playlists(app: tauri::AppHandle, items: Vec<TrayEntry>, quality: Option<String>) -> Result<(), String> {
+fn tray_playlists(
+    app: tauri::AppHandle,
+    items: Vec<TrayEntry>,
+    quality: Option<String>,
+    volume: Option<f32>,
+) -> Result<(), String> {
     let store = app.state::<TrayStore>();
     let mut lists = Vec::with_capacity(items.len());
     let mut songs = std::collections::HashMap::new();
@@ -105,6 +126,9 @@ fn tray_playlists(app: tauri::AppHandle, items: Vec<TrayEntry>, quality: Option<
         if !q.trim().is_empty() {
             *store.quality.lock().unwrap() = q.trim().to_string();
         }
+    }
+    if let Some(v) = volume {
+        *store.volume.lock().unwrap() = v.clamp(0.0, 1.0);
     }
     refresh_tray_menu(&app);
     Ok(())
@@ -775,7 +799,7 @@ pub fn run() {
                                 let songs = store.songs_of(id);
                                 if !songs.is_empty() {
                                     app.state::<audio::Lite>()
-                                        .send(audio::Cmd::Play(songs, 0, store.quality()));
+                                        .send(audio::Cmd::Play(songs, 0, store.quality(), store.volume()));
                                 }
                             }
                         }

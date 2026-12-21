@@ -217,8 +217,8 @@ export const api = {
    * 把歌单清单推给托盘右键菜单。轻量模式下主窗口已经销毁、前端查不到任何东西，
    * 所以每个歌单的歌曲也一起带上，托盘点菜单项可以直接开播。
    */
-  trayPlaylists: (items: { id: string; name: string; songs: unknown[] }[], quality: string) =>
-    uiCall<boolean>('tray_playlists', { items, quality }),
+  trayPlaylists: (items: { id: string; name: string; songs: unknown[] }[], quality: string, volume: number) =>
+    uiCall<boolean>('tray_playlists', { items, quality, volume }),
 
   // ---- 轻量模式的 Rust 播放后端 ----
   litePlay: (items: unknown[], index: number, quality: string, volume: number) =>

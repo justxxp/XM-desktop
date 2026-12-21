@@ -32,7 +32,7 @@ const pushTray = debounce(() => {
   for (const l of library.playlists) {
     items.push({ id: l.id, name: l.name || '未命名歌单', songs: l.list })
   }
-  api.trayPlaylists(items, settings.quality).catch(() => {})
+  api.trayPlaylists(items, settings.quality, settings.volume).catch(() => {})
 }, 1200)
 watch(library, pushTray, { deep: true })
 
