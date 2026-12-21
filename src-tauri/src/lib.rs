@@ -331,6 +331,24 @@ fn lite_exit(app: tauri::AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
+/// 把主窗口从任何状态拉回前台：隐藏、最小化、被别的窗口压住。
+///
+/// 这两步缺一不可 —— 只 `show()` 不 `unminimize()`，最小化的窗口永远停在任务栏；
+/// 只 `unminimize()` 不 `show()`，`visible:false` 起出来的窗口还是隐身。
+/// 从桌面快捷方式第二次启动（single_instance 回调）走的就是这里。
+fn restore_main(w: &tauri::WebviewWindow) {
+    let _ = w.unminimize();
+    let _ = w.show();
+    // Windows 的前台锁定：进程没有前台权限时 set_focus 只会让任务栏闪一下。
+    // 临时置顶再取消是唯一稳定的绕法。
+    #[cfg(target_os = "windows")]
+    {
+        let _ = w.set_always_on_top(true);
+        let _ = w.set_always_on_top(false);
+    }
+    let _ = w.set_focus();
+}
+
 fn show_main(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
     {
@@ -353,10 +371,7 @@ fn show_main(app: &tauri::AppHandle) {
             let hh = h.clone();
             let _ = h.run_on_main_thread(move || {
                 if let Some(w) = hh.get_webview_window("main") {
-                    if !w.is_visible().unwrap_or(true) {
-                        let _ = w.show();
-                    }
-                    let _ = w.set_focus();
+                    restore_main(&w);
                     refresh_tray_menu(&hh);
                 }
             });
@@ -364,9 +379,7 @@ fn show_main(app: &tauri::AppHandle) {
         return;
     }
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
+        restore_main(&w);
     }
 }
 
@@ -733,6 +746,15 @@ pub fn run() {
             // 所以整段丢回 run_on_main_thread（轻量模式里窗口是没的，见 show_main）
             let h = app.clone();
             let _ = app.run_on_main_thread(move || show_main(&h));
+            // 有些机器上第一次 restore 会被 Windows 的前台锁定吃掉（窗口只在任务栏闪一下，
+            // 表现就是「点了快捷方式，主窗口没出来，只有任务栏」）。600ms 后补一次，
+            // 这一次窗口已经存在、状态也还原过了，通常就顶上来了。
+            let h2 = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                let hh = h2.clone();
+                let _ = h2.run_on_main_thread(move || show_main(&hh));
+            });
         }))
         .plugin(thumbar_init())
         // lximg://localhost/?u=<cover url>[&s=<source>&px=<size>]  — covers through the Rust cache, with CORS so
@@ -851,10 +873,13 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(3));
                     let hh = h.clone();
                     let _ = h.run_on_main_thread(move || {
+                        // 启动后 3 秒这个窗口还没露脸（隐藏或最小化在任务栏），
+                        // 直接拉前台。只跑这一次，不影响用户之后主动最小化。
                         if let Some(w) = hh.get_webview_window("main") {
-                            if !w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false) {
-                                let _ = w.show();
-                                let _ = w.set_focus();
+                            let hidden = !w.is_visible().unwrap_or(true);
+                            let minned = w.is_minimized().unwrap_or(false);
+                            if hidden || minned {
+                                restore_main(&w);
                                 refresh_tray_menu(&hh);
                             }
                         }

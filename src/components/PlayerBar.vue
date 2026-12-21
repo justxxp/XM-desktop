@@ -230,9 +230,10 @@ const progress = computed(() => {
   if (!d) return 0
   return Math.min(1, Math.max(0, shownTime.value / d))
 })
-/* 只走胶囊上半圈（照 CyShineMusic 的 desktop_capsule_progress_arc.dart：左右两个圆弧中心之间）：
-   起点在左侧中点（9 点方向），沿顶边走到右侧中点（3 点方向）算满进度，不进下半圈。 */
-const arc = computed(() => {
+/* 底轨（track）：胶囊上半圈的整条轮廓 —— 左侧中点（9 点）绕上来、过顶边、绕到右侧中点
+   （3 点），和 CY 的 desktop_capsule_progress_arc.dart 一致，不进下半圈。
+   注意这只是**底轨**，填色走下面 arcFill 的顶部直线段。 */
+const arcTrack = computed(() => {
   const g = geo.value
   if (!g) return { d: '', len: 0 }
   const r = g.r
@@ -244,77 +245,56 @@ const arc = computed(() => {
     len: Math.PI * r + Math.max(0, g.w2 - 2 * r),
   }
 })
-const dash = computed(() => `${arc.value.len} ${arc.value.len}`)
-const offset = computed(() => arc.value.len * (1 - progress.value))
+/* 填色只填顶部直线：和 lineFraction / linePoint 用同一段几何，
+   不然会出现「鼠标在直线上，进度环却按弧长比例跑到别处」。 */
+const arcFill = computed(() => {
+  const g = geo.value
+  if (!g) return { d: '', len: 0 }
+  const m = lineMetrics(g.w, g.h)
+  return { d: `M ${m.x0} ${m.y} L ${m.x1} ${m.y}`, len: Math.max(1, m.straight) }
+})
+const dash = computed(() => `${arcFill.value.len} ${arcFill.value.len}`)
+const offset = computed(() => arcFill.value.len * (1 - progress.value))
 
-/* —— 弧进度刻度：逐条移植 CyShineMusic 的 DesktopCapsuleArcScrubber ——
-   源码 lib/features/shell/widgets/desktop_capsule_progress_arc.dart
-   ① 命中区是**贴着上沿的一条弧带**，不是整块胶囊：直段 = 上沿往下 10px（外扩 8px），
-      两端 = 到圆心的距离落在 [r-9, r+8] 的环带，且不超过中线下方 6px
-      （_isPointOnCapsuleArcHitBand / _kArcTopInnerSlop / _kArcCurveInnerSlop / _kArcEndYSlop）；
-   ② 百分比按**弧长**解析求解（_capsuleArcFractionForPoint）：圆角段用 atan2 反解角度，
-      不是把 x 直接线性映射，所以「环的描边、圆点、气泡、点下去的落点」永远同一个数；
-   ③ 圆点和气泡画在**弧上的那个点**（_capsuleArcPoint），不是鼠标正下方；
-   ④ 点击与拖动共用这套 fraction。 */
+/* —— 进度拖拽几何 ——
+   曾经逐条移植过 CY 的 DesktopCapsuleArcScrubber（命中带 = 弧带、fraction = 弧长反解、
+   气泡画在弧点）。真机上圆角段始终贴不住弧，已按用户要求退化为「只在顶部直线」：
+   几何见下面的 lineMetrics / lineFraction / linePoint / onLineBand。 */
 const CAP_INSET = stroke // _kArcInset
 const CAP_OUTER = 8 // 命中带外扩，CY 取 max(outerHitMargin, 8)
 const CAP_TOP_IN = 10 // 直段内侧
-const CAP_CURVE_IN = 9 // 圆角内侧
-const CAP_END_Y = 6 // 圆角段只认到中线下方 6px
 
 type Pt = { x: number; y: number }
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
-function arcMetrics(w: number, h: number) {
+
+/* —— 顶部直线段进度 ——
+   原先照 CY 做的是「沿胶囊上半圈按弧长换算」：圆角段用 atan2 反解角度，直段用 x 线性。
+   真机上两端一直贴不住：手一偏 dy 就翻号，圆角段和直段的斜率不连续，拖到两头气泡
+   会从弧顶飞出去。这里按用户的意思退一步 —— **只在胶囊最上面那条直线上做进度**，
+   左右两个圆角既不参与映射、也不响应按下。代价是圆角的底轨不再填色，
+   换来的是「鼠标指哪儿，进度就到哪儿」。 */
+function lineMetrics(w: number, h: number) {
   const r = h / 2 - CAP_INSET
-  const cxL = CAP_INSET + r
-  const cxR = Math.max(cxL, w - CAP_INSET - r)
-  const cy = h / 2
-  const arcLen = (Math.PI / 2) * r
-  const straight = Math.max(0, cxR - cxL)
-  return { r, cxL, cxR, cy, arcLen, straight, total: arcLen * 2 + straight }
+  const x0 = CAP_INSET + r // 直线左端
+  const x1 = Math.max(x0, w - CAP_INSET - r) // 直线右端
+  const y = CAP_INSET // 直线所在的 y（= stroke）
+  return { r, x0, x1, y, straight: Math.max(0, x1 - x0) }
 }
-function arcFraction(p: Pt, w: number, h: number) {
-  if (w <= h) return w > 0 ? clamp01(p.x / w) : 0
-  const m = arcMetrics(w, h)
-  if (m.total <= 0) return 0
-  const half = Math.PI / 2
-  const dy = p.y - m.cy
-  if (p.x < m.cxL) {
-    // 圆角段的下半边（圆心以下）直接算 0：不然手往下一滑，atan2 的角度会顶到
-    // 90°，气泡从「左端」瞬移到「弧顶左侧」，看着像沿圆心竖着跳了一下
-    if (dy >= 0) return 0
-    const th = Math.min(half, Math.atan2(-dy, -(p.x - m.cxL)))
-    return clamp01((th * m.r) / m.total)
-  }
-  if (p.x > m.cxR) {
-    if (dy >= 0) return 1
-    const th = Math.min(half, Math.atan2(p.x - m.cxR, -dy))
-    return clamp01((m.arcLen + m.straight + th * m.r) / m.total)
-  }
-  return clamp01((m.arcLen + (p.x - m.cxL)) / m.total)
+function lineFraction(p: Pt, w: number, h: number) {
+  const m = lineMetrics(w, h)
+  if (m.straight <= 0) return w > 0 ? clamp01(p.x / w) : 0
+  return clamp01((p.x - m.x0) / m.straight)
 }
-function arcPoint(f: number, w: number, h: number): Pt {
-  const m = arcMetrics(w, h)
-  const s = clamp01(f) * m.total
-  if (s <= m.arcLen) {
-    const phi = Math.PI + s / m.r
-    return { x: m.cxL + m.r * Math.cos(phi), y: m.cy + m.r * Math.sin(phi) }
-  }
-  const s2 = s - m.arcLen
-  if (s2 <= m.straight) return { x: m.cxL + s2, y: m.cy - m.r }
-  const phi = 1.5 * Math.PI + (s2 - m.straight) / m.r
-  return { x: m.cxR + m.r * Math.cos(phi), y: m.cy + m.r * Math.sin(phi) }
+function linePoint(f: number, w: number, h: number): Pt {
+  const m = lineMetrics(w, h)
+  return { x: m.x0 + clamp01(f) * m.straight, y: m.y }
 }
-function onArcBand(p: Pt, w: number, h: number) {
-  if (w <= h) return false
-  const m = arcMetrics(w, h)
-  if (p.x >= m.cxL && p.x <= m.cxR) {
-    return p.y >= CAP_INSET - CAP_OUTER && p.y <= CAP_INSET + CAP_TOP_IN
-  }
-  if (p.y > m.cy + CAP_END_Y) return false
-  const cx = p.x < m.cxL ? m.cxL : m.cxR
-  const d = Math.hypot(p.x - cx, p.y - m.cy)
-  return d >= m.r - CAP_CURVE_IN && d <= m.r + CAP_OUTER
+/* 命中带 = 顶部那条线上下各一点（上 8px、下 10px），两端也只到直线端，
+   圆角区不再抢鼠标 —— 之前圆角段「按不到」「按了乱跳」都是这块。 */
+function onLineBand(p: Pt, w: number, h: number) {
+  const m = lineMetrics(w, h)
+  if (m.straight <= 0) return false
+  return p.x >= m.x0 - CAP_OUTER && p.x <= m.x1 + CAP_OUTER && p.y >= m.y - CAP_OUTER && p.y <= m.y + CAP_TOP_IN
 }
 
 const hoverFrac = ref<number | null>(null)
@@ -323,7 +303,7 @@ const hoverHint = computed(() => {
   const f = hoverFrac.value
   const g = geo.value
   if (f == null || !g) return null
-  const p = arcPoint(f, g.w, g.h)
+  const p = linePoint(f, g.w, g.h)
   // 照 CY desktop_capsule_progress_arc：气泡宽 48，只在贴边时被夹住，其余时间跟着弧点走
   const half = 24
   return { x: Math.min(g.w - half, Math.max(half, p.x)), y: p.y, time: player.duration * f }
@@ -341,11 +321,11 @@ function onPillMove(e: PointerEvent) {
   const p = localPt(e)
   const g = geo.value
   if (!p || !g) return
-  if (!dragging.value && !onArcBand(p, g.w, g.h)) {
+  if (!dragging.value && !onLineBand(p, g.w, g.h)) {
     hoverFrac.value = null
     return
   }
-  hoverFrac.value = arcFraction(p, g.w, g.h)
+  hoverFrac.value = lineFraction(p, g.w, g.h)
 }
 /* 点击/拖动：落点和气泡用同一个 fraction（CY 的 GestureDetector.onTapDown / onPanUpdate） */
 function onSeekDown(e: PointerEvent) {
@@ -356,13 +336,12 @@ function onSeekDown(e: PointerEvent) {
   const p = localPt(e)
   const g = geo.value
   if (!p || !g) return
-  // 中线以下留给封面和控件，不抢
-  if (p.y > g.h / 2 + CAP_END_Y) return
-  // 落在弧带里就吃掉这次按下（CY 的 scrubber 铺在控件之上，靠 hitTest 只认那条带）
+  // 只认顶部那条直线带：圆角、下半圈都还给封面和控件
+  if (!onLineBand(p, g.w, g.h)) return
   e.preventDefault()
   e.stopPropagation()
   dragging.value = true
-  const f = arcFraction(p, g.w, g.h)
+  const f = lineFraction(p, g.w, g.h)
   hoverFrac.value = f
   scrub.value = f * player.duration
   ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
@@ -373,7 +352,7 @@ function onSeekMove(e: PointerEvent) {
   const p = localPt(e)
   const g = geo.value
   if (!p || !g) return
-  const f = arcFraction(p, g.w, g.h)
+  const f = lineFraction(p, g.w, g.h)
   hoverFrac.value = f
   scrub.value = f * player.duration
 }
@@ -402,10 +381,10 @@ function onSeekUp(e: PointerEvent) {
     >
       <!-- 环绕进度：沿胶囊轮廓描边，进度越长绕得越远（CyShineMusic 的做法） -->
       <svg v-if="geo && settings.playerStyle !== 'bottom'" class="ring" :viewBox="`0 0 ${geo.w} ${geo.h}`" aria-hidden="true">
-        <path class="ring-track" :d="arc.d" :stroke-width="stroke" />
+        <path class="ring-track" :d="arcTrack.d" :stroke-width="stroke" />
         <path
           class="ring-fill"
-          :d="arc.d"
+          :d="arcFill.d"
           :stroke-width="stroke"
           :stroke-dasharray="dash"
           :stroke-dashoffset="offset"
@@ -472,13 +451,10 @@ function onSeekUp(e: PointerEvent) {
     </div>
 
     <div class="right">
-      <!-- 平台徽标：只认「这首歌是从哪个平台取的」，纯标识，不可点 -->
-      <span v-if="current && badgeWho" class="badge src hover-only" :title="platformBadgeTitle">
-        {{ platformName }}
-      </span>
       <!-- 音质徽标：照 CyShineMusic 的 DesktopCapsuleLabeledButton ——
            图标在上、短标签在下（Master / Atmos+ / Hi-Res / 24-bit / FLAC / 320K…），
-           平时无底色，鼠标压上去才有一层极淡的底。点它换音质重取链 -->
+           平时无底色，鼠标压上去才有一层极淡的底。点它换音质重取链。
+           位置在胶囊里排在平台徽标**左边**（和设置页、其它地方无关，只这里换） -->
       <button
         v-if="current && badgeQ"
         class="qbadge hover-only"
@@ -488,6 +464,10 @@ function onSeekUp(e: PointerEvent) {
         <Icon class="qico" name="chart" :size="17" :stroke="2" />
         <span class="qtext">{{ badgeQ }}<i v-if="badgeEstimated" class="est" title="还没取到实际音质，显示的是设定值">*</i></span>
       </button>
+      <!-- 平台徽标：只认「这首歌是从哪个平台取的」，纯标识，不可点 -->
+      <span v-if="current && badgeWho" class="badge src hover-only" :title="platformBadgeTitle">
+        {{ platformName }}
+      </span>
       <div class="vol" @mouseenter="volIn" @mouseleave="volOut">
         <button class="ic volbtn hover-only" :class="{ on: volOpen }" @click="toggleMute" @wheel.prevent="volWheel">
           <Icon :name="volIcon" :size="19" />
@@ -820,7 +800,7 @@ function onSeekUp(e: PointerEvent) {
   letter-spacing: 0.02em;
   color: var(--text-2);
 }
-/* 音源 + 音质合成的小胶囊：图标 +「洛雪·无损」 */
+/* 平台名徽标（胶囊里排在音质徽标右边；第一行注释见模板） */
 .badge.src {
   /* 平台名文字徽标（和搜索结果行尾那个 .src 一个路数，只是这里稍大一档）。
      它只是标识，不参与点击 —— 所以没有 pointer，也不做悬停变色 */

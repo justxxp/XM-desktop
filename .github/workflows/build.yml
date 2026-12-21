@@ -45,13 +45,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v__VERSION__
-          releaseName: 'LX Music AM v__VERSION__'
+          releaseName: 'XM v__VERSION__'
           releaseBody: |
             未签名的测试版本（仅 Windows）。
 
             - Windows：SmartScreen 提示时点“更多信息 → 仍要运行”。需要 WebView2（Windows 10/11 一般已自带）。
 
             本软件不提供音乐资源，播放需在「设置 → 自定义源」导入洛雪音乐自定义源脚本。
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           args: ''

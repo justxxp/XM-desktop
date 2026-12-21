@@ -127,6 +127,9 @@ function pickSource(s: Source) {
     return
   }
   settings.source = s
+  // 点顶栏平台 = 「我要看这个平台的东西」：不管现在在下载/本地/喜欢/播放列表/设置，
+  // 都先回主页再看。留在原地会变成「换了平台但屏幕上一堆还是旧平台的列表」。
+  if (route.path !== '/') void router.push('/')
 }
 
 const loadTips = debounce(async (text: string) => {

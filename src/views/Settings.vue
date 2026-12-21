@@ -5,7 +5,7 @@ import { emit } from '@tauri-apps/api/event'
 import { api, isWebUrl, openExternal, pickFolder } from '../lib/api'
 import { DL_COLORS } from '../lib/lyricColors'
 import type { Quality, Source } from '../lib/types'
-import { QUALITY_NAMES, SOURCES, SOURCE_NAMES } from '../lib/types'
+import { QUALITY_NAMES, QUALITY_RANK, SOURCES, SOURCE_NAMES } from '../lib/types'
 import { downloadQualityLabel, downloadQualityValue, settings } from '../stores/settings'
 import { weightName } from '../lib/format'
 import { handOffToLite } from '../stores/player'
@@ -521,7 +521,9 @@ const themeOpts = [
   { value: 'dark' as const, label: '深色主题' },
   { value: 'auto' as const, label: '跟随系统' },
 ]
-const qualities: Quality[] = ['128k', '320k', 'flac', 'flac24bit']
+// 全档位（和胶囊上的音质菜单同一张表，从高到低）。原来只给 4 档，
+// 母带/全景声/Hi-Res 这些平台真有的档位在设置里根本选不到。
+const qualities: Quality[] = [...QUALITY_RANK]
 
 async function afterImport(_id: string, name: string) {
   toast(`已导入并启用「${name}」`)

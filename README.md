@@ -15,14 +15,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xiehuanyi/lx-music-am/releases"><img src="https://img.shields.io/github/v/release/xiehuanyi/lx-music-am?style=flat-square&color=111" alt="Release"></a>
-  <a href="https://github.com/xiehuanyi/lx-music-am/releases"><img src="https://img.shields.io/badge/size-~5%20MB-111?style=flat-square" alt="~5 MB"></a>
+  <a href="https://github.com/justxxp/XM-desktop/releases"><img src="https://img.shields.io/github/v/release/justxxp/XM-desktop?style=flat-square&color=111" alt="Release"></a>
+  <a href="https://github.com/justxxp/XM-desktop/releases"><img src="https://img.shields.io/badge/size-~5%20MB-111?style=flat-square" alt="~5 MB"></a>
   <img src="https://img.shields.io/badge/macOS-Windows-Linux-111?style=flat-square" alt="macOS Windows Linux">
   <img src="https://img.shields.io/badge/Rust-Tauri%202-111?style=flat-square" alt="Rust Tauri 2">
 </p>
 
 <p align="center">
-  <a href="https://github.com/xiehuanyi/lx-music-am/releases">下载</a> ·
+  <a href="https://github.com/justxxp/XM-desktop/releases">下载</a> ·
   <a href="#欢迎使用fork一起改">Fork</a> ·
   <a href="#本地构建">构建</a>
 </p>
@@ -103,13 +103,13 @@
 
 不一定要一次做完美。你改了一点点让它更好用，就值得合进来。
 
-有想法、吐槽、截图反馈，去 [Issues](https://github.com/xiehuanyi/lx-music-am/issues) 说一声。觉得还行的话，点一颗 Star，让更多人看见这个几 MB 的小播放器。
+有想法、吐槽、截图反馈，去 [Issues](https://github.com/justxxp/XM-desktop/issues) 说一声。觉得还行的话，点一颗 Star，让更多人看见这个几 MB 的小播放器。
 
 ---
 
 ## 下载与使用
 
-前往 [Releases](https://github.com/xiehuanyi/lx-music-am/releases) 下载对应平台安装包（GitHub Actions 在三个系统上分别构建，均未签名）：
+前往 [Releases](https://github.com/justxxp/XM-desktop/releases) 下载对应平台安装包（GitHub Actions 在三个系统上分别构建，均未签名）：
 
 - **macOS Apple Silicon**：`*_aarch64.dmg`；Intel 选 `*_x64.dmg`。若提示“已损坏 / 无法验证”，终端运行 `xattr -cr "/Applications/LX Music AM.app"` 后再打开
 - **Windows**：`*_x64-setup.exe` 或 `*.msi`。SmartScreen 点「更多信息 → 仍要运行」；需要 WebView2（Win10 / 11 一般已自带）
