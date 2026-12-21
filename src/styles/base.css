@@ -51,21 +51,24 @@
   --accent-hover: #7cb2ff;
   --accent-soft: rgba(91, 157, 255, 0.16);
   --accent-wash: rgba(52, 129, 250, 0.16);
-  --bg: #17181c;
-  --bg-elev: #1e1f24;
-  --shell: #0e0f13;
-  --panel: #17181c;
+  /* 暗色三阶照 QueMusic 的 tonal 规则（components/Options.qml, colorStyle 0）：
+     最深表面 V=0.065 → 页面/侧栏/顶栏/底条 V=0.115 → 卡片/面板 V=0.185。
+     QUE 的原话：「卡片必须比页面亮，否则层级会塌陷」。三档只差明度，不换色相。 */
+  --bg: #101011;
+  --bg-elev: #2d2c31;
+  --shell: #1c1c1e;
+  --panel: #2d2c31;
   --sidebar: transparent;
   --toolbar: transparent;
-  --card: #1e1f24;
-  --card-border: #26272d;
-  --lcd: #212228;
-  --lcd-border: #2b2c33;
-  --fill: #26272d;
-  --fill-strong: #313239;
-  --row-alt: #1b1c21;
-  --row-hover: #23242a;
-  --sep: #26272d;
+  --card: #2d2c31;
+  --card-border: rgba(255, 255, 255, 0.09);
+  --lcd: #28272c;
+  --lcd-border: rgba(255, 255, 255, 0.11);
+  --fill: #3a3941;
+  --fill-strong: #464550;
+  --row-alt: #2a292e;
+  --row-hover: #37363d;
+  --sep: rgba(255, 255, 255, 0.075);
   --text: #f2f3f5;
   --text-2: #9a9ba1;
   --text-3: #6e6f76;
@@ -140,7 +143,7 @@
 }
 :root[data-glass='1'][data-tint='1'] {
   --sidebar: transparent;
-  --toolbar: hsl(var(--tint-h) 40% 99% / 0.56);
+  --toolbar: transparent;
   --card: hsl(var(--tint-h) 55% 99% / 0.7);
   --lcd: hsl(var(--tint-h) 40% 97% / 0.68);
   --fill: hsl(var(--tint-h) 40% 96% / 0.7);
@@ -156,27 +159,35 @@
   background-attachment: fixed;
 }
 :root[data-glass='1'][data-tint='1'][data-theme='dark'] {
-  --sidebar: hsl(var(--tint-h) 22% 12% / 0.6);
-  --toolbar: hsl(var(--tint-h) 22% 11% / 0.58);
-  --card: hsl(var(--tint-h) 22% 14% / 0.7);
-  --lcd: hsl(var(--tint-h) 22% 15% / 0.68);
-  --fill: hsl(var(--tint-h) 20% 18% / 0.7);
-  --fill-strong: hsl(var(--tint-h) 20% 24% / 0.88);
-  --row-hover: hsl(var(--tint-h) 20% 17% / 0.8);
+  --sidebar: transparent;
+  --toolbar: transparent;
+  /* 染色版也走同一套三阶：页面 = tint 11%，面板 = tint 18%。
+     --tint-h 是运行时注入的，万一还没注入（首次启动、JS 失败）就退回中性 240，
+     否则整条 hsl() 会失效、--shell/--panel 变空 → 又回到「全窗透明、碎成几块」。 */
+  --shell: hsl(var(--tint-h, 240) 22% 11% / 0.82);
+  --panel: hsl(var(--tint-h, 240) 22% 18% / 0.82);
+  --card: hsl(var(--tint-h, 240) 22% 14% / 0.7);
+  --lcd: hsl(var(--tint-h, 240) 22% 15% / 0.68);
+  --fill: hsl(var(--tint-h, 240) 20% 18% / 0.7);
+  --fill-strong: hsl(var(--tint-h, 240) 20% 24% / 0.88);
+  --row-hover: hsl(var(--tint-h, 240) 20% 17% / 0.8);
 }
-/* 玻璃模式：白色面板换成半透明，底下的渐变能透出来 */
+/* 玻璃模式：整窗一层玻璃 + 面板一层玻璃，两档 alpha 一致（照 QUE 的 0.82）。
+   旧版把 --shell 设成 transparent，等于页面/侧栏/顶栏/底条全都没有底色，
+   只剩面板一块有色，叠在渐变壁纸上就碎成好几块大色块。 */
 :root[data-glass='1'] {
-  --panel: rgba(255, 255, 255, 0.72);
-  --shell: transparent;
+  --shell: rgba(233, 233, 238, 0.82);
+  --panel: rgba(253, 253, 255, 0.8);
+  --sidebar: transparent;
+  --toolbar: transparent;
 }
 :root[data-glass='1'][data-theme='dark'] {
-  --panel: rgba(32, 33, 39, 0.66);
-  --shell: transparent;
+  --shell: rgba(28, 28, 30, 0.82);
+  --panel: rgba(45, 44, 49, 0.82);
+  --sidebar: transparent;
+  --toolbar: transparent;
 }
-/* 顶栏与播放栏给一块半透明玻璃底，中间内容让底部渐变透出来 */
-:root[data-glass='1'] .bar {
-  background: var(--toolbar);
-}
+/* 顶栏不再单独上色：它属于页面层，跟侧栏、底条同一个底（QUE 的顶栏也是页面色） */
 /* 面板虚化：侧栏、顶栏、播放栏、卡片统一吃同一层 backdrop（不支持的场合自动退化为半透明） */
 :root[data-glass='1'] .sidebar,
 :root[data-glass='1'] .bar,
