@@ -2,13 +2,25 @@
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { emit } from '@tauri-apps/api/event'
-import { api, isWebUrl, openExternal } from '../lib/api'
+import { api, isWebUrl, openExternal, pickFolder } from '../lib/api'
 import { DL_COLORS } from '../lib/lyricColors'
 import type { Quality, Source } from '../lib/types'
 import { QUALITY_NAMES, SOURCES, SOURCE_NAMES } from '../lib/types'
-import { settings } from '../stores/settings'
-import { enabledOf, orderedSources, saveOrder, successText, successTitle, refreshUserApi, userApiLabel, userApiState, userApiOrder } from '../stores/userapi'
-import { confirmDialog, toast } from '../stores/ui'
+import { downloadQualityLabel, downloadQualityValue, settings } from '../stores/settings'
+import {
+  enabledOf,
+  orderedSources,
+  saveOrder,
+  setAlias,
+  successText,
+  successTitle,
+  refreshUserApi,
+  userApiAlias,
+  userApiLabel,
+  userApiState,
+  userApiOrder,
+} from '../stores/userapi'
+import { confirmDialog, openMenu, toast } from '../stores/ui'
 import Icon from '../components/Icon.vue'
 import LyricSettings from '../components/LyricSettings.vue'
 import Segmented from '../components/Segmented.vue'
@@ -57,6 +69,18 @@ async function loadDownload() {
     dlSkipExisting.value = s.skipExisting ?? true
   } catch {
     /* the bridge may not be up yet */
+  }
+}
+
+/** 选目录（系统文件夹对话框），选完立即保存 */
+async function pickDir() {
+  try {
+    const p = await pickFolder()
+    if (!p) return
+    dlDir.value = p
+    await saveDownload()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), 'error', 4000)
   }
 }
 
@@ -122,11 +146,38 @@ async function applyLyricsSize() {
 }
 
 
+/** 导出/导入的可勾选分项（用户定稿只有三项：设置 / 歌单 / 自定义音源） */
+const DATA_ITEMS: { id: string; label: string; keys: string[] }[] = [
+  // 设置里包含下载设置与桌面歌词窗口记忆（下载目录、并行数、窗口位置都跟设置走）
+  { id: 'settings', label: '设置', keys: ['settings', 'download', 'lyricsWindow', 'userApiOrder', 'userApiAlias', 'userApiPrimary'] },
+  // 歌单里包含「喜欢」与播放历史（播放历史就是一个歌单）
+  { id: 'library', label: '歌单（含喜欢、播放历史）', keys: ['library', 'recent'] },
+  { id: 'sources', label: '自定义音源', keys: [] },
+]
+const dataSel = ref<Record<string, boolean>>({ settings: true, library: true, sources: true })
+
+function pickedExport() {
+  const keys: string[] = []
+  let withSources = false
+  for (const it of DATA_ITEMS) {
+    if (!dataSel.value[it.id]) continue
+    keys.push(...it.keys)
+    if (it.id === 'sources') withSources = true
+  }
+  return { keys, withSources }
+}
+
 async function doExport() {
+  const { keys, withSources } = pickedExport()
+  if (!keys.length && !withSources) {
+    toast('至少勾选一项再导出', 'error', 3000)
+    return
+  }
   busyData.value = true
   try {
-    const path = await api.exportData()
-    toast(`已导出到 ${path}`)
+    const all = DATA_ITEMS.every(i => dataSel.value[i.id])
+    const path = await api.exportData(all ? undefined : keys, withSources)
+    toast(`已保存到 ${path}`)
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     if (msg !== '已取消') toast(msg, 'error', 4000)
@@ -136,12 +187,19 @@ async function doExport() {
 }
 
 async function doImport() {
-  const ok = await confirmDialog('导入会覆盖现有设置与歌单（音源按内容去重），继续？', { okLabel: '导入' })
+  const { keys, withSources } = pickedExport()
+  if (!keys.length && !withSources) {
+    toast('至少勾选一项再导入', 'error', 3000)
+    return
+  }
+  const names = DATA_ITEMS.filter(i => dataSel.value[i.id]).map(i => i.label).join('、')
+  const ok = await confirmDialog(`只导入勾选的项：${names}。没勾的保持现状，继续？`, { okLabel: '导入' })
   if (!ok) return
   busyData.value = true
   try {
-    const r = await api.importData()
-    toast(`已导入 ${r.storeKeys} 项数据与 ${r.sources} 个音源；部分设置重启应用后完全生效`)
+    const all = DATA_ITEMS.every(i => dataSel.value[i.id])
+    const r = await api.importData(all ? undefined : keys, withSources)
+    toast(`已导入 ${r.storeKeys} 项数据${withSources ? ` 与 ${r.sources} 个音源` : ''}；部分设置重启应用后完全生效`)
     await loadDownload()
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
@@ -158,6 +216,76 @@ const caps = computed(() => st.value.sources?.sources ?? {})
 const scriptById = computed(() => Object.fromEntries((st.value.scripts ?? []).map(s => [s.id, s])))
 const enabledSources = computed(() => orderedSources.value.filter(a => enabledOf(a.id)))
 const disabledSources = computed(() => orderedSources.value.filter(a => !enabledOf(a.id)))
+
+/**
+ * 主力 / 备用（#1）：主力段只放 1 个源（等价于原来的「首选」），
+ * 其余启用的源全在备用段、照样全部并发参与取链；未启用的不参与。
+ * 归属只存在前端（store 的 `userApiPrimary`），Rust 侧仍然只认 enabled/disabled。
+ */
+const userApiPrimary = ref('')
+let primaryLoaded = false
+async function loadPrimary() {
+  if (primaryLoaded) return
+  primaryLoaded = true
+  try {
+    const raw = await api.storeGet<string>('userApiPrimary')
+    if (typeof raw === 'string') userApiPrimary.value = raw
+  } catch {
+    /* 老配置没有这个键 */
+  }
+}
+function savePrimary() {
+  void api.storeSet('userApiPrimary', userApiPrimary.value).catch(() => {})
+}
+function normalizePrimary() {
+  const en = orderedSources.value.filter(a => enabledOf(a.id))
+  if (!en.length) {
+    if (userApiPrimary.value) {
+      userApiPrimary.value = ''
+      savePrimary()
+    }
+    return
+  }
+  if (!en.some(a => a.id === userApiPrimary.value)) {
+    userApiPrimary.value = en[0].id
+    savePrimary()
+  }
+}
+const primarySource = computed(() => {
+  const en = orderedSources.value.filter(a => enabledOf(a.id))
+  if (!en.length) return null
+  return en.find(a => a.id === userApiPrimary.value) ?? en[0]
+})
+const primarySources = computed(() => (primarySource.value ? [primarySource.value] : []))
+const standbySources = computed(() => enabledSources.value.filter(a => a.id !== primarySource.value?.id))
+
+/** 音源别名（两字）：右键行 → 设置别名，播放条上就显示这两个字 */
+const aliasEditing = ref('')
+const aliasDraft = ref('')
+function startAlias(id: string) {
+  aliasEditing.value = id
+  aliasDraft.value = userApiAlias[id] ?? ''
+}
+function commitAlias() {
+  const id = aliasEditing.value
+  if (!id) return
+  setAlias(id, aliasDraft.value)
+  aliasEditing.value = ''
+  toast('别名已保存')
+}
+function sourceMenu(e: MouseEvent, id: string) {
+  openMenu(e, [
+    { label: '设置别名…', action: () => startAlias(id) },
+    { label: '设为主力（打头阵）', action: () => setPrimary(id) },
+  ])
+}
+async function setPrimary(id: string) {
+  if (!enabledOf(id)) await api.userApiSetEnabled(id, true)
+  userApiPrimary.value = id
+  savePrimary()
+  await refreshUserApi()
+  toast('已设为主力源')
+}
 
 // 拖动排序：只调设置页里的显示先后，完全不参与取链（取链仍是「首选 + 其余按成功率并发」）
 const listEl = ref<HTMLElement>()
@@ -235,15 +363,38 @@ function onDragMove(e: PointerEvent) {
 function endDrag() {
   window.removeEventListener('pointermove', onDragMove)
   const list = listEl.value
-  if (dragId.value && list && dragGeos.length) {
+  const moved = dragId.value
+  if (moved && list && dragGeos.length) {
     // 松手这一帧要「无动画 + 无位移」地换成新顺序，否则能看到一次回弹
     list.classList.add('no-anim')
     const ids = dragGeos.map(g => g.id)
-    const [moved] = ids.splice(dragFrom, 1)
-    ids.splice(Math.max(0, Math.min(dragSlot.value, ids.length)), 0, moved)
+    const wasEnabled = enabledOf(moved)
+    const enabledCount = enabledSources.value.length
+    ids.splice(dragFrom, 1)
+    const slot = Math.max(0, Math.min(dragSlot.value, ids.length))
+    ids.splice(slot, 0, moved)
     userApiOrder.value = [...ids, ...userApiOrder.value.filter(x => !ids.includes(x))]
     saveOrder(userApiOrder.value)
-    nextTick(() => list.classList.remove('no-anim'))
+    // 落点决定归属：第 0 位 = 主力；启用区其它位置 = 备用；更下面 = 未启用
+    const wantEnabled = slot < enabledCount
+    if (wantEnabled !== wasEnabled) {
+      void api
+        .userApiSetEnabled(moved, wantEnabled)
+        .then(() => refreshUserApi())
+        .catch(() => refreshUserApi())
+    }
+    if (slot === 0 && enabledCount > 0) {
+      userApiPrimary.value = moved
+      savePrimary()
+    } else if (userApiPrimary.value === moved && (!wantEnabled || slot > 0)) {
+      // 主力被挪走（或被关掉）：主力帽子交给启用段第一个
+      userApiPrimary.value = ''
+      savePrimary()
+    }
+    nextTick(() => {
+      list.classList.remove('no-anim')
+      normalizePrimary()
+    })
   }
   dragId.value = ''
   dragShift.value = 0
@@ -377,6 +528,7 @@ watch(tab, startBeat)
 onMounted(() => {
   void refreshUserApi()
   void refreshCache()
+  void loadPrimary()
   void loadDownload()
 })
 </script>
@@ -426,16 +578,17 @@ onMounted(() => {
       </div>
 
       <div class="src-head">
-        <b>已启用</b>
-        <span class="muted">{{ enabledSources.length }}</span>
-        <span v-if="enabledSources.length > 1" class="muted small">拖动左侧手柄只调整这里的先后，不改变取链顺序</span>
+        <b>主力</b>
+        <span class="muted">{{ primarySources.length }}</span>
+        <span class="muted small">拖到最上面就是打头阵的那个；启用中的其余源全部在备用里并发竞速</span>
       </div>
-      <div v-if="!enabledSources.length" class="card">
-        <div class="row muted">还没有启用的自定义源 —— 下面打开一个开关才能播放</div>
+      <div v-if="!orderedSources.length" class="card">
+        <div class="row muted">还没有导入自定义源 —— 先在上面导入一个脚本</div>
       </div>
       <div v-else ref="listEl" class="card">
+        <div v-if="!primarySources.length" class="row muted">还没有启用的源 —— 把下面的源拖到这里（或打开它的开关）</div>
         <div
-          v-for="a in enabledSources"
+          v-for="a in primarySources"
           :key="a.id"
           class="row api"
           :class="{ active: st.activeId === a.id, dragging: dragId === a.id }"
@@ -447,80 +600,174 @@ onMounted(() => {
                 : undefined
           "
           :data-id="a.id"
+          @contextmenu.prevent="sourceMenu($event, a.id)"
         >
-          <button class="grip" title="拖动调整显示顺序" @pointerdown="startDrag($event, a.id)">
+          <button class="grip" title="拖动：拖到最上面 = 主力；拖到备用区 = 参与并发；拖到未启用 = 关掉" @pointerdown="startDrag($event, a.id)">
             <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" fill="currentColor">
               <circle cx="3" cy="3" r="1.3" /><circle cx="7" cy="3" r="1.3" />
               <circle cx="3" cy="8" r="1.3" /><circle cx="7" cy="8" r="1.3" />
               <circle cx="3" cy="13" r="1.3" /><circle cx="7" cy="13" r="1.3" />
             </svg>
           </button>
-          <input class="switch" type="checkbox" checked :disabled="busy" title="停用" @change="toggle(a.id, false)" />
+          <input class="switch" type="checkbox" checked :disabled="busy" :title="'停用'" @change="toggle(a.id, false)" />
           <div class="api-info">
-              <div class="api-name">
-                <span v-if="st.activeId === a.id" class="status" :class="st.status">
-                  {{ st.status === 'ok' ? '首选' : st.status === 'loading' ? '加载中' : st.status === 'error' ? '出错' : '' }}
-                </span>
-                <span v-else-if="rowStatus(a.id) === 'ok'" class="status ok">备用</span>
-                <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
-                <span v-else-if="!enabledOf(a.id)" class="status">已停用</span>
-                <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
-                <span class="sname">{{ a.name }}</span>
-                <span v-if="a.version" class="ver">v{{ a.version }}</span>
-              </div>
-              <div class="api-desc">
-                {{ a.description || '—' }}<template v-if="a.author"> · {{ a.author }}</template>
-              </div>
-              <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
-              <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
-              <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
-                <span v-for="s in SOURCES" :key="s" class="cap" :class="{ off: !caps[s] }">
-                  {{ SOURCE_NAMES[s] }}<template v-if="caps[s]"> · {{ caps[s]!.qualitys.join('/') }}</template>
-                </span>
-              </div>
+            <div class="api-name">
+              <span v-if="st.activeId === a.id && st.status === 'loading'" class="status">加载中</span>
+              <span v-else-if="st.activeId === a.id && st.status === 'error'" class="status error">出错</span>
+              <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
+              <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
+              <span class="sname">{{ a.name }}</span>
+              <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
+              <span v-if="a.version" class="ver">v{{ a.version }}</span>
+              <input
+                v-if="aliasEditing === a.id"
+                v-model="aliasDraft"
+                class="text-input alias-input"
+                placeholder="两字别名，如 洛雪"
+                maxlength="4"
+                @keydown.enter="commitAlias"
+                @blur="commitAlias"
+              />
             </div>
-            <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
-            <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
+            <div class="api-desc">
+              {{ a.description || '—' }}<template v-if="a.author"> · {{ a.author }}</template>
+            </div>
+            <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
+            <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
+            <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
+              <span v-for="sc in SOURCES" :key="sc" class="cap" :class="{ off: !caps[sc] }">
+                {{ SOURCE_NAMES[sc] }}<template v-if="caps[sc]"> · {{ caps[sc]!.qualitys.join('/') }}</template>
+              </span>
+            </div>
+          </div>
+          <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
+          <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
         </div>
-      </div>
 
-      <div class="src-head">
-        <b>未启用</b>
-        <span class="muted">{{ disabledSources.length }}</span>
-        <span v-if="disabledSources.length" class="muted small">关掉的源不加载脚本，省内存</span>
-      </div>
-      <div v-if="!disabledSources.length" class="card">
-        <div class="row muted">所有导入的源都在启用中</div>
-      </div>
-      <div v-else class="card">
-        <div v-for="a in disabledSources" :key="a.id" class="row api off" :data-id="a.id">
-          <span class="grip-ph" aria-hidden="true" />
-          <input class="switch" type="checkbox" :disabled="busy" title="启用" @change="toggle(a.id, true)" />
+        <div class="seg-sep">
+          <b>备用</b>
+          <span class="muted">{{ standbySources.length }}</span>
+          <span class="muted small">全部并发参与取链</span>
+        </div>
+        <div v-if="!standbySources.length" class="row muted">没有备用源</div>
+        <div
+          v-for="a in standbySources"
+          :key="a.id"
+          class="row api"
+          :class="{ active: st.activeId === a.id, dragging: dragId === a.id }"
+          :style="
+            dragId === a.id
+              ? { transform: `translateY(${dragShift}px) scale(1.008)` }
+              : rowShifts[a.id]
+                ? { transform: `translateY(${rowShifts[a.id]}px)` }
+                : undefined
+          "
+          :data-id="a.id"
+          @contextmenu.prevent="sourceMenu($event, a.id)"
+        >
+          <button class="grip" title="拖动：拖到最上面 = 主力；拖到备用区 = 参与并发；拖到未启用 = 关掉" @pointerdown="startDrag($event, a.id)">
+            <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" fill="currentColor">
+              <circle cx="3" cy="3" r="1.3" /><circle cx="7" cy="3" r="1.3" />
+              <circle cx="3" cy="8" r="1.3" /><circle cx="7" cy="8" r="1.3" />
+              <circle cx="3" cy="13" r="1.3" /><circle cx="7" cy="13" r="1.3" />
+            </svg>
+          </button>
+          <input class="switch" type="checkbox" checked :disabled="busy" :title="'停用'" @change="toggle(a.id, false)" />
           <div class="api-info">
-              <div class="api-name">
-                <span v-if="st.activeId === a.id" class="status" :class="st.status">
-                  {{ st.status === 'ok' ? '首选' : st.status === 'loading' ? '加载中' : st.status === 'error' ? '出错' : '' }}
-                </span>
-                <span v-else-if="rowStatus(a.id) === 'ok'" class="status ok">备用</span>
-                <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
-                <span v-else-if="!enabledOf(a.id)" class="status">已停用</span>
-                <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
-                <span class="sname">{{ a.name }}</span>
-                <span v-if="a.version" class="ver">v{{ a.version }}</span>
-              </div>
-              <div class="api-desc">
-                {{ a.description || '—' }}<template v-if="a.author"> · {{ a.author }}</template>
-              </div>
-              <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
-              <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
-              <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
-                <span v-for="s in SOURCES" :key="s" class="cap" :class="{ off: !caps[s] }">
-                  {{ SOURCE_NAMES[s] }}<template v-if="caps[s]"> · {{ caps[s]!.qualitys.join('/') }}</template>
-                </span>
-              </div>
+            <div class="api-name">
+              <span v-if="st.activeId === a.id && st.status === 'loading'" class="status">加载中</span>
+              <span v-else-if="st.activeId === a.id && st.status === 'error'" class="status error">出错</span>
+              <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
+              <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
+              <span class="sname">{{ a.name }}</span>
+              <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
+              <span v-if="a.version" class="ver">v{{ a.version }}</span>
+              <input
+                v-if="aliasEditing === a.id"
+                v-model="aliasDraft"
+                class="text-input alias-input"
+                placeholder="两字别名，如 洛雪"
+                maxlength="4"
+                @keydown.enter="commitAlias"
+                @blur="commitAlias"
+              />
             </div>
-            <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
-            <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
+            <div class="api-desc">
+              {{ a.description || '—' }}<template v-if="a.author"> · {{ a.author }}</template>
+            </div>
+            <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
+            <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
+            <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
+              <span v-for="sc in SOURCES" :key="sc" class="cap" :class="{ off: !caps[sc] }">
+                {{ SOURCE_NAMES[sc] }}<template v-if="caps[sc]"> · {{ caps[sc]!.qualitys.join('/') }}</template>
+              </span>
+            </div>
+          </div>
+          <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
+          <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
+        </div>
+
+        <div class="seg-sep">
+          <b>未启用</b>
+          <span class="muted">{{ disabledSources.length }}</span>
+          <span class="muted small">关掉的源不加载脚本、不参与取链</span>
+        </div>
+        <div v-if="!disabledSources.length" class="row muted">所有源都已启用</div>
+        <div
+          v-for="a in disabledSources"
+          :key="a.id"
+          class="row api off"
+          :class="{ active: st.activeId === a.id, dragging: dragId === a.id }"
+          :style="
+            dragId === a.id
+              ? { transform: `translateY(${dragShift}px) scale(1.008)` }
+              : rowShifts[a.id]
+                ? { transform: `translateY(${rowShifts[a.id]}px)` }
+                : undefined
+          "
+          :data-id="a.id"
+          @contextmenu.prevent="sourceMenu($event, a.id)"
+        >
+          <button class="grip" title="拖动：拖到最上面 = 主力；拖到备用区 = 参与并发；拖到未启用 = 关掉" @pointerdown="startDrag($event, a.id)">
+            <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true" fill="currentColor">
+              <circle cx="3" cy="3" r="1.3" /><circle cx="7" cy="3" r="1.3" />
+              <circle cx="3" cy="8" r="1.3" /><circle cx="7" cy="8" r="1.3" />
+              <circle cx="3" cy="13" r="1.3" /><circle cx="7" cy="13" r="1.3" />
+            </svg>
+          </button>
+          <input class="switch" type="checkbox"  :disabled="busy" :title="'启用'" @change="toggle(a.id, true)" />
+          <div class="api-info">
+            <div class="api-name">
+              <span v-if="st.activeId === a.id && st.status === 'loading'" class="status">加载中</span>
+              <span v-else-if="st.activeId === a.id && st.status === 'error'" class="status error">出错</span>
+              <span v-else-if="rowStatus(a.id) === 'error'" class="status error">出错</span>
+              <span v-if="successText(a.id)" class="rate" :title="successTitle(a.id)">{{ successText(a.id) }}</span>
+              <span class="sname">{{ a.name }}</span>
+              <span v-if="userApiAlias[a.id]" class="alias" :title="`播放条上显示「${userApiAlias[a.id]}」`">{{ userApiAlias[a.id] }}</span>
+              <span v-if="a.version" class="ver">v{{ a.version }}</span>
+              <input
+                v-if="aliasEditing === a.id"
+                v-model="aliasDraft"
+                class="text-input alias-input"
+                placeholder="两字别名，如 洛雪"
+                maxlength="4"
+                @keydown.enter="commitAlias"
+                @blur="commitAlias"
+              />
+            </div>
+            <div class="api-desc">
+              {{ a.description || '—' }}<template v-if="a.author"> · {{ a.author }}</template>
+            </div>
+            <div v-if="st.activeId === a.id && st.status === 'error'" class="api-err">{{ st.message }}</div>
+            <div v-else-if="st.activeId !== a.id && rowStatus(a.id) === 'error'" class="api-err">{{ rowMessage(a.id) }}</div>
+            <div v-if="st.activeId === a.id && st.status === 'ok'" class="caps">
+              <span v-for="sc in SOURCES" :key="sc" class="cap" :class="{ off: !caps[sc] }">
+                {{ SOURCE_NAMES[sc] }}<template v-if="caps[sc]"> · {{ caps[sc]!.qualitys.join('/') }}</template>
+              </span>
+            </div>
+          </div>
+          <a v-if="isWebUrl(a.homepage)" class="link" :href="a.homepage" :title="a.homepage" @click.prevent="openLink(a.homepage)"><Icon name="link" :size="15" /></a>
+          <button class="del" title="移除" @click="remove(a.id, a.name)"><Icon name="trash" :size="15" /></button>
         </div>
       </div>
 
@@ -572,8 +819,16 @@ onMounted(() => {
       <div class="card">
         <div class="row">
           <span class="label">下载目录</span>
-          <input v-model="dlDir" class="text-input" placeholder="默认为系统音乐目录" @keydown.enter="saveDownload" />
+          <input v-model="dlDir" class="text-input" placeholder="默认为系统「音乐」文件夹下的 XM" @keydown.enter="saveDownload" />
+          <button class="pill-btn small ghost" @click="pickDir">选择…</button>
           <button class="pill-btn small ghost" @click="saveDownload">保存</button>
+        </div>
+        <div class="row">
+          <span class="label">默认下载音质<span class="muted"> · 和播放音质分开；「最高」= 按该源能力从 Hi-Res 往下取</span></span>
+          <select v-model="settings.downloadQuality" class="select">
+            <option value="best">最高（自动）</option>
+            <option v-for="q in qualities" :key="q" :value="q">{{ QUALITY_NAMES[q] }}</option>
+          </select>
         </div>
         <div class="row">
           <span class="label">并行数<span class="muted"> · 同时下载的任务数，越高越快也越容易触发音源风控</span></span>
@@ -705,8 +960,14 @@ onMounted(() => {
         <section v-show="tab === 'data'" class="pane">
       <h2 class="group-title">数据</h2>
       <p class="hint">
-        备份与恢复「设置、歌单（我喜欢的/自建歌单/最近播放）、音源」。导入时同名文件覆盖，音源按内容去重；部分设置重启应用后完全生效。
+        勾选要处理的项：设置（含下载设置、桌面歌词窗口记忆）、歌单（含喜欢与播放历史）、自定义音源。导入时只写回勾选的项，没勾的保持现状；音源按内容去重，部分设置重启应用后完全生效。
       </p>
+      <div class="card">
+        <div v-for="it in DATA_ITEMS" :key="it.id" class="row">
+          <span class="label">{{ it.label }}</span>
+          <input v-model="dataSel[it.id]" type="checkbox" class="switch" />
+        </div>
+      </div>
       <div class="card">
         <div class="row">
           <span class="label">导出用户数据</span>
@@ -916,6 +1177,33 @@ onMounted(() => {
   height: 7px;
   border-radius: 50%;
   background: #fff;
+}
+.seg-sep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  border-top: 1px solid var(--sep);
+}
+.seg-sep:first-child {
+  border-top: 0;
+}
+.api .alias {
+  padding: 0 6px;
+  height: 17px;
+  line-height: 17px;
+  border-radius: 5px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.alias-input {
+  width: 110px;
+  height: 24px;
+  margin-left: 6px;
 }
 .src-head {
   display: flex;

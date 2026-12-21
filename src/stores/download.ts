@@ -62,7 +62,7 @@ export function stopPolling() {
 }
 
 /** Queues songs and starts polling. Returns how many were accepted. */
-export async function addDownloads(songs: MusicInfo[], quality: Quality): Promise<number> {
+export async function addDownloads(songs: MusicInfo[], quality: Quality | 'best'): Promise<number> {
   const r = await api.downloadAdd(songs, quality)
   startPolling()
   await refreshDownloads()

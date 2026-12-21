@@ -100,6 +100,10 @@ export interface LocalTrack {
   size: number
   mtime: number
   duration: number
+  /** 文件里有内嵌封面（图不在列表里传，滚到可视区再单独取） */
+  hasPic?: boolean
+  /** 有内嵌歌词或同目录 .lrc/.txt */
+  hasLyric?: boolean
 }
 export interface LocalScan {
   tracks: LocalTrack[]
@@ -157,7 +161,10 @@ export const api = {
   audioLocalBase: () => call<string | null>('audioLocalBase'),
   localDirs: () => call<LocalDirs>('localDirs'),
   localScan: (dirs: string[]) => call<LocalScan>('localScan', { dirs }),
-  downloadAdd: (songs: MusicInfo[], quality: Quality) =>
+  /** 本地文件的内嵌封面（data URL）与歌词（内嵌优先，其次同目录 .lrc/.txt） */
+  localPic: (path: string) => call<string | null>('localPic', { path }),
+  localLyric: (path: string) => call<string | null>('localLyric', { path }),
+  downloadAdd: (songs: MusicInfo[], quality: Quality | 'best') =>
     call<{ ids: string[]; queued: number }>('downloadAdd', { songs, quality }),
   downloadList: () => call<DownloadList>('downloadList'),
   downloadRetry: (id: string) => call<{ ok: boolean }>('downloadRetry', { id }),
@@ -176,8 +183,13 @@ export const api = {
   userApiSetEnabled: (id: string, enabled: boolean) => call<UserApiStatus>('userApiSetEnabled', { id, enabled }),
   storeGet: <T>(key: string) => call<T | null>('storeGet', { key }),
   storeSet: (key: string, value: unknown) => call<boolean>('storeSet', { key, value }),
-  exportData: () => uiCall<string>('export_data'),
-  importData: () => uiCall<{ storeKeys: number; sources: number }>('import_data'),
+  /** 分项导出：keys 为空 = 全量；withSources 控制是否带音源脚本 */
+  exportData: (keys?: string[], withSources = true) => uiCall<string>('export_data', { keys, withSources }),
+  /** 弹出系统保存框写一段字节，返回真实落盘路径；用户取消返回 null */
+  saveBytes: (name: string, bytes: Uint8Array, filterName = '文件', filterExt = 'bin') =>
+    uiCall<string | null>('save_bytes', { name, bytes: Array.from(bytes), filterName, filterExt }),
+  importData: (keys?: string[], withSources = true) =>
+    uiCall<{ storeKeys: number; sources: number }>('import_data', { keys, withSources }),
   lyricsOpen: (geom?: { x?: number; y?: number; width?: number; height?: number }) =>
     uiCall<boolean>('lyrics_window_open', { geom: geom ?? null }),
   lyricsClose: () => uiCall<boolean>('lyrics_window_close'),

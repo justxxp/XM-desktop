@@ -2,12 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { fmtTime } from '../lib/format'
-import { SOURCE_NAMES } from '../lib/types'
+import { QUALITY_NAMES, SOURCE_NAMES } from '../lib/types'
+import type { Quality } from '../lib/types'
 import { isLiked, toggleLike } from '../stores/library'
-import { current, next, player, prev, seek, toggle } from '../stores/player'
+import { current, next, player, prev, requalify, seek, toggle } from '../stores/player'
 import { settings } from '../stores/settings'
 import { songMenu } from '../stores/songMenu'
-import { ui } from '../stores/ui'
+import { aliasOf } from '../stores/userapi'
+import { openMenu, ui } from '../stores/ui'
 import Cover from './Cover.vue'
 import Icon from './Icon.vue'
 import Slider from './Slider.vue'
@@ -51,8 +53,12 @@ const QUALITY_SHORT: Record<string, string> = {
   flac24bit: 'Hi-Res',
 }
 const qualityLabel = computed(() => {
-  const q = player.quality || settings.quality
-  return q ? QUALITY_SHORT[q] || q.toUpperCase() : ''
+  // 实际取链命中的音质优先（PlayerBar 就是唯一权威显示处，别处不许再算一套）
+  const actual = player.quality
+  const q = actual || settings.quality
+  const name = q ? QUALITY_SHORT[q] || q.toUpperCase() : ''
+  if (!name) return ''
+  return actual ? name : `${name}*`
 })
 const platformName = computed(() => {
   const src = current.value?.source as string | undefined
@@ -61,9 +67,26 @@ const platformName = computed(() => {
   return (SOURCE_NAMES as Record<string, string>)[src] || src.toUpperCase()
 })
 const qualityTitle = computed(() => {
-  const bits = [platformName.value, qualityLabel.value].filter(Boolean)
-  return bits.length ? `当前音源 ${bits.join(' · ')}` : ''
+  const actual = player.quality ? QUALITY_NAMES[player.quality] : ''
+  const want = QUALITY_NAMES[settings.quality]
+  const head = platformName.value ? `${platformName.value}` : ''
+  if (actual) return `${head ? head + ' · ' : ''}实际 ${actual}（设定 ${want}）`
+  return `${head ? head + ' · ' : ''}设定 ${want}，还没取到实际音质`
 })
+
+/** 音源别名（两字）：点一下列音质，选了就重新取链换着播，失败则保持原样 */
+const viaAlias = computed(() => aliasOf(null, player.via))
+function pickQuality(e: MouseEvent) {
+  if (!current.value) return
+  const list: Quality[] = ['flac24bit', 'flac', '320k', '128k']
+  openMenu(
+    e,
+    list.map(q => ({
+      label: `${player.quality === q ? '✓ ' : ''}${QUALITY_NAMES[q]}`,
+      action: () => void requalify(q),
+    })),
+  )
+}
 
 const volPercent = computed(() => Math.round(settings.volume * 100))
 
@@ -214,6 +237,14 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
 
     <div class="right">
       <button v-if="current" class="ic hover-only" title="更多" @click="more"><Icon name="ellipsis" :size="18" /></button>
+      <button
+        v-if="current && viaAlias"
+        class="via hover-only"
+        :title="`音源：${player.via || '未知'}（点击换音质重取）`"
+        @click="pickQuality"
+      >
+        {{ viaAlias }}
+      </button>
       <span v-if="platformName || qualityLabel" class="q hover-only" :title="qualityTitle">
         <span class="qp">{{ platformName }}</span>
         <span class="qq">{{ qualityLabel }}</span>
@@ -448,6 +479,26 @@ const offset = computed(() => arc.value.len * (1 - progress.value))
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--text-2);
+}
+/* 音源别名：和音质徽标同高的小胶囊，点开选音质 */
+.via {
+  flex: none;
+  height: 22px;
+  min-width: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.via:hover {
+  background: var(--hover);
+  color: var(--text);
 }
 .center {
   display: flex;

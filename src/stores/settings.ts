@@ -1,6 +1,7 @@
 import { reactive, watch } from 'vue'
 import { isTauri } from '../lib/api'
 import { api } from '../lib/api'
+import { QUALITY_NAMES } from '../lib/types'
 import type { Quality, Source } from '../lib/types'
 import { debounce } from '../lib/format'
 import { installLiquidGlassFilter } from '../lib/liquidGlass'
@@ -10,6 +11,8 @@ export const SETTINGS_SCHEMA_VERSION = 2
 export interface Settings {
   source: Source
   quality: Quality
+  /** 下载默认音质：'best' = 取该源能给出的最高，取不到逐档降 */
+  downloadQuality: Quality | 'best'
   theme: 'auto' | 'light' | 'dark'
   autoSkip: boolean
   showTranslation: boolean
@@ -76,6 +79,7 @@ export interface Settings {
 export const settings = reactive<Settings>({
   source: 'tx',
   quality: '320k',
+  downloadQuality: 'best',
   theme: 'auto',
   autoSkip: true,
   showTranslation: true,
@@ -197,6 +201,16 @@ export function applyGlass() {
   if (settings.glass && liquid) installLiquidGlassFilter()
 }
 watch(() => [settings.glass, settings.glassStyle, settings.glassTint], applyGlass)
+
+/** 下载默认音质：'best' 交给后端按该源能力从高到低取 */
+export function downloadQualityValue(): Quality | 'best' {
+  return settings.downloadQuality || 'best'
+}
+
+/** 下载音质的中文标签（用在菜单/设置里） */
+export function downloadQualityLabel(q: Quality | 'best' = downloadQualityValue()): string {
+  return q === 'best' ? '最高（自动）' : QUALITY_NAMES[q]
+}
 
 export function pushHistory(q: string) {
   q = q.trim()

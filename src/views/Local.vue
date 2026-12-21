@@ -2,7 +2,7 @@
 // 本地音乐：扫描本机文件夹里的音频，直接进播放器。
 // 默认扫两个地方（后端 localDirs 给出）：系统音乐文件夹、以及这个软件的下载目录；
 // 用户可以再自己加文件夹，加进来的路径记在 settings.localDirs。
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, isTauri, pickFolder, type LocalDirs, type LocalTrack } from '../lib/api'
 import { fmtTime } from '../lib/format'
 import type { MusicInfo, Source } from '../lib/types'
@@ -55,6 +55,41 @@ const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_
 const songs = computed<MusicInfo[]>(() =>
   filtered.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE).map(toSong),
 )
+
+/**
+ * 内嵌封面懒加载：后端列表只给 hasPic 布尔位（避免 5000 行塞几十 MB base64），
+ * 这里只给「当前这一页」里有封面的取图，一次 4 个慢慢来，滚走也不抢带宽。
+ */
+const covers = reactive<Record<string, string>>({})
+const coverTried = new Set<string>()
+let coverQueue: string[] = []
+let coverBusy = false
+async function pumpCovers() {
+  if (coverBusy) return
+  coverBusy = true
+  try {
+    while (coverQueue.length) {
+      const path = coverQueue.shift()!
+      try {
+        const url = await api.localPic(path)
+        if (url) covers[path] = url
+      } catch {
+        /* 单张失败不影响列表 */
+      }
+    }
+  } finally {
+    coverBusy = false
+  }
+}
+watch(songs, list => {
+  for (const s of list) {
+    const p = s.meta.localPath
+    if (!p || covers[p] || coverTried.has(p)) continue
+    coverTried.add(p)
+    if (songs.value.length && filtered.value.find(t => t.path === p)?.hasPic) coverQueue.push(p)
+  }
+  void pumpCovers()
+}, { immediate: true })
 watch([q, tracks], () => {
   page.value = 1
 })
@@ -74,7 +109,7 @@ function toSong(t: LocalTrack): MusicInfo {
     meta: {
       songId: id,
       albumName: t.album || '',
-      picUrl: null,
+      picUrl: covers[t.path] ?? null,
       qualitys: [],
       _qualitys: {},
       localPath: t.path,

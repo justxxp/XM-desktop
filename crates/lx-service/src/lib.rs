@@ -139,28 +139,39 @@ impl Service {
         }
     }
 
-    /// 全量用户数据（设置/歌单/最近播放等 store 键 + 音源脚本）→ 备份 JSON。
-    pub fn export_payload(&self) -> Result<Value> {
+    /// 用户数据 → 备份 JSON。
+    ///
+    /// `keys = Some([...])` 时只导出这些 store 键（分项导出：设置 / 歌单 …）；
+    /// 传 `None` 保持老行为（全量）。`with_sources = false` 时不带音源脚本。
+    pub fn export_payload(&self, keys: Option<&[String]>, with_sources: bool) -> Result<Value> {
         let mut store = serde_json::Map::new();
         for key in self.store.keys()? {
+            if let Some(ks) = keys {
+                if !ks.iter().any(|k| k == &key) {
+                    continue;
+                }
+            }
             if let Ok(v) = self.store.get(&key) {
                 if !v.is_null() {
                     store.insert(key, v);
                 }
             }
         }
+        let sources = if with_sources { self.userapis.export_all()? } else { Value::Array(Vec::new()) };
         Ok(json!({
             "app": "lx-am",
             "schema": 1,
             "exportedAt": lx_core::util::now_ms(),
             "store": Value::Object(store),
-            "sources": self.userapis.export_all()?,
+            "sources": sources,
         }))
     }
 
     /// 导入备份：写回 store 键、去重导入音源并重启运行时、重放下载设置。
     /// 返回摘要（键数 / 新导入的源数）。
-    pub async fn import_payload(&self, payload: &Value) -> Result<Value> {
+    /// `keys = Some([...])` 只写回这些键（其余键一律不动，分项导入不会覆盖别的设置）；
+    /// `with_sources = false` 时跳过音源脚本。
+    pub async fn import_payload(&self, payload: &Value, keys: Option<&[String]>, with_sources: bool) -> Result<Value> {
         if payload.get("app").and_then(|v| v.as_str()) != Some("lx-am") {
             bail!("不是 lx-am 的备份文件");
         }
@@ -168,13 +179,22 @@ impl Service {
         let store_obj = payload.get("store").and_then(|v| v.as_object()).unwrap_or(&empty_map);
         let mut n_keys = 0usize;
         for (k, v) in store_obj {
+            if let Some(ks) = keys {
+                if !ks.iter().any(|x| x == k) {
+                    continue;
+                }
+            }
             self.store.set(k, v)?;
             n_keys += 1;
         }
-        let sources: Vec<userapi::UserApiInfo> = payload
-            .get("sources")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
+        let sources: Vec<userapi::UserApiInfo> = if with_sources {
+            payload
+                .get("sources")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let n_sources = self.userapis.import_all(&sources)?;
         if let Ok(v) = self.store.get("download") {
             Self::apply_download_config(&self.downloads, &v);
@@ -446,6 +466,14 @@ impl Service {
                     bail!("还没有选择文件夹");
                 }
                 Ok(local::scan(&dirs))
+            }
+            "localPic" => {
+                let path: String = arg(&args, "path")?;
+                to_json(local::pic_data_url(&path)?)
+            }
+            "localLyric" => {
+                let path: String = arg(&args, "path")?;
+                to_json(local::lyric_text(&path)?)
             }
             "downloadOpenDir" => {
                 let dir = self.downloads.dir();

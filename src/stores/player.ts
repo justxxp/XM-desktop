@@ -4,6 +4,7 @@ import { api, img, isTauri, localFileUrl, playSrc } from '../lib/api'
 import { byPlayable, notePlayable, pickAlts, searchAll } from '../lib/aggregate'
 import { buildLyric, type LyricLine } from '../lib/lyric'
 import { debounce, parseInterval } from '../lib/format'
+import { QUALITY_NAMES } from '../lib/types'
 import type { MusicInfo, Quality } from '../lib/types'
 import { settings } from './settings'
 import { addRecent } from './library'
@@ -193,6 +194,18 @@ async function loadCover(song: MusicInfo, seq: number) {
 async function loadLyric(song: MusicInfo, seq: number) {
   player.lyric = { lines: [], hasWords: false, credits: [], loading: true, error: '' }
   try {
+    // 本地歌没有在线歌词：读内嵌标签，读不到再找同目录同名 .lrc/.txt
+    if ((song.source as string) === 'local' && song.meta.localPath) {
+      const text = await api.localLyric(song.meta.localPath)
+      if (seq !== loadSeq) return
+      if (text) {
+        const { lines, hasWords, credits } = buildLyric({ lyric: text })
+        player.lyric = { lines, hasWords, credits, loading: false, error: lines.length ? '' : '暂无歌词' }
+        return
+      }
+      player.lyric = { lines: [], hasWords: false, credits: [], loading: false, error: '暂无歌词' }
+      return
+    }
     const info = await api.lyric(song)
     if (seq !== loadSeq) return
     const { lines, hasWords, credits } = buildLyric(info)
@@ -234,6 +247,17 @@ async function load(index: number, autoplay = true) {
       player.via = ''
       player.fallback = false
       loadedUrlFor = song.id
+      // 内嵌封面（data URL）异步补上，列表/胶囊/播放页都用同一个 player.cover
+      player.cover = song.meta.picUrl || ''
+      if (!player.cover) {
+        const lp = pick.meta.localPath
+        void api
+          .localPic(lp)
+          .then(u => {
+            if (u && current.value?.id === song.id) player.cover = u
+          })
+          .catch(() => {})
+      }
       audio.src = localFileUrl(pick.meta.localPath)
       await audio.play()
       addRecent(song)
@@ -290,6 +314,69 @@ async function load(index: number, autoplay = true) {
     if (!ok) return fail(msg)
     setPendingSeek(song.id, player.time > 1 ? player.time : 0)
     void load(player.index, true)
+  }
+}
+
+/**
+ * 临时给「当前这首」换一档音质重新取链（点胶囊上的音源徽标、选音质时用）。
+ * 成功：换链接继续播，进度保持在原处；失败：什么都不动，原来那条流照常在放。
+ * 只影响当前这首，不改 `settings.quality`（切歌就回到设置值）。
+ */
+export async function requalify(q: Quality): Promise<boolean> {
+  const song = current.value
+  if (!song) return false
+  const pick = altOf(song).pick ?? song
+  if (pick.meta.localPath) {
+    toast('本地文件无需换音质')
+    return false
+  }
+  if (player.quality === q && loadedUrlFor === song.id) {
+    toast(`已经是 ${QUALITY_NAMES[q]}`)
+    return true
+  }
+  const seq = ++loadSeq
+  const at = now()
+  player.loading = true
+  try {
+    const hit = await api.audioCached(pick.id, q).catch(() => null)
+    if (seq !== loadSeq) return false
+    let src: string | null = hit ? await playSrc(hit) : null
+    let via = ''
+    let gotQ: Quality = q
+    if (hit && src) {
+      cacheKeyFor = hit.key
+      via = hit.via ?? ''
+      gotQ = hit.quality
+    } else {
+      const got = await api.musicUrl(pick, q)
+      if (seq !== loadSeq || current.value?.id !== song.id) return false
+      src = got.url
+      via = got.via ?? ''
+      gotQ = got.quality
+      cacheKeyFor = ''
+    }
+    if (seq !== loadSeq || current.value?.id !== song.id || !src) return false
+    audio.src = src
+    loadedUrlFor = song.id
+    player.quality = gotQ
+    player.via = via
+    player.fallback = false
+    audio.addEventListener(
+      'loadedmetadata',
+      () => {
+        if (seq === loadSeq && at > 0) audio.currentTime = at
+      },
+      { once: true },
+    )
+    await audio.play()
+    player.loading = false
+    toast(`已切到 ${QUALITY_NAMES[gotQ]}`)
+    return true
+  } catch (e) {
+    player.loading = false
+    // 取链失败不改动任何状态：原来的 audio.src 还在播
+    if (seq === loadSeq) toast(`该音质取链失败，继续按原音质播放`, 'error', 3200)
+    return false
   }
 }
 

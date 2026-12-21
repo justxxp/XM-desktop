@@ -903,6 +903,11 @@ where
 
 /// `%USERPROFILE%\Music\XM`, matching what Explorer calls 音乐.
 pub fn default_music_dir() -> PathBuf {
+    // 跟随系统「音乐」文件夹（Windows 上用户常把它重定向到 D 盘，
+    // dirs::audio_dir() 走 known folder，能拿到重定向后的真实位置）。
+    if let Some(p) = dirs::audio_dir() {
+        return p.join("XM");
+    }
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join("Music").join("XM")
 }

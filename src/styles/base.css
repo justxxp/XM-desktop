@@ -9,8 +9,9 @@
 
   --bg: #ffffff;
   --bg-elev: #ffffff;
-  --sidebar: #fbfbfc;
-  --toolbar: rgba(255, 255, 255, 0.82);
+  /* 统一底色（参照 QUE：侧栏与内容同族浅色，靠 hairline 和 hover 底分层，不靠色块） */
+  --sidebar: #ffffff;
+  --toolbar: transparent;
   --card: #ffffff;
   --card-border: #f1f3f6;
   --lcd: #f6f7f9;
@@ -24,7 +25,7 @@
   --text-2: #6e6e73;
   --text-3: #a3a3a8;
   --shadow-art: 0 6px 18px rgba(16, 24, 40, 0.1), 0 1px 3px rgba(16, 24, 40, 0.06);
-  --shadow-card: 0 4px 18px rgba(16, 24, 40, 0.05), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-card: none;
   --shadow-pop: 0 12px 40px rgba(16, 24, 40, 0.14), 0 0 0 0.5px rgba(16, 24, 40, 0.06);
   --placeholder: linear-gradient(135deg, #eef1f5, #e3e7ee);
 
@@ -49,8 +50,8 @@
   --accent-wash: rgba(52, 129, 250, 0.16);
   --bg: #17181c;
   --bg-elev: #1e1f24;
-  --sidebar: #1a1b20;
-  --toolbar: rgba(23, 24, 28, 0.84);
+  --sidebar: #17181c;
+  --toolbar: transparent;
   --card: #1e1f24;
   --card-border: #26272d;
   --lcd: #212228;
@@ -64,7 +65,7 @@
   --text-2: #9a9ba1;
   --text-3: #6e6f76;
   --shadow-art: 0 6px 20px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
-  --shadow-card: 0 4px 18px rgba(0, 0, 0, 0.28);
+  --shadow-card: none;
   --shadow-pop: 0 14px 44px rgba(0, 0, 0, 0.55), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
   --placeholder: linear-gradient(135deg, #26272d, #1e1f24);
   color-scheme: dark;
@@ -77,8 +78,8 @@
 :root[data-glass='1'] {
   --bg: transparent;
   --bg-elev: rgba(255, 255, 255, 0.9);
-  --sidebar: rgba(251, 251, 252, 0.62);
-  --toolbar: rgba(255, 255, 255, 0.58);
+  --sidebar: transparent;
+  --toolbar: transparent;
   --card: rgba(255, 255, 255, 0.72);
   --card-border: rgba(255, 255, 255, 0.8);
   --lcd: rgba(246, 247, 249, 0.7);
@@ -88,7 +89,7 @@
   --row-alt: rgba(250, 251, 252, 0.5);
   --row-hover: rgba(244, 246, 249, 0.82);
   --sep: rgba(226, 230, 237, 0.8);
-  --shadow-card: 0 6px 24px rgba(16, 24, 40, 0.07), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-card: none;
 }
 :root[data-glass='1'] body {
   background:
@@ -102,8 +103,8 @@
 :root[data-glass='1'][data-theme='dark'] {
   --bg: transparent;
   --bg-elev: rgba(32, 33, 39, 0.9);
-  --sidebar: rgba(26, 27, 32, 0.6);
-  --toolbar: rgba(24, 25, 30, 0.58);
+  --sidebar: transparent;
+  --toolbar: transparent;
   --card: rgba(32, 33, 39, 0.72);
   --card-border: rgba(255, 255, 255, 0.07);
   --lcd: rgba(33, 34, 40, 0.7);
@@ -133,7 +134,7 @@
   background-attachment: fixed;
 }
 :root[data-glass='1'][data-tint='1'] {
-  --sidebar: hsl(var(--tint-h) 40% 98% / 0.6);
+  --sidebar: transparent;
   --toolbar: hsl(var(--tint-h) 40% 99% / 0.56);
   --card: hsl(var(--tint-h) 55% 99% / 0.7);
   --lcd: hsl(var(--tint-h) 40% 97% / 0.68);
@@ -394,8 +395,8 @@ img {
 .card {
   background: var(--card);
   border: 1px solid var(--card-border);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card);
+  border-radius: 12px;
+  box-shadow: none;
 }
 .text-input {
   height: 32px;

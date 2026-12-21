@@ -95,23 +95,24 @@ if (isTauri) {
 onMounted(() => {
   if (isTauri) setupTaskbar()
   // 鼠标侧键 = 后退/前进，对齐系统默认习惯（Windows WebView2 里是 XButton1/XButton2，
-  // 在 DOM 里表现为 pointer/mouse 的 button 3 与 4）。只在 mouseup 处理一次，避免双触发。
-  window.addEventListener('mouseup', e => {
-    if (e.button === 3) {
-      e.preventDefault()
-      router.back()
-    } else if (e.button === 4) {
-      e.preventDefault()
-      router.forward()
-    }
-  })
-  // 部分环境下侧键走 auxclick，同样接住
-  window.addEventListener('auxclick', e => {
+  // 在 DOM 里表现为 mouse 的 button 3 与 4）。
+  // 坑：一次物理按键会同时产生 mouseup 和 auxclick，两边都导航就会退两步（跳过上一页）。
+  // 所以两个事件都接住，但共用一个 200ms 闸门，一次按键只认第一次。
+  let lastSideNav = 0
+  const sideNav = (dir: 1 | -1) => {
+    const now = performance.now()
+    if (now - lastSideNav < 200) return
+    lastSideNav = now
+    if (dir < 0) router.back()
+    else router.forward()
+  }
+  const onSideButton = (e: MouseEvent) => {
     if (e.button !== 3 && e.button !== 4) return
     e.preventDefault()
-    if (e.button === 3) router.back()
-    else router.forward()
-  })
+    sideNav(e.button === 3 ? -1 : 1)
+  }
+  window.addEventListener('mouseup', onSideButton)
+  window.addEventListener('auxclick', onSideButton)
   window.addEventListener('keydown', e => {
     if (typing(e)) return
     const mod = e.ctrlKey || e.metaKey

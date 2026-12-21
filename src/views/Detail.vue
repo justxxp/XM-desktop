@@ -11,7 +11,7 @@ import { confirmDialog, openMenu, toast } from '../stores/ui'
 import type { MenuItem } from '../stores/ui'
 import { addDownloads } from '../stores/download'
 import { exportPlaylist } from '../lib/lxmc'
-import { settings } from '../stores/settings'
+import { downloadQualityValue, settings } from '../stores/settings'
 import Cover from '../components/Cover.vue'
 import Icon from '../components/Icon.vue'
 import SongTable from '../components/SongTable.vue'
@@ -44,7 +44,12 @@ const songs = computed(() => (local.value ? local.value.list : online.value.list
 const title = computed(() => (local.value ? local.value.name : online.value.name))
 const art = computed(() => {
   if (!local.value) return online.value.img || songs.value.find(s => s.meta.picUrl)?.meta.picUrl || ''
-  return ''
+  // 资料库页（喜欢 / 最近播放 / 自建列表）以前一律返回空，落到那颗大蓝心/大时钟。
+  // 现在用第一首有封面的歌的专辑封面，列表变了（加歌/换首曲）computed 自动跟着变；
+  // 真的一首都还没封面时才回落到原来的大图标。
+  const first = songs.value[0]?.meta.picUrl
+  if (first) return first
+  return songs.value.find(s => s.meta.picUrl)?.meta.picUrl || ''
 })
 const mosaic = computed(() => (local.value ? songs.value.filter(s => s.meta.picUrl).slice(0, 4) : []))
 const kindLabel = computed(() => ({ chart: '排行榜', playlist: '歌单', liked: '资料库', recent: '资料库', list: '播放列表' })[props.kind])
@@ -114,7 +119,7 @@ watch(() => [props.kind, props.source, props.bangid, props.id], () => load(true)
 async function downloadAll() {
   if (!songs.value.length) return
   try {
-    const n = await addDownloads(songs.value, settings.quality)
+    const n = await addDownloads(songs.value, downloadQualityValue())
     toast(`已加入下载队列 ${n} 首，可在侧栏「下载」查看进度`)
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e), 'error', 4000)
@@ -140,8 +145,16 @@ function finishRename() {
 async function doExport() {
   if (!songs.value.length) return
   try {
-    const ext = await exportPlaylist(title.value, songs.value, local.value?.id)
-    toast(`已导出「${title.value}」· ${songs.value.length} 首（.${ext}）`)
+    const r = await exportPlaylist(title.value, songs.value, local.value?.id)
+    if (r.canceled) {
+      toast('已取消导出')
+      return
+    }
+    toast(
+      r.path
+        ? `已保存到 ${r.path}`
+        : `已导出「${title.value}」· ${songs.value.length} 首（.${r.ext}），位置由浏览器决定`,
+    )
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e), 'error', 4000)
   }

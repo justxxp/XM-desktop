@@ -30,6 +30,14 @@ function play(i: number) {
   if (s.id === playingId.value) return toggle()
   playList(props.songs, i)
 }
+/**
+ * 行双击 = 播放。但右侧操作列（心形/更多）上的连点也会冒泡成 dblclick，
+ * 于是"快速点两下喜欢"会把正在放的歌暂停掉。这一列上的事件一律不当双击处理。
+ */
+function rowDblclick(e: MouseEvent, i: number) {
+  if ((e.target as HTMLElement | null)?.closest('.c-act')) return
+  play(i)
+}
 function menu(e: MouseEvent, s: MusicInfo) {
   selected.value = s.id
   songMenu(e, [s], { router, listId: props.listId })
@@ -52,7 +60,7 @@ function menu(e: MouseEvent, s: MusicInfo) {
       class="row"
       :class="{ sel: selected === s.id, now: s.id === playingId }"
       @click="selected = s.id"
-      @dblclick="play(i)"
+      @dblclick="rowDblclick($event, i)"
       @contextmenu="menu($event, s)"
     >
       <div class="c-idx">
@@ -80,7 +88,13 @@ function menu(e: MouseEvent, s: MusicInfo) {
       <div v-if="album" class="ellipsis sub" :title="s.meta.albumName">{{ s.meta.albumName }}</div>
       <div class="c-time sub">{{ s.interval || '' }}</div>
       <div class="c-act">
-        <button class="like" :class="{ on: isLiked(s) }" :title="isLiked(s) ? '取消喜欢' : '喜欢'" @click.stop="toggleLike(s)">
+        <button
+          class="like"
+          :class="{ on: isLiked(s) }"
+          :title="isLiked(s) ? '取消喜欢' : '喜欢'"
+          @click.stop="toggleLike(s)"
+          @dblclick.stop
+        >
           <Icon :name="isLiked(s) ? 'heartFill' : 'heart'" :size="15" />
         </button>
         <button class="more" title="更多" @click.stop="menu($event, s)"><Icon name="ellipsis" :size="16" /></button>

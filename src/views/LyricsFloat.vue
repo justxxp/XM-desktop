@@ -137,8 +137,10 @@ async function close() {
 
 // 外观（颜色/字号/行距/对齐）由 LyricsView 自身从 settings 读取——主界面歌词与
 // 桌面歌词共用同一套设置，这里不再叠外层变量（组件自身声明会遮蔽外层）。
+// 透明度改成 CSS 变量：文字/底色各自按 alpha 压暗，整窗不设 opacity——
+// 透明置顶窗一旦根元素 opacity<1，每帧都要离屏合成，就是"一顿一顿"的主因。
 const rootStyle = computed(() => ({
-  opacity: Math.min(1, Math.max(0.2, settings.dlOpacity)),
+  '--dl-op': String(Math.min(1, Math.max(0.2, settings.dlOpacity))),
 }))
 </script>
 
@@ -171,9 +173,10 @@ const rootStyle = computed(() => ({
   overflow: hidden;
   position: relative;
   border-radius: 12px;
-  /* 未锁定时给一层淡背景+阴影，能看清窗口边界；锁定/穿透后完全隐形 */
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 4px 18px rgba(0, 0, 0, 0.45);
-  background: rgba(0, 0, 0, 0.28);
+  /* 未锁定时给一层淡背景 + 内描边（不用外阴影：外阴影会外扩重绘区，
+     在逐帧变化的透明窗口里很贵）；锁定/穿透后完全隐形 */
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, calc(0.3 * var(--dl-op, 1)));
 }
 .float.locked {
   cursor: not-allowed;

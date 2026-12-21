@@ -158,11 +158,13 @@ pub(crate) fn qualities_for(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -
 
 fn pick_qualities(info: &MusicInfo, want: &str, caps: &[String]) -> Vec<String> {
     let has = |q: &str| info.meta._qualitys.contains_key(q) || info.meta.qualitys.iter().any(|x| x.ty == q);
-    let start = QUALITY_ORDER.iter().position(|q| *q == want).unwrap_or(2);
+    // "best" = 不管设置、直接从该源能给的最高档往下试（下载的「最高（自动）」用）。
+    let best = want == "best";
+    let start = if best { 0 } else { QUALITY_ORDER.iter().position(|q| *q == want).unwrap_or(2) };
     QUALITY_ORDER[start..]
         .iter()
         .filter(|q| caps.iter().any(|c| c == *q) && (info.meta.qualitys.is_empty() || has(q)))
-        .take(2)
+        .take(if best { QUALITY_ORDER.len() } else { 2 })
         .map(|q| q.to_string())
         .collect()
 }

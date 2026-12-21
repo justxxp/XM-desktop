@@ -29,6 +29,8 @@ const lines = computed(() => player.lyric.lines)
 const showIntro = computed(() => lines.value.length > 0 && lines.value[0].time > 3)
 
 function measure() {
+  spanRow = -1
+  spans = []
   tops.value = lineEls.value.map(el => el.offsetTop)
   dotsTop.value = dotsEl.value?.offsetTop ?? 0
   height.value = box.value?.clientHeight ?? 600
@@ -50,17 +52,19 @@ const baseY = computed(() => {
   return anchor.value - top
 })
 
+/**
+ * 位移交给外层 `.inner` 一个人做（rAF 里只改一个 transform），行内只负责
+ * 模糊/颜色 —— 原来二十多行各自 translateY + will-change，每行一个合成层，
+ * 透明置顶窗口里逐帧重合成就是"一顿一顿"的来源。
+ */
+const shiftY = computed(() => baseY.value - (manual.value ? manualOffset.value : 0))
+
 function lineStyle(i: number) {
-  const y = baseY.value - (manual.value ? manualOffset.value : 0)
   const d = i - idx.value
-  const delay = manual.value ? 0 : d >= -1 ? Math.min(Math.max(d + 1, 0), 9) * 45 : 0
   const dist = Math.abs(d)
+  // 手动滚动（滚轮）期间抑制远处模糊：滚动中不做 blur，回位后再恢复
   const blur = settings.lyricBlur && !manual.value && dist > 0 ? Math.min(dist, 4) * (props.compact ? 0.5 : 0.85) : 0
-  return {
-    transform: `translateY(${y}px)`,
-    transitionDelay: `${delay}ms, 0ms, 0ms`,
-    filter: blur ? `blur(${blur}px)` : 'none',
-  }
+  return { filter: blur ? `blur(${blur}px)` : 'none' }
 }
 
 function onWheel(e: WheelEvent) {
@@ -84,6 +88,10 @@ function click(i: number) {
   seek(l.time)
 }
 
+let wordAt = 0
+let spanRow = -1
+let spans: HTMLElement[] = []
+
 function tick() {
   raf = requestAnimationFrame(tick)
   const ls = lines.value
@@ -91,21 +99,24 @@ function tick() {
   const t = now()
   const i = activeIndex(ls, t)
   if (i !== idx.value) idx.value = i
-  // Word-by-word fill on the active line.
+  // 词填充降到 ~25fps：再快人眼也看不出来，但每帧改一堆内联样式会一直重绘该行
+  if (t - wordAt < 0.04) return
+  wordAt = t
   const line = ls[i]
   if (line?.words && i >= 0) {
-    const el = lineEls.value[i]
-    const spans = el?.querySelectorAll<HTMLElement>('.w')
-    if (spans) {
-      line.words.forEach((w, k) => {
-        const p = w.end > w.start ? Math.min(1, Math.max(0, (t - w.start) / (w.end - w.start))) : t >= w.start ? 1 : 0
-        const s = spans[k]
-        if (s && s.dataset.p !== p.toFixed(3)) {
-          s.dataset.p = p.toFixed(3)
-          s.style.setProperty('--p', String(p))
-        }
-      })
+    // 行内 span 只在切行时查一次，之后一直复用
+    if (spanRow !== i) {
+      spanRow = i
+      spans = Array.from(lineEls.value[i]?.querySelectorAll<HTMLElement>('.w') ?? [])
     }
+    line.words.forEach((w, k) => {
+      const p = w.end > w.start ? Math.min(1, Math.max(0, (t - w.start) / (w.end - w.start))) : t >= w.start ? 1 : 0
+      const el = spans[k]
+      if (el && el.dataset.p !== p.toFixed(2)) {
+        el.dataset.p = p.toFixed(2)
+        el.style.setProperty('--p', String(p))
+      }
+    })
   }
   // Pause dots fill up across the gap.
   if (dotsEl.value && i < 0 && ls[0]) {
@@ -131,6 +142,15 @@ function setRef(el: unknown, i: number) {
 // 歌词外观：同一组件、两套独立设置——主界面歌词（scope=main，全屏卡拉OK可以调大）
 // 与桌面歌词（scope=desktop）各读各的键，互不干扰。
 // 必须写在组件根元素上——组件自身声明的 --size/--hl 会遮蔽外层继承来的同名变量。
+/** #rrggbb → rgba(r,g,b,a)，桌面歌词要按透明度整体压暗而又不想用 CSS opacity
+ * （根元素 opacity < 1 会让整个透明置顶窗被迫离屏合成，滚动就掉帧）。 */
+function withAlpha(hex: string, a: number) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return hex
+  const n = parseInt(m[1], 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`
+}
+
 const rootStyle = computed(() => {
   const desk = props.scope === 'desktop'
   const colorKey = desk ? settings.dlColor : settings.lyricColor
@@ -144,8 +164,9 @@ const rootStyle = computed(() => {
     '--origin': align === 'left' ? 'left' : align === 'right' ? 'right' : 'center',
   }
   if (desk) {
-    s['--hl'] = dlColorOf(colorKey).main
-    s['--dim'] = 'rgba(255, 255, 255, 0.42)' // 悬浮窗透明底，用半透明白
+    const op = Math.min(1, Math.max(0.2, settings.dlOpacity))
+    s['--hl'] = withAlpha(dlColorOf(colorKey).main, op)
+    s['--dim'] = `rgba(255, 255, 255, ${0.42 * op})` // 悬浮窗透明底，用半透明白
   } else if (colorKey !== 'theme') {
     s['--hl'] = dlColorOf(colorKey).main
   }
@@ -158,7 +179,7 @@ const rootStyle = computed(() => {
     <div v-if="!current" class="state">没有在播放</div>
     <div v-else-if="player.lyric.loading" class="state"><span class="spin" /></div>
     <div v-else-if="!lines.length" class="state">{{ player.lyric.error || '暂无歌词' }}</div>
-    <div v-else class="inner">
+    <div v-else class="inner" :style="{ transform: `translate3d(0, ${shiftY}px, 0)` }">
       <div
         ref="dotsEl"
         class="line dots-line"
@@ -215,6 +236,13 @@ const rootStyle = computed(() => {
 }
 .inner {
   padding: 0 8% 0 4%;
+  /* 唯一在动的图层：所有行跟着它整体平移（弹簧曲线一次跑完，不会各行抢帧） */
+  transition: transform 0.5s var(--ease-spring);
+  will-change: transform;
+}
+.lyrics.manual .inner {
+  /* 滚轮拖动时瞬时跟手，松手后才用弹簧慢慢回位 */
+  transition: none;
 }
 .compact .inner {
   padding: 0 18px;
@@ -239,8 +267,8 @@ const rootStyle = computed(() => {
   color: var(--dim);
   text-align: inherit;
   transform-origin: var(--origin, left) center;
-  transition: transform 0.75s var(--ease-spring), filter 0.5s ease, color 0.35s ease;
-  will-change: transform;
+  /* 只过渡颜色与模糊：位移全交给 .inner，行内不再建合成层 */
+  transition: filter 0.45s ease, color 0.35s ease, background 0.2s ease;
   cursor: pointer;
 }
 .line:hover {
@@ -258,7 +286,6 @@ const rootStyle = computed(() => {
   font-weight: 600;
   line-height: 1.7;
   color: var(--dim);
-  transition: transform 0.75s var(--ease-spring);
 }
 .sub {
   margin-top: 4px;

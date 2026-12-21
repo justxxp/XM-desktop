@@ -47,13 +47,14 @@ const active = (p: string) => computed(() => route.path === p)
 const isHome = active('/')
 
 // 侧栏宽度：拖右侧手柄实时改，窄到阈值以下自动收成只剩图标
-const MIN_W = 72
+// 收起态宽度（只剩图标，比早期 72 再窄一档）
+const MIN_W = 56
 const EXPANDED_W = 208
 const MAX_W = 320
-// 参考 QueMusic（Options.barWidth: isSmall ? 74 : 210，动画 120ms OutCubic）：
-// 只有真拖到很窄才切成图标态，别"还没想收就被收掉"。
-const COLLAPSE_AT = 120
-const SNAP_OPEN_AT = 150
+// 展开态允许一路缩到「最近播放」四个字刚好显示出来的宽度（13.5px × 4 字 ≈ 54，
+// 加图标 20 + gap 10 + 左右 padding 22 ≈ 106），比这更窄才切成图标态。
+const COLLAPSE_AT = 104
+const SNAP_OPEN_AT = 132
 const width = ref(settings.sidebarWidth || 236)
 const dragging = ref(false)
 const lastExpanded = ref(width.value >= COLLAPSE_AT ? width.value : EXPANDED_W)
@@ -248,10 +249,10 @@ onMounted(() => {
 .sidebar.collapsed .item .txt {
   display: none;
 }
-/* 收起后图标单独占位，放大 1/3 才不至于在选中色块里显得空 */
+/* 收起后图标单独占位；栏更窄了，图标相应收一点，避免贴着选中色块边缘 */
 .sidebar.collapsed .item :deep(.icon) {
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
   stroke-width: 2;
 }
 .sidebar.collapsed .item.ghost span {

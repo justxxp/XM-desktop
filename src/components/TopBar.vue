@@ -140,7 +140,9 @@ onMounted(() => {
   align-items: center;
   gap: 12px;
   padding: 0 16px;
-  background: var(--bg);
+  /* 顶栏不再自成一条白带：跟内容同色，只用一根 hairline 分隔（QUE 的做法） */
+  background: transparent;
+  border-bottom: 1px solid var(--sep);
   position: relative;
   z-index: 5;
 }

@@ -10,8 +10,10 @@
 //! [`file_http`] — the same range logic the audio cache uses, so seeking works.
 
 use crate::audiocache::{parse_range, sniff_audio, AudioBody, RANGE_SLICE};
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::prelude::Accessor;
+use lofty::tag::items::ItemKey;
 use lx_core::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -25,12 +27,29 @@ const AUDIO_EXT: [&str; 11] = ["mp3", "flac", "m4a", "aac", "wav", "ogg", "oga",
 const MAX_DEPTH: u8 = 6;
 const MAX_FILES: usize = 5000;
 
-/// `%USERPROFILE%\Music` — what Explorer calls 音乐.
+/// 系统的「音乐」文件夹。优先问 known folder（`dirs::audio_dir()` 在 Windows 上走
+/// SHGetKnownFolderPath，用户把音乐重定向到 D 盘时会如实返回 D 盘路径）；
+/// 拿不到才退回 `%USERPROFILE%\Music`。
 pub fn music_dir() -> PathBuf {
+    if let Some(p) = dirs::audio_dir() {
+        return p;
+    }
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join("Music")
+}
+
+/// 同目录同名外挂歌词（很多人把歌词放在歌边上）。
+fn sidecar_lyric(path: &Path) -> Option<PathBuf> {
+    for ext in ["lrc", "LRC", "txt", "TXT"] {
+        let mut p = path.to_path_buf();
+        p.set_extension(ext);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
 }
 
 fn ext_of(path: &Path) -> Option<String> {
@@ -52,8 +71,16 @@ fn row(path: &Path) -> Option<Value> {
     let mut singer = String::new();
     let mut album = String::new();
     let mut secs = 0u64;
+    let mut has_pic = false;
+    let mut has_lyric = false;
     if let Ok(tagged) = lofty::read_from_path(path) {
         if let Some(t) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            has_pic = t.pictures().first().is_some();
+            has_lyric = t
+                .get_string(&ItemKey::Lyrics)
+                .or_else(|| t.get_string(&ItemKey::UnsyncLyrics))
+                .map(|x| !x.trim().is_empty())
+                .unwrap_or(false);
             if let Some(ti) = t.title() {
                 let ti = ti.trim();
                 if !ti.is_empty() {
@@ -93,7 +120,104 @@ fn row(path: &Path) -> Option<Value> {
         "size": meta.len(),
         "mtime": mtime,
         "duration": secs,
+        // 列表里只给布尔位：内嵌封面动辄几百 KB，塞进 5000 行会变成几十 MB
+        "hasPic": has_pic,
+        "hasLyric": has_lyric || sidecar_lyric(path).is_some(),
     }))
+}
+
+/// 封面 data-url 的小 LRU（200 条）：滚动列表时同一首歌不会反复解码。
+static PIC_CACHE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+const PIC_CACHE_MAX: usize = 200;
+
+fn pic_cache_get(key: &str) -> Option<String> {
+    let mut g = PIC_CACHE.lock().ok()?;
+    if let Some(i) = g.iter().position(|(k, _)| k == key) {
+        let v = g.remove(i);
+        let out = v.1.clone();
+        g.push(v);
+        return Some(out);
+    }
+    None
+}
+
+fn pic_cache_put(key: String, val: String) {
+    if let Ok(mut g) = PIC_CACHE.lock() {
+        g.push((key, val));
+        if g.len() > PIC_CACHE_MAX {
+            let drop = g.len() - PIC_CACHE_MAX;
+            g.drain(0..drop);
+        }
+    }
+}
+
+fn mime_of(pic: &lofty::picture::Picture) -> &'static str {
+    use lofty::picture::MimeType;
+    match pic.mime_type() {
+        Some(MimeType::Png) => "image/png",
+        Some(MimeType::Bmp) => "image/bmp",
+        Some(MimeType::Gif) => "image/gif",
+        Some(MimeType::Tiff) => "image/tiff",
+        _ => "image/jpeg",
+    }
+}
+
+/// 读出内嵌封面（优先 CoverFront），返回 `data:image/...;base64,...`。
+pub fn pic_data_url(path: &str) -> Result<Option<String>> {
+    if let Some(v) = pic_cache_get(path) {
+        return Ok(Some(v));
+    }
+    let p = PathBuf::from(path);
+    if !p.is_file() {
+        return Ok(None);
+    }
+    let Ok(tagged) = lofty::read_from_path(&p) else {
+        return Ok(None);
+    };
+    let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
+        return Ok(None);
+    };
+    let pics = tag.pictures();
+    if pics.is_empty() {
+        return Ok(None);
+    }
+    let pic = pics
+        .iter()
+        .find(|x| matches!(x.picture_type(), lofty::picture::PictureType::CoverFront))
+        .unwrap_or(&pics[0]);
+    let b64 = B64.encode(pic.data());
+    let url = format!("data:{};base64,{}", mime_of(pic), b64);
+    pic_cache_put(path.to_string(), url.clone());
+    Ok(Some(url))
+}
+
+/// 歌词：先内嵌，再同目录同名 `.lrc/.txt`。
+pub fn lyric_text(path: &str) -> Result<Option<String>> {
+    let p = PathBuf::from(path);
+    if !p.is_file() {
+        return Ok(None);
+    }
+    if let Ok(tagged) = lofty::read_from_path(&p) {
+        if let Some(t) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            if let Some(l) = t
+                .get_string(&ItemKey::Lyrics)
+                .or_else(|| t.get_string(&ItemKey::UnsyncLyrics))
+            {
+                let l = l.trim();
+                if !l.is_empty() {
+                    return Ok(Some(l.to_string()));
+                }
+            }
+        }
+    }
+    if let Some(sc) = sidecar_lyric(&p) {
+        if let Ok(txt) = std::fs::read_to_string(&sc) {
+            if !txt.trim().is_empty() {
+                return Ok(Some(txt));
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn walk(dir: &Path, depth: u8, out: &mut Vec<Value>) {

@@ -27,6 +27,47 @@ export const userApiLabel = computed(() => {
   }
 })
 
+/**
+ * 音源别名（两字短名，显示在播放胶囊上）。
+ * 纯前端持久化在 store 的 `userApiAlias` 里 —— 不动 Rust 的 list.json，
+ * 也不影响取链；via 是后端给的名字，按名字反查 id 即可。
+ */
+export const userApiAlias = reactive<Record<string, string>>({})
+let aliasLoaded = false
+
+async function loadAlias() {
+  if (aliasLoaded) return
+  aliasLoaded = true
+  try {
+    const raw = await api.storeGet<Record<string, string>>('userApiAlias')
+    if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw)) if (typeof v === 'string' && v) userApiAlias[k] = v
+    }
+  } catch {
+    /* 没有这个键就用名字前两字 */
+  }
+}
+
+export function idOfViaName(name: string | undefined | null): string {
+  if (!name) return ''
+  return userApiState.list.find(a => a.name === name)?.id ?? ''
+}
+
+/** 别名优先，没设就取名字前两个字；名字都没有就空（不显示徽标）。 */
+export function aliasOf(id: string | undefined | null, name?: string | null): string {
+  const key = id || idOfViaName(name)
+  if (key && userApiAlias[key]) return userApiAlias[key]
+  const n = name || userApiState.list.find(a => a.id === key)?.name || ''
+  return n.slice(0, 2)
+}
+
+export function setAlias(id: string, alias: string) {
+  const v = alias.trim().slice(0, 4)
+  if (v) userApiAlias[id] = v
+  else delete userApiAlias[id]
+  void api.storeSet('userApiAlias', { ...userApiAlias }).catch(() => {})
+}
+
 export function scriptStatusOf(id: string): ScriptStatus | undefined {
   return (userApiState.status.scripts ?? []).find(x => x.id === id)
 }
@@ -95,6 +136,7 @@ export async function refreshUserApi() {
     userApiState.list = list
     userApiState.status = status
     void loadOrder()
+    void loadAlias()
     clearTimeout(timer)
     if (status.status === 'loading') timer = setTimeout(refreshUserApi, 700)
   } catch (e) {

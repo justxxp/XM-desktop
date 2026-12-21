@@ -4,7 +4,8 @@ import type { MusicInfo, Quality } from '../lib/types'
 import { addToList, createPlaylist, isLiked, library, removeFromList, toggleLike } from './library'
 import { addToQueue, playNext, playSong } from './player'
 import { addDownloads } from './download'
-import { settings } from './settings'
+import { current, player } from './player'
+import { downloadQualityLabel, downloadQualityValue } from './settings'
 import { openMenu, toast, type MenuItem } from './ui'
 
 /** Right-click / "…" menu for one or more songs. */
@@ -17,7 +18,7 @@ export function songMenu(
   const one = songs.length === 1 ? songs[0] : null
   const liked = one ? isLiked(one) : false
   const items: MenuItem[] = []
-  const queue = async (q: Quality) => {
+  const queue = async (q: Quality | 'best') => {
     try {
       const n = await addDownloads(songs, q)
       toast(n > 1 ? `已加入下载队列 ${n} 首` : `已开始下载「${songs[0].name}」`)
@@ -53,10 +54,15 @@ export function songMenu(
     ],
   })
   const qualities: Quality[] = ['128k', '320k', 'flac', 'flac24bit']
+  // 「当前音质」必须是这首歌真的在放的音质（后端取链命中的那一档），
+  // 不是设置里的偏好。菜单对象不是当前播放曲时，回落到「默认下载音质」。
+  const liveQ = one && current.value?.id === one.id ? player.quality : null
+  const headLabel = liveQ ? `当前音质（${QUALITY_NAMES[liveQ]}）` : `下载音质（${downloadQualityLabel()}）`
+  const headQ: Quality | 'best' = liveQ ?? downloadQualityValue()
   items.push({
     label: songs.length > 1 ? `下载 ${songs.length} 首` : '下载',
     children: [
-      { label: `当前音质（${QUALITY_NAMES[settings.quality]}）`, action: () => void queue(settings.quality) },
+      { label: headLabel, action: () => void queue(headQ) },
       { divider: true, label: '' },
       ...qualities.map(q => ({ label: QUALITY_NAMES[q], action: () => void queue(q) })),
     ],

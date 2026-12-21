@@ -15,6 +15,7 @@
  * gzip 用浏览器的 CompressionStream（Chromium 80+ 起有，WebView2 也支持）；
  * 万一环境不支持，导出会退化成 `.json`（洛雪同样能导入明文 json）。
  */
+import { api, isTauri } from './api'
 import type { MusicInfo } from './types'
 
 export interface LxmcPart {
@@ -75,7 +76,15 @@ function toPortable(song: MusicInfo): MusicInfo {
  * 导出歌单：`{ type: 'playListPart_v2', data: { name, list } }` → gzip → 下载 `.lxmc`
  * 返回实际使用的后缀，方便调用方提示。
  */
-export async function exportPlaylist(name: string, songs: MusicInfo[], listId?: string): Promise<'lxmc' | 'json'> {
+export interface ExportResult {
+  ext: 'lxmc' | 'json'
+  /** 桌面端：用户选定的绝对路径（能直接告诉用户存哪了） */
+  path?: string
+  /** 用户取消了保存框 */
+  canceled?: boolean
+}
+
+export async function exportPlaylist(name: string, songs: MusicInfo[], listId?: string): Promise<ExportResult> {
   const payload: LxmcPart = {
     type: 'playListPart_v2',
     data: {
@@ -95,6 +104,13 @@ export async function exportPlaylist(name: string, songs: MusicInfo[], listId?: 
     blob = new Blob([text], { type: 'application/json' })
     ext = 'json'
   }
+  // 桌面端走系统保存框：用户自己选位置，函数拿得到绝对路径，能直接提示「已保存到 …」。
+  // 浏览器预览没有这套东西，退回 <a download>（位置由浏览器决定）。
+  if (isTauri) {
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    const path = await api.saveBytes(`${base}.${ext}`, bytes, ext === 'lxmc' ? '洛雪歌单 (lxmc)' : '歌单 (json)', ext)
+    return path ? { ext, path } : { ext, canceled: true }
+  }
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -103,7 +119,7 @@ export async function exportPlaylist(name: string, songs: MusicInfo[], listId?: 
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 4000)
-  return ext
+  return { ext }
 }
 
 export interface ImportedPlaylist {

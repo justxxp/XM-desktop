@@ -3,8 +3,10 @@
 // 左边一张大封面 + 它的倒影（底下渐隐），下面是极小的一行字；
 // 播放控制不在这页里重造，直接用底部那条胶囊播放条（和主界面同一个组件）。
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { img, nativeLights, platform } from '../lib/api'
 import { current, player } from '../stores/player'
+import { songMenu } from '../stores/songMenu'
 import { ui } from '../stores/ui'
 import ArtBackground from './ArtBackground.vue'
 import Cover from './Cover.vue'
@@ -12,8 +14,16 @@ import Icon from './Icon.vue'
 import LyricsView from './LyricsView.vue'
 import PlayerBar from './PlayerBar.vue'
 import PlayerPanel from './PlayerPanel.vue'
+import SpectrumBar from './SpectrumBar.vue'
 import TrafficLights from './TrafficLights.vue'
 import WindowControls from './WindowControls.vue'
+
+const router = useRouter()
+/** 封面右键：弹跟胶囊「⋯」一模一样的歌曲菜单，位置跟随鼠标 */
+function coverMenu(e: MouseEvent) {
+  if (!current.value) return
+  songMenu(e, [current.value], { router })
+}
 
 const cover = computed(() => player.cover || current.value?.meta.picUrl || '')
 const bgSrc = computed(() => (cover.value && current.value ? img(cover.value, current.value.source, 300) : ''))
@@ -89,13 +99,17 @@ function onLeave() {
 }
 
 // 点一下封面：居中并藏起歌词；再点回左侧显示歌词
+// 注意：倾斜由 pointermove 驱动（鼠标划过就倾斜），这里只管"按下缩放 + 轻点判定"。
+// 右键会走 contextmenu 出菜单，所以这两个处理只认左键，否则右键松手会被误判成轻点。
 let down: { x: number; y: number; t: number } | null = null
 function onDown(e: PointerEvent) {
+  if (e.button !== 0) return
   goal.press = 1
   down = { x: e.clientX, y: e.clientY, t: performance.now() }
   kick()
 }
 function onUp(e: PointerEvent) {
+  if (e.button !== 0) return
   goal.press = 0
   kick()
   if (!down) return
@@ -156,6 +170,7 @@ onBeforeUnmount(() => {
             @pointerdown="onDown"
             @pointerup="onUp"
             @pointercancel="onCancel"
+            @contextmenu.prevent="coverMenu"
           >
             <div class="disc">
               <Cover :src="cover" :source="current.source" :px="640" :radius="10" eager />
@@ -177,6 +192,11 @@ onBeforeUnmount(() => {
 
       <!-- 左侧歌词设置浮窗（不挡右边的歌词） -->
       <PlayerPanel v-if="ui.lyricPanelOpen" />
+
+      <!-- 音波条：贴着底部播放条上方，随播放跳动的柱状频谱 -->
+      <div v-if="current" class="wave">
+        <SpectrumBar />
+      </div>
 
       <!-- 底部：整条胶囊播放条（同一个组件，深色玻璃覆盖） -->
       <div class="dockwrap">
@@ -331,6 +351,15 @@ onBeforeUnmount(() => {
   color: rgba(255, 255, 255, 0.7);
 }
 /* 胶囊在深色页面上换一套变量：白字、白描边的环绕进度、深色玻璃底 */
+.wave {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  z-index: 3;
+  transform: translateX(-50%);
+  opacity: 0.86;
+  pointer-events: none;
+}
 .dockwrap {
   position: relative;
   z-index: 2;

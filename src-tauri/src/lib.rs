@@ -130,15 +130,25 @@ fn open_url(url: String) -> Result<(), String> {
 
 /// 导出用户数据（设置/歌单/最近播放/音源）到 JSON 文件。对话框阻塞在
 /// spawn_blocking 里，不占异步运行时。
+///
+/// `keys`：只导出这些 store 键（分项导出）；不传 = 全量。
+/// `with_sources`：是否带上自定义音源脚本。
 #[tauri::command]
-async fn export_data(svc: tauri::State<'_, Arc<Service>>) -> Result<String, String> {
-    let payload = svc.export_payload().map_err(|e| format!("{e:#}"))?;
+async fn export_data(
+    svc: tauri::State<'_, Arc<Service>>,
+    keys: Option<Vec<String>>,
+    with_sources: Option<bool>,
+) -> Result<String, String> {
+    let keys_ref = keys.as_deref();
+    let payload = svc
+        .export_payload(keys_ref, with_sources.unwrap_or(true))
+        .map_err(|e| format!("{e:#}"))?;
     let bytes = serde_json::to_vec_pretty(&payload).map_err(|e| format!("序列化失败：{e}"))?;
     let res = tauri::async_runtime::spawn_blocking(move || {
         let path = rfd::FileDialog::new()
             .set_title("导出用户数据")
-            .add_filter("LX-AM 备份 (json)", &["json"])
-            .set_file_name("lx-am-backup.json")
+            .add_filter("XM 备份 (json)", &["json"])
+            .set_file_name("xm-backup.json")
             .save_file();
         match path {
             Some(p) => std::fs::write(&p, &bytes)
@@ -153,12 +163,17 @@ async fn export_data(svc: tauri::State<'_, Arc<Service>>) -> Result<String, Stri
 }
 
 /// 从备份 JSON 恢复用户数据：设置/歌单/音源（音源按内容去重，已存在的跳过）。
+/// `keys` / `with_sources` 同 [`export_data`]：只写回勾选的项，其余键保持不动。
 #[tauri::command]
-async fn import_data(svc: tauri::State<'_, Arc<Service>>) -> Result<Value, String> {
+async fn import_data(
+    svc: tauri::State<'_, Arc<Service>>,
+    keys: Option<Vec<String>>,
+    with_sources: Option<bool>,
+) -> Result<Value, String> {
     let picked = tauri::async_runtime::spawn_blocking(|| {
         rfd::FileDialog::new()
             .set_title("导入用户数据")
-            .add_filter("LX-AM 备份 (json)", &["json"])
+            .add_filter("XM 备份 (json)", &["json"])
             .pick_file()
     })
     .await
@@ -168,7 +183,37 @@ async fn import_data(svc: tauri::State<'_, Arc<Service>>) -> Result<Value, Strin
     };
     let raw = std::fs::read(&path).map_err(|e| format!("读取失败：{e}"))?;
     let payload: Value = serde_json::from_slice(&raw).map_err(|e| format!("不是有效的备份 JSON：{e}"))?;
-    svc.import_payload(&payload).await.map_err(|e| format!("{e:#}"))
+    let keys_ref = keys.as_deref();
+    svc.import_payload(&payload, keys_ref, with_sources.unwrap_or(true))
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// 弹系统保存框写一段字节（歌单导出 .lxmc 等），返回真实落盘路径；取消返回 null。
+#[tauri::command]
+async fn save_bytes(
+    name: String,
+    bytes: Vec<u8>,
+    filter_name: String,
+    filter_ext: String,
+) -> Result<Option<String>, String> {
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let ext = filter_ext.clone();
+        let path = rfd::FileDialog::new()
+            .set_title("保存文件")
+            .add_filter(&filter_name, &[ext.as_str()])
+            .set_file_name(&name)
+            .save_file();
+        match path {
+            Some(p) => std::fs::write(&p, &bytes)
+                .map(|_| Some(p.to_string_lossy().into_owned()))
+                .map_err(|e| format!("写入失败：{e}")),
+            None => Ok(None),
+        }
+    })
+    .await
+    .map_err(|e| format!("任务失败：{e}"))?;
+    res
 }
 
 /// 选一个文件夹（本地音乐页的「添加文件夹」）。取消返回 null。
@@ -486,6 +531,7 @@ pub fn run() {
             open_url,
             export_data,
             import_data,
+            save_bytes,
             pick_folder,
             lyrics_window_open,
             lyrics_window_close,

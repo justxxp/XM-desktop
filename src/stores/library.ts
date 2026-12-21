@@ -1,4 +1,4 @@
-import { reactive, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { api } from '../lib/api'
 import type { MusicInfo, UserList } from '../lib/types'
 import { debounce, uid } from '../lib/format'
@@ -34,10 +34,18 @@ watch(library, save, { deep: true })
 
 const likedIds = () => new Set(library.liked.list.map(s => s.id))
 let likedCache: Set<string> | null = null
+/**
+ * 响应式版本号：`isLiked` 命中缓存时不会去读 `library.liked.list`，
+ * 渲染函数因此建立不了对喜欢列表的依赖（点了心形不变实心，要等别的
+ * 响应式变化顺带重画才更新）。这里显式读一次版本号，保证每次点赞
+ * 都能触发重渲染，同时保留 Set 缓存，不损性能。
+ */
+const likedVersion = ref(0)
 watch(() => library.liked.list.length, () => (likedCache = null))
 
 export function isLiked(song: MusicInfo | null | undefined): boolean {
   if (!song) return false
+  void likedVersion.value
   likedCache ??= likedIds()
   return likedCache.has(song.id)
 }
@@ -47,6 +55,7 @@ export function toggleLike(song: MusicInfo) {
   if (i >= 0) library.liked.list.splice(i, 1)
   else library.liked.list.unshift(song)
   likedCache = null
+  likedVersion.value++
 }
 
 export function addRecent(song: MusicInfo) {
