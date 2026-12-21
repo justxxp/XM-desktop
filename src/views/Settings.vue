@@ -7,6 +7,7 @@ import { DL_COLORS } from '../lib/lyricColors'
 import type { Quality, Source } from '../lib/types'
 import { QUALITY_NAMES, SOURCES, SOURCE_NAMES } from '../lib/types'
 import { downloadQualityLabel, downloadQualityValue, settings } from '../stores/settings'
+import { handOffToLite } from '../stores/player'
 import {
   enabledOf,
   orderedSources,
@@ -506,6 +507,35 @@ async function refreshCache() {
     /* ignore */
   }
 }
+/**
+   * 轻量模式开关。开：把当前播放交给 Rust（rodio 出声），然后销毁主窗口，
+   * webview 进程随之退出；要再看到界面就从托盘右键菜单选「显示 XM」。
+   */
+async function toggleLite(e: Event) {
+  const el = e.target as HTMLInputElement
+  if (!el.checked) {
+    settings.liteMode = false
+    toast('已退出轻量模式')
+    return
+  }
+  const ok = await confirmDialog(
+    '开启后主窗口会关闭，界面消失，只剩托盘图标和声音。想改设置就在托盘图标上右键选「显示 XM」，窗口会重新打开，播放进度接着走。',
+    { okLabel: '开启轻量模式' },
+  )
+  if (!ok) {
+    el.checked = false
+    return
+  }
+  settings.liteMode = true
+  const handed = await handOffToLite(settings.quality)
+  if (!handed) {
+    toast('队列是空的，先进轻量模式待命')
+  }
+  setTimeout(() => {
+    api.liteEnter().catch(() => {})
+  }, 350)
+  }
+
 async function clearCache() {
   if (!(await confirmDialog('清除已缓存的音频？下次播放会重新下载。', { okLabel: '清除' }))) return
   await api.audioCacheClear()
@@ -830,6 +860,13 @@ onMounted(() => {
           <select v-model="settings.source" class="select">
             <option v-for="s in SOURCES" :key="s" :value="s as Source">{{ SOURCE_NAMES[s] }}</option>
           </select>
+        </div>
+        <div class="row">
+          <span class="label">
+            轻量模式
+            <span class="muted"> · 关掉界面进程，只留托盘和声音，能省两三百兆内存</span>
+          </span>
+          <input :checked="settings.liteMode" type="checkbox" class="switch" @change="toggleLite" />
         </div>
         <div class="row">
           <span class="label">音频缓存<span class="muted"> · 听过的歌下次走本地，最多约 2 GB</span></span>

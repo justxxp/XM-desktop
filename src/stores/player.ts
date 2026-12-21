@@ -507,6 +507,48 @@ export function seek(t: number) {
   else setPendingSeek(current.value.id, t)
 }
 
+/**
+ * 把当前播放交给 Rust 后端（轻量模式）。webview 即将被销毁，所以先把自己这边
+ * 的 audio 停掉，再把队列、当前序号、进度、音质一次性推过去，让声音无缝续上。
+ */
+export async function handOffToLite(quality: string) {
+  if (!player.queue.length) return false
+  const pos = player.time
+  const index = player.index
+  audio.pause()
+  await api.litePlay(player.queue, index, quality)
+  if (pos > 0.5) await api.liteSeek(pos).catch(() => false)
+  return true
+}
+
+/**
+ * 从轻量模式回到完整界面：Rust 那边可能还在放，把队列和进度接回来，
+ * 然后让它停，交还给 webview 的播放器。
+ */
+export async function adoptLiteSession() {
+  let st
+  try {
+    st = await api.liteStatus()
+  } catch {
+    return false
+  }
+  if (!st || (!st.playing && !st.loading)) return false
+  let queue: MusicInfo[] = []
+  try {
+    queue = await api.liteQueue<MusicInfo>()
+  } catch {
+    return false
+  }
+  if (!queue.length) return false
+  player.queue = queue
+  const index = Math.max(0, Math.min(st.index, queue.length - 1))
+  player.index = index
+  seek(st.position)
+  await load(index, st.playing)
+  await api.liteStop().catch(() => false)
+  return true
+}
+
 export function toggleShuffle() {
   settings.shuffle = !settings.shuffle
 }

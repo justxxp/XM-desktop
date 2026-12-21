@@ -210,8 +210,38 @@ export const api = {
   /** Windows 任务栏缩略图按钮（上一首/播放暂停/下一首）的状态同步 */
   taskbarSync: (playing: boolean, hasTrack: boolean) =>
     uiCall<boolean>('taskbar_sync', { playing, hasTrack }),
-  /** 把歌单清单推给托盘右键菜单：[[id, 名字]]，托盘据此重建「播放列表」子菜单 */
-  trayPlaylists: (items: [string, string][]) => uiCall<boolean>('tray_playlists', { items }),
+  /**
+   * 把歌单清单推给托盘右键菜单。轻量模式下主窗口已经销毁、前端查不到任何东西，
+   * 所以每个歌单的歌曲也一起带上，托盘点菜单项可以直接开播。
+   */
+  trayPlaylists: (items: { id: string; name: string; songs: unknown[] }[], quality: string) =>
+    uiCall<boolean>('tray_playlists', { items, quality }),
+
+  // ---- 轻量模式的 Rust 播放后端 ----
+  litePlay: (items: unknown[], index: number, quality: string) =>
+    uiCall<boolean>('lite_play', { items, index, quality }),
+  liteToggle: () => uiCall<boolean>('lite_toggle'),
+  liteNext: () => uiCall<boolean>('lite_next'),
+  litePrev: () => uiCall<boolean>('lite_prev'),
+  liteSeek: (position: number) => uiCall<boolean>('lite_seek', { position }),
+  liteStop: () => uiCall<boolean>('lite_stop'),
+  liteStatus: () =>
+    uiCall<{
+      playing: boolean
+      loading: boolean
+      index: number
+      total: number
+      name: string
+      singer: string
+      position: number
+      duration: number
+      error: string
+    }>('lite_status'),
+  liteQueue: <T>() => uiCall<T[]>('lite_queue'),
+  /** 进入轻量模式：销毁主窗口（webview 进程随之退出） */
+  liteEnter: () => uiCall<boolean>('lite_enter'),
+  /** 退出轻量模式：重建主窗口 */
+  liteExit: () => uiCall<boolean>('lite_exit'),
 }
 
 /** Tiny in-memory cache for browse pages so going back is instant. */

@@ -11,7 +11,7 @@ import ContextMenu from './components/ContextMenu.vue'
 import Toasts from './components/Toasts.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import Icon from './components/Icon.vue'
-import { current, next, prev, seek, player, toggle } from './stores/player'
+import { adoptLiteSession, current, next, prev, seek, player, toggle } from './stores/player'
 import { api, img, isTauri } from './lib/api'
 import { applyCoverTint } from './lib/tint'
 import { settings } from './stores/settings'
@@ -93,7 +93,11 @@ if (isTauri) {
 }
 
 onMounted(() => {
-  if (isTauri) setupTaskbar()
+  if (isTauri) {
+    setupTaskbar()
+    // 从轻量模式回来：窗口刚重建，Rust 那边还在放，把队列和进度接回来再让它停
+    void adoptLiteSession()
+  }
   // 鼠标侧键 = 后退/前进，对齐系统默认习惯（Windows WebView2 里是 XButton1/XButton2，
   // 在 DOM 里表现为 mouse 的 button 3 与 4）。
   // 坑：一次物理按键会同时产生 mouseup 和 auxclick，两边都导航就会退两步（跳过上一页）。

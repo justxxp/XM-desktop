@@ -20,9 +20,12 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 lx-service.workspace = true
 lx-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 rfd = "0.15"
+# 轻量模式的播放后端：关掉主窗口（webview）后仍能出声
+rodio = "0.21.1"
 # 单实例：第二次点快捷方式时不再开新进程，而是把已有窗口拉到前台
 tauri-plugin-single-instance = "2"
 

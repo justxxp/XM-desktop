@@ -1,3 +1,5 @@
+mod audio;
+
 use lx_service::Service;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,10 +13,37 @@ struct AppFlags {
     quitting: AtomicBool,
 }
 
-/// 托盘「播放列表」子菜单的数据源：前端把当前所有歌单推过来，变了就重建菜单。
-/// 轻量模式下靠它直接放某个歌单，不必把主窗口拉出来。
+/// 前端推过来的一个歌单：菜单只用到 id/name，轻量模式要在没有 webview 的情况下
+/// 开播，所以歌曲内容也一起存着。
+#[derive(serde::Deserialize)]
+struct TrayEntry {
+    id: String,
+    name: String,
+    #[serde(default)]
+    songs: Vec<lx_core::MusicInfo>,
+}
+
+/// 托盘「播放列表」子菜单的数据源。轻量模式把主窗口销毁后，这里就是唯一的
+/// 歌单图鉴：点菜单项直接从 `songs` 里取队列开播。
 #[derive(Default)]
-struct TrayLists(std::sync::Mutex<Vec<(String, String)>>);
+struct TrayStore {
+    lists: std::sync::Mutex<Vec<(String, String)>>,
+    songs: std::sync::Mutex<std::collections::HashMap<String, Vec<lx_core::MusicInfo>>>,
+    /// 轻量模式的取链音质（跟着播放设置走，前端推过来）
+    quality: std::sync::Mutex<String>,
+}
+
+impl TrayStore {
+    fn lists(&self) -> Vec<(String, String)> {
+        self.lists.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+    fn songs_of(&self, id: &str) -> Vec<lx_core::MusicInfo> {
+        self.songs.lock().ok().and_then(|m| m.get(id).cloned()).unwrap_or_default()
+    }
+    fn quality(&self) -> String {
+        self.quality.lock().map(|q| q.clone()).unwrap_or_default()
+    }
+}
 
 /// 整个托盘菜单。歌单是动态的，所以每次变化都整份重建（托盘菜单没有局部更新）。
 fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Result<Menu<tauri::Wry>> {
@@ -46,7 +75,7 @@ fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Resul
 }
 
 fn refresh_tray_menu(app: &tauri::AppHandle) {
-    let lists = app.state::<TrayLists>().0.lock().unwrap().clone();
+    let lists = app.state::<TrayStore>().lists();
     if let Ok(menu) = tray_menu(app, &lists) {
         if let Some(tray) = app.tray_by_id("menu-bar") {
             let _ = tray.set_menu(Some(menu));
@@ -54,12 +83,116 @@ fn refresh_tray_menu(app: &tauri::AppHandle) {
     }
 }
 
-/// 前端推歌单清单：`[["liked","喜欢"],["recent","最近播放"],["<id>","歌单名"]]`
+/// 前端推歌单清单（含歌曲内容）：轻量模式下没有 webview 可查，只能靠这份。
 #[tauri::command]
-fn tray_playlists(app: tauri::AppHandle, items: Vec<(String, String)>) -> Result<(), String> {
-    *app.state::<TrayLists>().0.lock().unwrap() = items;
+fn tray_playlists(app: tauri::AppHandle, items: Vec<TrayEntry>, quality: Option<String>) -> Result<(), String> {
+    let store = app.state::<TrayStore>();
+    let mut lists = Vec::with_capacity(items.len());
+    let mut songs = std::collections::HashMap::new();
+    for it in items {
+        lists.push((it.id.clone(), it.name));
+        songs.insert(it.id, it.songs);
+    }
+    *store.lists.lock().unwrap() = lists;
+    *store.songs.lock().unwrap() = songs;
+    if let Some(q) = quality {
+        if !q.trim().is_empty() {
+            *store.quality.lock().unwrap() = q.trim().to_string();
+        }
+    }
     refresh_tray_menu(&app);
     Ok(())
+}
+
+/// 主窗口是否还在。轻量模式把它销毁了，托盘动作就该走 Rust 播放器。
+fn has_main(app: &tauri::AppHandle) -> bool {
+    app.get_webview_window("main").is_some()
+}
+
+/// 轻量模式下把主窗口建回来（托盘「显示 XM」走这条路）。
+fn ensure_main(app: &tauri::AppHandle) -> Result<(), String> {
+    if has_main(app) {
+        show_main(app);
+        return Ok(());
+    }
+    let cfg = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .ok_or("找不到主窗口配置")?;
+    let win = tauri::WebviewWindowBuilder::from_config(app, &cfg)
+        .map_err(|e| e.to_string())?
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = win.show();
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+fn lite_play(app: tauri::AppHandle, items: Vec<lx_core::MusicInfo>, index: i64, quality: String) -> Result<bool, String> {
+    app.state::<audio::Lite>().send(audio::Cmd::Play(items, index, quality));
+    Ok(true)
+}
+
+#[tauri::command]
+fn lite_toggle(app: tauri::AppHandle) -> bool {
+    app.state::<audio::Lite>().send(audio::Cmd::Toggle);
+    true
+}
+
+#[tauri::command]
+fn lite_next(app: tauri::AppHandle) -> bool {
+    app.state::<audio::Lite>().send(audio::Cmd::Next);
+    true
+}
+
+#[tauri::command]
+fn lite_prev(app: tauri::AppHandle) -> bool {
+    app.state::<audio::Lite>().send(audio::Cmd::Prev);
+    true
+}
+
+#[tauri::command]
+fn lite_seek(app: tauri::AppHandle, position: f64) -> bool {
+    app.state::<audio::Lite>().send(audio::Cmd::Seek(position));
+    true
+}
+
+#[tauri::command]
+fn lite_stop(app: tauri::AppHandle) -> bool {
+    app.state::<audio::Lite>().send(audio::Cmd::Stop);
+    true
+}
+
+#[tauri::command]
+fn lite_status(app: tauri::AppHandle) -> audio::Status {
+    app.state::<audio::Lite>().status()
+}
+
+#[tauri::command]
+fn lite_queue(app: tauri::AppHandle) -> Vec<lx_core::MusicInfo> {
+    app.state::<audio::Lite>().queue()
+}
+
+/// 进入轻量模式：把主窗口（连同 webview 进程）销毁，声音交给 Rust 线程。
+/// 用 destroy 而不是 close —— close 会走 CloseRequested，被「最小化到任务栏」拦下来。
+#[tauri::command]
+fn lite_enter(app: tauri::AppHandle) -> Result<bool, String> {
+    if let Some(w) = app.get_webview_window("main") {
+        w.destroy().map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
+/// 退出轻量模式：重建主窗口（前端起来后会从 lite_status 把播放接回去）。
+#[tauri::command]
+fn lite_exit(app: tauri::AppHandle) -> Result<bool, String> {
+    ensure_main(&app)?;
+    Ok(true)
 }
 
 fn show_main(app: &tauri::AppHandle) {
@@ -518,11 +651,13 @@ pub fn run() {
             if let Err(e) = svc.start_audio_loopback() {
                 eprintln!("audio loopback: {e:#}");
             }
+            let lite_dir = dir.join("lite-audio");
+            app.manage(audio::Lite::new(svc.clone(), lite_dir));
             app.manage(svc.clone());
             app.manage(AppFlags { quitting: AtomicBool::new(false) });
             tauri::async_runtime::spawn(async move { svc.restore().await });
 
-            app.manage(TrayLists::default());
+            app.manage(TrayStore::default());
             let menu = tray_menu(app.handle(), &[] as &[(String, String)])?;
             let mut tray = TrayIconBuilder::with_id("menu-bar")
                 .menu(&menu)
@@ -536,19 +671,39 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        show_main(&tray.app_handle());
+                        // 轻量模式里窗口是销毁状态，show_main 唤不回来，得重建
+                        if let Err(e) = ensure_main(&tray.app_handle()) {
+                            eprintln!("tray open: {e}");
+                        }
                     }
                 })
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => show_main(app),
+                    "open" => {
+                        // 轻量模式下窗口已经销毁，这时要把 webview 建回来
+                        if let Err(e) = ensure_main(app) {
+                            eprintln!("open window: {e}");
+                        }
+                    }
                     "play" => {
-                        let _ = app.emit("tray", "play-pause");
+                        if has_main(app) {
+                            let _ = app.emit("tray", "play-pause");
+                        } else {
+                            app.state::<audio::Lite>().send(audio::Cmd::Toggle);
+                        }
                     }
                     "next" => {
-                        let _ = app.emit("tray", "next");
+                        if has_main(app) {
+                            let _ = app.emit("tray", "next");
+                        } else {
+                            app.state::<audio::Lite>().send(audio::Cmd::Next);
+                        }
                     }
                     "prev" => {
-                        let _ = app.emit("tray", "prev");
+                        if has_main(app) {
+                            let _ = app.emit("tray", "prev");
+                        } else {
+                            app.state::<audio::Lite>().send(audio::Cmd::Prev);
+                        }
                     }
                     "quit" => {
                         app.state::<AppFlags>().quitting.store(true, Ordering::Relaxed);
@@ -558,7 +713,17 @@ pub fn run() {
                     other if other.starts_with("pl:") => {
                         let id = &other[3..];
                         if !id.is_empty() && id != "none" {
-                            let _ = app.emit("tray-playlist", id.to_string());
+                            if has_main(app) {
+                                let _ = app.emit("tray-playlist", id.to_string());
+                            } else {
+                                // 轻量模式：歌单内容前端早就推过来了，这里直接开播
+                                let store = app.state::<TrayStore>();
+                                let songs = store.songs_of(id);
+                                if !songs.is_empty() {
+                                    app.state::<audio::Lite>()
+                                        .send(audio::Cmd::Play(songs, 0, store.quality()));
+                                }
+                            }
                         }
                     }
                     _ => {}
@@ -603,7 +768,17 @@ pub fn run() {
             lyrics_window_resize,
             lyrics_window_show,
             taskbar_sync,
-            tray_playlists
+            tray_playlists,
+            lite_play,
+            lite_toggle,
+            lite_next,
+            lite_prev,
+            lite_seek,
+            lite_stop,
+            lite_status,
+            lite_queue,
+            lite_enter,
+            lite_exit
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -11,6 +11,8 @@ export const SETTINGS_SCHEMA_VERSION = 2
 export interface Settings {
   source: Source
   quality: Quality
+  /** 轻量模式：把主窗口（webview）关掉，播放交给 Rust 后端，内存省两三百兆 */
+  liteMode: boolean
   /** 下载默认音质：'best' = 取该源能给出的最高，取不到逐档降 */
   downloadQuality: Quality | 'best'
   theme: 'auto' | 'light' | 'dark'
@@ -79,6 +81,7 @@ export interface Settings {
 export const settings = reactive<Settings>({
   source: 'tx',
   quality: '320k',
+  liteMode: false,
   downloadQuality: 'best',
   theme: 'auto',
   autoSkip: true,

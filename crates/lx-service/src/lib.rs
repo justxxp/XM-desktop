@@ -212,6 +212,11 @@ impl Service {
         Ok(json!({ "storeKeys": n_keys, "sources": n_sources }))
     }
 
+    /// 播放缓存的只读句柄：轻量模式的 Rust 播放器直接拿缓存文件喂解码器。
+    pub fn audio_cache(&self) -> &Arc<AudioCache> {
+        &self.audio
+    }
+
     fn me_arc(&self) -> Option<Arc<Service>> {
         self.me.get().and_then(|w| w.upgrade())
     }
@@ -590,7 +595,7 @@ impl Service {
     /// there were fallbacks, and `<audio>` may play what the check could not.
     /// The audio streams straight into `<audio>`; a copy goes into the cache in
     /// the background, so nothing waits on a full download.
-    async fn music_url(&self, info: &MusicInfo, want: &str) -> Result<Value> {
+    pub async fn music_url(&self, info: &MusicInfo, want: &str) -> Result<Value> {
         let ids = self.userapis.ranked_ids(&info.source);
         let Some((first, rest)) = ids.split_first() else {
             if self.userapis.loaded() == 0 {
