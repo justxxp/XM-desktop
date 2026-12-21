@@ -167,6 +167,7 @@ pub(crate) fn qualities_for(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -
 }
 
 fn pick_qualities(info: &MusicInfo, want: &str, caps: &[String]) -> Vec<String> {
+    let supported = |q: &str| caps.iter().any(|c| c == q);
     let has = |q: &str| info.meta._qualitys.contains_key(q) || info.meta.qualitys.iter().any(|x| x.ty == q);
     // "best" = 不管设置、直接从该源能给的最高档往下试（下载的「最高（自动）」用）。
     let best = want == "best";
@@ -175,10 +176,31 @@ fn pick_qualities(info: &MusicInfo, want: &str, caps: &[String]) -> Vec<String> 
     } else {
         QUALITY_ORDER.iter().position(|q| *q == want).unwrap_or(QUALITY_DEFAULT_RANK)
     };
+    // 音源自己声明支持这一档，就以它为准 —— 不再拿歌曲元数据否决。
+    // CY 的 chooseMusicSourceQuality 就是这么写的，注释也点明了原因：搜索结果/歌单
+    // 带回来的 qualitys 经常是残缺的（QQ 尤其缺 master），照它过滤会把母带直接筛没，
+    // 结果就是「设置了母带，实际只拿到 Hi-Res」。这里和 CY 对齐：先要这一档，
+    // 再挂一个该源支持、更低一档的备选，请求失败时还能退。
+    // 「最高（自动）」同理：按音源声明的顺序从高到低全列出来，不拿元数据筛。
+    // CY 的 highestMusicSourceQuality 只在音源一个档位都没声明时，才回落到歌曲元数据。
+    if best {
+        return QUALITY_ORDER.iter().filter(|q| supported(q)).map(|q| q.to_string()).collect();
+    }
+    if supported(want) {
+        let mut out = vec![want.to_string()];
+        out.extend(
+            QUALITY_ORDER[start + 1..]
+                .iter()
+                .filter(|q| supported(q))
+                .take(1)
+                .map(|q| q.to_string()),
+        );
+        return out;
+    }
     QUALITY_ORDER[start..]
         .iter()
-        .filter(|q| caps.iter().any(|c| c == *q) && (info.meta.qualitys.is_empty() || has(q)))
-        .take(if best { QUALITY_ORDER.len() } else { 2 })
+        .filter(|q| supported(q) && (info.meta.qualitys.is_empty() || has(q)))
+        .take(2)
         .map(|q| q.to_string())
         .collect()
 }

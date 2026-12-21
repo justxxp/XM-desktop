@@ -410,7 +410,9 @@ impl Service {
             "audioCached" => {
                 let song_id: String = arg(&args, "songId")?;
                 let quality: String = arg_or(&args, "quality", "320k".to_string());
-                match self.audio.lookup(&song_id, &quality) {
+                // exact = 手动选档（requalify）：只认这一档自己的缓存
+                let exact: bool = arg_or(&args, "exact", false);
+                match self.audio.lookup(&song_id, &quality, exact) {
                     Some(h) => to_json(h),
                     None => Ok(Value::Null),
                 }
@@ -421,7 +423,8 @@ impl Service {
                 let url: String = arg(&args, "url")?;
                 let via: Option<String> = arg_or(&args, "via", None);
                 self.audio.save(&song_id, &quality, &url, via).await?;
-                match self.audio.lookup(&song_id, &quality) {
+                // 刚存进去的就是这一档，精确查
+                match self.audio.lookup(&song_id, &quality, true) {
                     Some(h) => to_json(h),
                     None => Ok(Value::Null),
                 }

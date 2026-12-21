@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { fmtTime } from '../lib/format'
-import { QUALITY_NAMES, SOURCE_NAMES, trackQualities } from '../lib/types'
+import { qualityChoices } from '../lib/qualityChoices'
+import { QUALITY_NAMES, SOURCE_NAMES } from '../lib/types'
 import type { Quality } from '../lib/types'
 import { isLiked, toggleLike } from '../stores/library'
 import { current, next, player, prev, requalify, seek, toggle } from '../stores/player'
@@ -108,10 +109,8 @@ const badgeTitle = computed(() => {
 function pickQuality(e: MouseEvent) {
   const one = current.value
   if (!one) return
-  const track = trackQualities(one.meta)
-  const list: { q: Quality; size: string | null }[] = track.length
-    ? track
-    : (['flac24bit', 'flac', '320k', '128k'] as Quality[]).map(q => ({ q, size: null }))
+  // 元数据带的 ∪ 音源声明支持的：元数据缺档（QQ 常缺母带）时菜单里也要能选，size 留空。
+  const list = qualityChoices(one)
   openMenu(
     e,
     list.map(({ q, size }) => ({
@@ -230,20 +229,15 @@ const progress = computed(() => {
   if (!d) return 0
   return Math.min(1, Math.max(0, shownTime.value / d))
 })
-/* 底轨（track）：胶囊上半圈的整条轮廓 —— 左侧中点（9 点）绕上来、过顶边、绕到右侧中点
-   （3 点），和 CY 的 desktop_capsule_progress_arc.dart 一致，不进下半圈。
-   注意这只是**底轨**，填色走下面 arcFill 的顶部直线段。 */
+/* 底轨（track）：**只画顶部那条直线**，和 arcFill 共用 lineMetrics 的几何。
+   原来是照 CY 的 desktop_capsule_progress_arc.dart 画上半圈整条轮廓（左中点 9 点 →
+   过顶边 → 右中点 3 点）。但真机上左右两段圆角既不参与进度映射、也不响应按下，
+   留着就是两条看着像进度、却永远不填的空弧。按用户要求退成直线。 */
 const arcTrack = computed(() => {
   const g = geo.value
   if (!g) return { d: '', len: 0 }
-  const r = g.r
-  const x = g.x
-  const y = g.y
-  const right = g.x + g.w2
-  return {
-    d: `M ${x} ${y + r} A ${r} ${r} 0 0 1 ${x + r} ${y} L ${right - r} ${y} A ${r} ${r} 0 0 1 ${right} ${y + r}`,
-    len: Math.PI * r + Math.max(0, g.w2 - 2 * r),
-  }
+  const m = lineMetrics(g.w, g.h)
+  return { d: `M ${m.x0} ${m.y} L ${m.x1} ${m.y}`, len: Math.max(1, m.straight) }
 })
 /* 填色只填顶部直线：和 lineFraction / linePoint 用同一段几何，
    不然会出现「鼠标在直线上，进度环却按弧长比例跑到别处」。 */

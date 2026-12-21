@@ -346,7 +346,9 @@ export async function requalify(q: Quality): Promise<boolean> {
   const at = now()
   player.loading = true
   try {
-    const hit = await api.audioCached(pick.id, q).catch(() => null)
+    // exact：手动点了哪一档就只要哪一档的缓存，手头只有相邻档位时要重新取链，
+    // 不能拿 Hi-Res 顶上「母带」（缓存默认会挑最近的档位）
+    const hit = await api.audioCached(pick.id, q, true).catch(() => null)
     if (seq !== loadSeq) return false
     let src: string | null = hit ? await playSrc(hit) : null
     let via = ''

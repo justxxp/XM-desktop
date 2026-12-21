@@ -161,8 +161,13 @@ export const api = {
     call<SongListDetail>('catalogDetail', { source, kind, id, page }),
   musicUrl: (info: MusicInfo, quality: Quality) =>
     call<{ url: string; quality: Quality; via?: string; fallback?: boolean }>('musicUrl', { info, quality }),
-  audioCached: (songId: string, quality: Quality) =>
-    call<{ key: string; path: string; quality: Quality; mime: string; via?: string | null } | null>('audioCached', { songId, quality }),
+  /** exact = 只认这一档自己的缓存（手动选档用；默认 false 会拿最接近的档位兜底） */
+  audioCached: (songId: string, quality: Quality, exact = false) =>
+    call<{ key: string; path: string; quality: Quality; mime: string; via?: string | null } | null>('audioCached', {
+      songId,
+      quality,
+      exact,
+    }),
   audioCacheSave: (songId: string, quality: Quality, url: string, via?: string) =>
     call<{ key: string; path: string; quality: Quality; mime: string; via?: string | null } | null>('audioCacheSave', { songId, quality, url, via }),
   audioCacheDrop: (key: string) => call<boolean>('audioCacheDrop', { key }),

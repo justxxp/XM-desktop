@@ -118,6 +118,24 @@ if (isTauri) {
   )
 }
 
+/**
+ * 建桌面歌词窗（幂等）。位置/宽度从上次保存的 lyricsWindow 恢复。
+ * 失败要复位标志，否则这一次启动就再也不重试了。
+ */
+let lyricsWinOpened = false
+async function openLyricsWin() {
+  if (lyricsWinOpened) return
+  lyricsWinOpened = true
+  const g = await api
+    .storeGet<{ x?: number; y?: number; width?: number; height?: number }>('lyricsWindow')
+    .catch(() => null)
+  const ok = await api
+    .lyricsOpen(g ?? undefined)
+    .then(() => true)
+    .catch(() => false)
+  if (!ok) lyricsWinOpened = false
+}
+
 onMounted(() => {
   // 全站 title="" 统一换成自绘气泡（原生那层灰白方块跟主题对不上）
   installTips()
@@ -129,15 +147,17 @@ onMounted(() => {
     settings.liteMode = false
     settings.lyricsOnly = false
     void adoptLiteSession()
-    // 进轻量时 Rust 把桌面歌词窗口一起销毁了（它也是 webview），按开关状态重建
-    if (settings.desktopLyrics) {
-      void (async () => {
-        const g = await api
-          .storeGet<{ x?: number; y?: number; width?: number; height?: number }>('lyricsWindow')
-          .catch(() => null)
-        await api.lyricsOpen(g ?? undefined).catch(() => {})
-      })()
-    }
+    // 进轻量时 Rust 把桌面歌词窗口一起销毁了（它也是 webview），按开关状态重建。
+    // 但「暂停隐藏」开着且当前没在播时先不建——歌词窗是第二个 webview，冷启动要再执行
+    // 一遍整份 bundle，白白和主窗口抢首帧，建完还得立刻 hide。等真正开始播放再建。
+    if (settings.desktopLyrics && !settings.dlPauseHide) void openLyricsWin()
+    watch(
+      () => player.playing,
+      playing => {
+        if (!playing) return
+        if (settings.desktopLyrics && !lyricsWinOpened) void openLyricsWin()
+      },
+    )
     // 最小化 N 分钟后自动进轻量：分钟数交给 Rust 看门狗（0 = 关闭），
     // 之后改设置要跟着推。看门狗到点只发 `tray-lite`，交接逻辑和托盘菜单完全共用。
     void api.liteAuto(settings.liteAutoMin).catch(() => {})

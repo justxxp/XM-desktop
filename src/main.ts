@@ -50,11 +50,19 @@ function revealWindow() {
    这不依赖任何数据，到点就 show（Rust 侧 3s 还有一层同样的兜底）。 */
 if (isTauri && !isFloatWin) setTimeout(showMainWindow, 2000)
 
-Promise.allSettled([loadSettings(), loadLibrary()]).then(() => {
-  createApp(App).use(router).mount('#app')
-  if (isTauri && !isFloatWin) revealWindow()
-  if (isFloatWin) return
-  void restoreQueue()
-  void refreshUserApi()
-  bindTray()
-})
+/* 首屏只等 settings：主题/配色/播放条形态都从它来，第一帧必须是对的。
+   资料库（喜欢、歌单、下载记录、播放历史）只有侧栏歌单区用得上，主页是排行榜/歌单广场，
+   一个字段都不需要——让它并行，最多等 120ms。再久就先上首屏，宁可侧栏晚一拍填上，
+   也不要为了一个侧栏列表把整窗推后。 */
+const libraryReady = loadLibrary().catch(() => {})
+void loadSettings()
+  .catch(() => {})
+  .then(async () => {
+    await Promise.race([libraryReady, new Promise(r => setTimeout(r, 120))])
+    createApp(App).use(router).mount('#app')
+    if (isTauri && !isFloatWin) revealWindow()
+    if (isFloatWin) return
+    void restoreQueue()
+    void refreshUserApi()
+    bindTray()
+  })

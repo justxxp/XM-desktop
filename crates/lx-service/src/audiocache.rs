@@ -132,9 +132,16 @@ fn cacheable_url(url: &str) -> bool {
         && !u.contains("application/vnd.apple.mpegurl")
 }
 
-fn pick_key(want: &str, have: &[(String, String)]) -> Option<String> {
+/// `exact = true` 只认完全相同的档位 —— 手动选档走这条：点了母带就不能拿手头的
+/// Hi-Res 缓存顶上，宁可去脚本要一次。
+/// `exact = false` 保留「档位距离最近」的兜底：按设置档位播放时，手头有接近的缓存
+/// 就先播，省一次取链（差一档本地已经有整份音频，没必要重新拉几十兆）。
+fn pick_key(want: &str, have: &[(String, String)], exact: bool) -> Option<String> {
     if let Some((_, k)) = have.iter().find(|(q, _)| q == want) {
         return Some(k.clone());
+    }
+    if exact {
+        return None;
     }
     let rank = |q: &str| QUALITY_ORDER.iter().position(|x| *x == q).unwrap_or(99) as i32;
     let w = rank(want);
@@ -190,7 +197,7 @@ impl AudioCache {
         }
     }
 
-    pub fn lookup(&self, song_id: &str, want: &str) -> Option<Hit> {
+    pub fn lookup(&self, song_id: &str, want: &str, exact: bool) -> Option<Hit> {
         let mut map = self.index.lock().unwrap();
         let have: Vec<(String, String)> = map
             .iter()
@@ -198,7 +205,7 @@ impl AudioCache {
             .filter(|(k, _)| self.path(k).is_file())
             .map(|(k, e)| (e.quality.clone(), k.clone()))
             .collect();
-        let key = pick_key(want, &have)?;
+        let key = pick_key(want, &have, exact)?;
         let path = self.path(&key);
         if !file_is_audio(&path) {
             map.remove(&key);
@@ -432,7 +439,12 @@ mod tests {
     #[test]
     fn picks_exact_then_nearest() {
         let have = vec![("128k".into(), "a".into()), ("flac".into(), "b".into())];
-        assert_eq!(pick_key("128k", &have).as_deref(), Some("a"));
-        assert_eq!(pick_key("320k", &have).as_deref(), Some("b"));
+        assert_eq!(pick_key("128k", &have, false).as_deref(), Some("a"));
+        // 近档兜底：要 320k，手上有 flac（距离 1）就用它
+        assert_eq!(pick_key("320k", &have, false).as_deref(), Some("b"));
+        // 精确模式：要 320k 但手上没有，就不给（手动选档不能拿别的档位顶）
+        assert_eq!(pick_key("320k", &have, true), None);
+        // 精确模式命中仍然生效
+        assert_eq!(pick_key("flac", &have, true).as_deref(), Some("b"));
     }
 }

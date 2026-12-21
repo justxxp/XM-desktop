@@ -1,6 +1,7 @@
 import { computed, reactive, ref } from 'vue'
 import { api } from '../lib/api'
-import type { UserApiInfo, UserApiStatus, ScriptStatus } from '../lib/types'
+import { QUALITY_RANK } from '../lib/types'
+import type { Quality, Source, UserApiInfo, UserApiStatus, ScriptStatus } from '../lib/types'
 
 export const userApiState = reactive({
   list: [] as UserApiInfo[],
@@ -122,6 +123,25 @@ async function loadOrder() {
   } catch {
     /* 旧版本没有这个键，按导入顺序即可 */
   }
+}
+
+/**
+ * 某平台在当前启用音源里**声明支持**的档位（从高到低）。
+ * 取并集而不是只看首选源：后端取链会按顺序遍历所有启用源，任何一个源声明支持，
+ * 这一档就真的可能拿到，菜单里就该列出来。
+ */
+export function sourceQualityCaps(source: Source): Quality[] {
+  const st = userApiState.status
+  const map = st.allSources ?? {}
+  const ids = (st.scripts ?? []).filter(x => x.status === 'ok' && x.enabled !== false).map(x => x.id)
+  const set = new Set<string>()
+  if (ids.length) {
+    for (const id of ids) for (const q of map[id]?.sources?.[source]?.qualitys ?? []) set.add(q)
+  } else {
+    // 老状态没有 allSources：只能看首选源那一张表
+    for (const q of st.sources?.sources?.[source]?.qualitys ?? []) set.add(q)
+  }
+  return QUALITY_RANK.filter(q => set.has(q))
 }
 
 export async function setEnabled(id: string, enabled: boolean) {
