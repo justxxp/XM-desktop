@@ -77,8 +77,8 @@ fn row(path: &Path) -> Option<Value> {
         if let Some(t) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
             has_pic = t.pictures().first().is_some();
             has_lyric = t
-                .get_string(&ItemKey::Lyrics)
-                .or_else(|| t.get_string(&ItemKey::UnsyncLyrics))
+                .get_string(ItemKey::Lyrics)
+                .or_else(|| t.get_string(ItemKey::UnsyncLyrics))
                 .map(|x| !x.trim().is_empty())
                 .unwrap_or(false);
             if let Some(ti) = t.title() {
@@ -200,8 +200,8 @@ pub fn lyric_text(path: &str) -> Result<Option<String>> {
     if let Ok(tagged) = lofty::read_from_path(&p) {
         if let Some(t) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
             if let Some(l) = t
-                .get_string(&ItemKey::Lyrics)
-                .or_else(|| t.get_string(&ItemKey::UnsyncLyrics))
+                .get_string(ItemKey::Lyrics)
+                .or_else(|| t.get_string(ItemKey::UnsyncLyrics))
             {
                 let l = l.trim();
                 if !l.is_empty() {
