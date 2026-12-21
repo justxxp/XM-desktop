@@ -10,12 +10,13 @@ import { settings } from '../stores/settings'
 import { enabledOf, orderedSources, saveOrder, successText, successTitle, refreshUserApi, userApiLabel, userApiState, userApiOrder } from '../stores/userapi'
 import { confirmDialog, toast } from '../stores/ui'
 import Icon from '../components/Icon.vue'
+import LyricSettings from '../components/LyricSettings.vue'
 import Segmented from '../components/Segmented.vue'
 
 // 分节页签：只渲染当前分节（左侧导航，参照 QueMusic 设置页）
 // ?tab=look 之类的查询参数可以直接定位到某一节（方便分享/回看）
-// 歌词外观整页已搬到播放页左侧浮窗（左上角那颗「方框+笔」），这里不再有这一节
-const TABS = ['source', 'play', 'download', 'dlyric', 'data', 'look'] as const
+// 播放器歌词 / 桌面歌词各一节；播放页左侧浮窗只是同一组设置的另一个入口
+const TABS = ['source', 'play', 'lyric', 'download', 'dlyric', 'data', 'look'] as const
 type Tab = (typeof TABS)[number]
 const qTab = String(useRoute().query.tab ?? '')
 const tab = ref<Tab>((TABS as readonly string[]).includes(qTab) ? (qTab as Tab) : 'source')
@@ -395,6 +396,9 @@ onMounted(() => {
         <button class="set-tab" :class="{ on: tab === 'download' }" @click="tab = 'download'">
           <Icon name="download" :size="16" />下载
         </button>
+        <button class="set-tab" :class="{ on: tab === 'lyric' }" @click="tab = 'lyric'">
+          <Icon name="lyrics" :size="16" />播放器歌词
+        </button>
         <button class="set-tab" :class="{ on: tab === 'dlyric' }" @click="tab = 'dlyric'">
           <Icon name="display" :size="16" />桌面歌词
         </button>
@@ -605,6 +609,16 @@ onMounted(() => {
       </div>
 
         </section>
+        <section v-show="tab === 'lyric'" class="pane">
+      <h2 class="group-title">播放器歌词</h2>
+      <p class="hint">
+        播放页右侧大字歌词与侧栏歌词共用这一组设置，改完即时生效。播放页左上角那颗「方框+笔」打开的是同一组设置，两处随便哪边改都一样。
+      </p>
+      <div class="card">
+        <LyricSettings />
+      </div>
+        </section>
+
                 <section v-show="tab === 'dlyric'" class="pane">
       <h2 class="group-title">桌面歌词</h2>
       <div class="card">
