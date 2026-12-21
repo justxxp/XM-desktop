@@ -249,6 +249,7 @@ export const api = {
   /** 最小化后自动进轻量的分钟数（0 = 关闭）；Rust 侧看门狗按这个走 */
   liteAuto: (minutes: number) => uiCall<boolean>('lite_auto_minutes', { minutes }),
   /** 退出轻量模式：重建主窗口 */
+  lyricsOnlyEnter: () => uiCall<boolean>('lyrics_only_enter'),
   liteExit: () => uiCall<boolean>('lite_exit'),
 }
 

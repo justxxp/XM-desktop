@@ -21,6 +21,9 @@ export interface Settings {
   quality: Quality
   /** 轻量模式：把主窗口（webview）关掉，播放交给 Rust 后端，内存省两三百兆 */
   liteMode: boolean
+  /** 仅桌面歌词：销毁主窗口、只留桌面歌词窗（比轻量模式多留一个 webview，但没有主界面）。
+   *  纯 UI 记账，真正的状态在 Rust 的 AppFlags::lyrics_only；重建窗口就会复位 */
+  lyricsOnly: boolean
   /** 最小化多久后自动进轻量模式（分钟，0 = 关闭）。照 Clash Verge 的
    *  auto_light_weight_minutes，默认 3 分钟；计时在 Rust 看门狗里 */
   liteAutoMin: number
@@ -106,6 +109,7 @@ export const settings = reactive<Settings>({
   platformOrder: [...SOURCES],
   quality: '320k',
   liteMode: false,
+  lyricsOnly: false,
   liteAutoMin: 3,
   downloadQuality: 'best',
   theme: 'auto',
@@ -283,6 +287,9 @@ export function applyPalette() {
 
 /** 兼容旧调用点（App.vue / 设置页都在用 applyTheme） */
 export function applyTheme() {
+  // 单测（node 环境）会 import 这个模块，顶层 watch 的 immediate 会直接调到这里，
+  // 没有 document 就会 ReferenceError —— 桌面端之外一律跳过。
+  if (typeof document === 'undefined') return
   applyPalette()
 }
 
@@ -303,6 +310,7 @@ watch(
 watch(
   () => settings.liquidGlass,
   v => {
+    if (typeof document === 'undefined') return
     const on = v !== 'none' && LIQUID_OK
     document.documentElement.dataset.pillLiquid = on ? v : '0'
     if (on) installLiquidGlassFilter()

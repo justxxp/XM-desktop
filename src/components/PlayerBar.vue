@@ -363,6 +363,11 @@ function onSeekUp(e: PointerEvent) {
   if (scrub.value != null) seek(scrub.value)
   scrub.value = null
 }
+/* 贴底条（flat）没有胶囊顶边那条直线可算，进度直接交给 Slider 自己：
+   它按自身宽度线性算，松手（change）才提交，和胶囊松手才 seek 的行为一致。 */
+function onFlatSeek(v: number) {
+  if (player.duration > 0) seek(v)
+}
 </script>
 
 <template>
@@ -398,6 +403,7 @@ function onSeekUp(e: PointerEvent) {
           :max="player.duration"
           :buffered="player.buffered"
           :thick="2"
+          @change="onFlatSeek"
         />
       </div>
       <div v-if="hoverHint" class="seek-hint" :style="{ left: hoverHint.x + 'px', top: hoverHint.y + 'px' }" aria-hidden="true">
@@ -556,6 +562,18 @@ function onSeekUp(e: PointerEvent) {
   opacity: 1;
   top: -1px;
   height: 6px;
+  /* 贴底条没有胶囊的黑科技命中带，进度交回 Slider 自己按 x 线性算 */
+  pointer-events: auto;
+}
+/* 可见的轨道只有 3px，命中区上下各放宽 8px（伪元素属于 .slider 本身，
+   事件照样冒泡到它的 pointerdown，不会挡住上面 z-index 2 的左右控件组） */
+.dock.flat .seek::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  bottom: -8px;
 }
 .dock.flat .seek :deep(.track) {
   border-radius: 0;

@@ -69,6 +69,9 @@ fn spawn_lite_watchdog(app: tauri::AppHandle) {
 
 struct AppFlags {
     quitting: AtomicBool,
+    /// 「仅桌面歌词」：主窗口被销毁、桌面歌词窗口留着。
+    /// 和 `lite` 的区别只在桌面歌词留不留 —— 两者都要靠显式标记记，理由见 `lite` 的注释。
+    lyrics_only: AtomicBool,
     /// 是不是在轻量模式里。
     ///
     /// 别用 `!has_main()` 现算：`destroy()` 只是把销毁任务投递给主线程的事件循环，
@@ -148,6 +151,10 @@ fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Resul
     // 和 Clash Verge 一样，右键菜单一眼能看出来现在是不是轻量模式。
     let in_lite = app.state::<AppFlags>().lite.load(Ordering::Relaxed);
     let lite = CheckMenuItem::with_id(app, "lite", "轻量模式", true, in_lite, None::<&str>)?;
+    // 「仅桌面歌词」：轻量态下点它 = 只把桌面歌词窗开出来，主窗口不重建
+    let in_lyrics_only = app.state::<AppFlags>().lyrics_only.load(Ordering::Relaxed);
+    let lyrics_only =
+        CheckMenuItem::with_id(app, "lyrics-only", "仅桌面歌词", true, in_lyrics_only, None::<&str>)?;
 
     let quit = MenuItem::with_id(app, "quit", "退出 XM", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
@@ -156,7 +163,7 @@ fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Resul
     let sep4 = PredefinedMenuItem::separator(app)?;
     Menu::with_items(
         app,
-        &[&open_item, &sep, &play, &next, &prev, &sep3, &playlists, &sep4, &lite, &sep2, &quit],
+        &[&open_item, &sep, &play, &next, &prev, &sep3, &playlists, &sep4, &lite, &lyrics_only, &sep2, &quit],
     )
 }
 
@@ -224,8 +231,10 @@ fn ensure_main(app: &tauri::AppHandle) -> Result<(), String> {
     // 不在这里 show：主窗口配置是 visible:false，由前端等首帧配色落定后再露脸，
     // 否则重建窗口（退出轻量模式）会再走一遍「白一下」的闪屏。
     let _ = win;
-    // 窗口建回来 = 已经不在轻量模式，托盘里那项取消打勾
-    app.state::<AppFlags>().lite.store(false, Ordering::Relaxed);
+    // 窗口建回来 = 已经不在轻量模式（也不是「仅桌面歌词」），托盘里那项取消打勾
+    let flags = app.state::<AppFlags>();
+    flags.lite.store(false, Ordering::Relaxed);
+    flags.lyrics_only.store(false, Ordering::Relaxed);
     refresh_tray_menu(app);
     Ok(())
 }
@@ -329,6 +338,73 @@ fn lite_enter(app: tauri::AppHandle) -> Result<bool, String> {
 fn lite_exit(app: tauri::AppHandle) -> Result<bool, String> {
     ensure_main(&app)?;
     Ok(true)
+}
+
+/// 「仅桌面歌词」：把主窗口（连同 webview 进程）销毁，桌面歌词窗口留着。
+///
+/// 和轻量模式走同一条播放链路（前端先 handOffToLite 把队列交给 Rust 播放器），
+/// 区别就是桌面歌词窗口不一起拆。代价是主窗口里推送歌词的那条链路也没了，
+/// 所以时间与切歌由 `spawn_lyrics_only_pump` 从 Rust 播放器直接补上。
+#[tauri::command]
+fn lyrics_only_enter(app: tauri::AppHandle) -> Result<bool, String> {
+    if app.get_webview_window("lyrics").is_none() {
+        return Err("桌面歌词窗口没开".into());
+    }
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if let Some(w) = handle.get_webview_window("main") {
+            if let Err(e) = w.destroy() {
+                eprintln!("lyrics-only destroy: {e}");
+            }
+        }
+        let f = handle.state::<AppFlags>();
+        f.lite.store(true, Ordering::Relaxed);
+        f.lyrics_only.store(true, Ordering::Relaxed);
+        refresh_tray_menu(&handle);
+    })
+    .map_err(|e| format!("投递销毁任务失败：{e}"))?;
+    Ok(true)
+}
+
+#[derive(Clone, serde::Serialize)]
+struct DlTimePayload {
+    time: i64,
+    playing: bool,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct DlTrackPayload {
+    index: i64,
+}
+
+/// 「仅桌面歌词」时给歌词窗补数据：主窗口已经销毁，原来 250ms 一次的 dl-time 没人发了，
+/// 这里直接从 Rust 播放器读时间推过去（payload 和主窗口发的一模一样，前端不用改）。
+/// 曲目序号一变再补一个 dl-track，让歌词窗自己去拉新歌词。
+/// 不在这个模式里时每 250ms 只是一次原子读，开销可以忽略。
+fn spawn_lyrics_only_pump(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut last = i64::MIN;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if !app.state::<AppFlags>().lyrics_only.load(Ordering::Relaxed) {
+                last = i64::MIN;
+                continue;
+            }
+            if app.get_webview_window("lyrics").is_none() {
+                continue;
+            }
+            let st = app.state::<audio::Lite>().status();
+            let _ = app.emit_to(
+                "lyrics",
+                "dl-time",
+                DlTimePayload { time: (st.position * 1000.0).round() as i64, playing: st.playing },
+            );
+            if st.index != last {
+                last = st.index;
+                let _ = app.emit_to("lyrics", "dl-track", DlTrackPayload { index: st.index });
+            }
+        }
+    });
 }
 
 /// 把主窗口从任何状态拉回前台：隐藏、最小化、被别的窗口压住。
@@ -613,6 +689,17 @@ async fn lyrics_window_open(
     svc: tauri::State<'_, Arc<Service>>,
     geom: Option<serde_json::Value>,
 ) -> Result<(), String> {
+    // 把 State 里的 Arc 克隆成 owned 再往下走：托盘里那几个后台任务要在 spawn 里开窗，
+    // 借 State 会跨 await 变成自引用，编译不过。
+    open_lyrics_window(app, svc.inner().clone(), geom).await
+}
+
+/// 真正的开窗实现。svc 用 owned `Arc<Service>`，方便后台任务（托盘「仅桌面歌词」）复用。
+async fn open_lyrics_window(
+    app: tauri::AppHandle,
+    svc: Arc<Service>,
+    geom: Option<serde_json::Value>,
+) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("lyrics") {
         let _ = w.show();
         return Ok(());
@@ -858,11 +945,12 @@ pub fn run() {
             }
             app.manage(audio::Lite::new(svc.clone(), lite_dir));
             app.manage(svc.clone());
-            app.manage(AppFlags { quitting: AtomicBool::new(false), lite: AtomicBool::new(false) });
+            app.manage(AppFlags { quitting: AtomicBool::new(false), lite: AtomicBool::new(false), lyrics_only: AtomicBool::new(false) });
             tauri::async_runtime::spawn(async move { svc.restore().await });
 
             app.manage(TrayStore::default());
             spawn_lite_watchdog(app.handle().clone());
+            spawn_lyrics_only_pump(app.handle().clone());
             // 冷启动兜底：主窗口是 visible:false，正常由前端等首帧配色落定再 show
             // （避免「白一下 → 变深色」连闪）。但那个 show 挂在 loadSettings/loadLibrary
             // 之后，一旦后端初始化慢或者某个 promise 不落地，窗口就永远隐身 —— 表现就是
@@ -945,6 +1033,26 @@ pub fn run() {
                         }
                         refresh_tray_menu(app);
                     }
+                    // 「仅桌面歌词」：主窗口还在时交给前端交接队列（和设置页同一入口）；
+                    // 已经在轻量态时只把桌面歌词窗开出来，主窗口不重建。
+                    "lyrics-only" => {
+                        if has_main(app) {
+                            let _ = app.emit("tray-lyrics-only", true);
+                        } else {
+                            let h = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                // 先克隆出 owned Arc（这一行不跨 await，借用立刻结束）
+                                let svc = h.state::<Arc<Service>>().inner().clone();
+                                if let Err(e) = open_lyrics_window(h.clone(), svc, None).await {
+                                    eprintln!("lyrics-only open: {e}");
+                                }
+                                let f = h.state::<AppFlags>();
+                                f.lite.store(true, Ordering::Relaxed);
+                                f.lyrics_only.store(true, Ordering::Relaxed);
+                                refresh_tray_menu(&h);
+                            });
+                        }
+                    }
                     "quit" => {
                         app.state::<AppFlags>().quitting.store(true, Ordering::Relaxed);
                         app.exit(0);
@@ -1021,7 +1129,8 @@ pub fn run() {
             lite_auto_minutes,
             lite_queue,
             lite_enter,
-            lite_exit
+            lite_exit,
+            lyrics_only_enter
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

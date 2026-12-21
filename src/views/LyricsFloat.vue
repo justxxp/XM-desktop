@@ -14,7 +14,8 @@ import { player } from '../stores/player'
 import { settings } from '../stores/settings'
 import LyricsView from '../components/LyricsView.vue'
 import { createInterpClock } from '../lib/dlClock'
-import type { LyricLine } from '../lib/lyric'
+import { buildLyric, type LyricLine } from '../lib/lyric'
+import type { MusicInfo } from '../lib/types'
 
 interface DlSong {
   lines: LyricLine[]
@@ -106,6 +107,35 @@ onMounted(async () => {
   )
   // 主窗口的解锁按钮（锁定穿透后本窗口收不到鼠标，解锁只能从设置来）
   offs.push(await listen<boolean>('dl-lock', v => applyLock(v.payload)))
+  // 「仅桌面歌词」：主窗口被销毁了，没人再推 dl-song，这里自己按 Rust 播放器
+  // 报来的当前序号去拉一次歌词（解析走和主窗口同一个 buildLyric）
+  offs.push(
+    await listen<{ index: number }>('dl-track', async e => {
+      let queue: MusicInfo[] = []
+      try {
+        queue = await api.liteQueue<MusicInfo>()
+      } catch {
+        return
+      }
+      const track = queue[e.payload.index]
+      if (!track) return
+      player.queue = [track] as never
+      player.index = 0
+      try {
+        const info = await api.lyric(track)
+        const { lines, hasWords, credits } = buildLyric(info)
+        player.lyric = {
+          lines,
+          hasWords,
+          credits,
+          loading: false,
+          error: lines.length ? '' : credits.length ? '纯音乐，请欣赏' : '暂无歌词',
+        }
+      } catch {
+        player.lyric = { lines: [], hasWords: false, credits: [], loading: false, error: '暂无歌词' }
+      }
+    }),
+  )
   // 拖动/缩放后记住位置与大小
   offs.push(
     await win.onMoved(({ payload }) => {

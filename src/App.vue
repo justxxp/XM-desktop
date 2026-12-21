@@ -68,20 +68,43 @@ async function setupTaskbar() {
     // 托盘右键菜单里的「轻量模式」：队列只有前端知道，所以交接放在这边做，
     // 交完（把队列和进度推给 Rust）再让 Rust 销毁窗口。进程留着，托盘和声音都在。
     await listen('tray-lite', () => void enterLiteFromTray())
+    await listen('tray-lyrics-only', () => void enterLyricsOnlyFromTray())
   } catch {
     /* 非 Windows 或旧版运行时：静默跳过 */
   }
 }
 
-/** 托盘触发进轻量：防连点，交接完 350ms 再销毁窗口（跟设置页那条路径一致） */
+/**
+ * 交接队列给 Rust 播放器，然后把主窗口拆掉。
+ * keepLyrics = true 时只杀主窗口、留桌面歌词（「仅桌面歌词」），否则连歌词窗一起杀。
+ * 防连点：交接完 350ms 才真的拆窗口，跟设置页那条路径一致。
+ */
 let liteBusy = false
-async function enterLiteFromTray() {
+async function goLite(keepLyrics: boolean) {
   if (liteBusy || !isTauri) return
   liteBusy = true
   window.setTimeout(() => (liteBusy = false), 1500)
   settings.liteMode = true
+  if (keepLyrics) settings.lyricsOnly = true
   await handOffToLite(settings.quality).catch(() => false)
-  window.setTimeout(() => api.liteEnter().catch(() => {}), 350)
+  window.setTimeout(() => {
+    if (keepLyrics) {
+      // 桌面歌词窗没开（比如刚被关掉）就退回纯轻量，别把主窗口杀了却什么都不剩
+      api.lyricsOnlyEnter().catch(() => api.liteEnter().catch(() => false))
+    } else {
+      void api.liteEnter().catch(() => {})
+    }
+  }, 350)
+}
+
+/** 托盘 / 最小化自动进入：**桌面歌词开着就只杀主窗口**，没开就进纯轻量（规则见设置页注释） */
+function enterLiteFromTray() {
+  void goLite(settings.desktopLyrics)
+}
+
+/** 托盘「仅桌面歌词」：主窗口还在时走这里 */
+function enterLyricsOnlyFromTray() {
+  void goLite(true)
 }
 
 // 播放状态变化 → 推给任务栏（换播放/暂停图标、没歌时置灰）
@@ -102,7 +125,9 @@ onMounted(() => {
     setupTaskbar()
     // 从轻量模式回来：窗口刚重建，Rust 那边还在放，把队列和进度接回来再让它停。
     // 窗口能重建起来本身就说明已经不在轻量里了，设置页的开关要跟着弹回去。
+    // 「仅桌面歌词」同理：主窗口回来了，那一项也该复位（Rust 侧 ensure_main 已经置回来了）。
     settings.liteMode = false
+    settings.lyricsOnly = false
     void adoptLiteSession()
     // 进轻量时 Rust 把桌面歌词窗口一起销毁了（它也是 webview），按开关状态重建
     if (settings.desktopLyrics) {

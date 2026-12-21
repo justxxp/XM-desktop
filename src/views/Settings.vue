@@ -615,6 +615,43 @@ async function toggleLite(e: Event) {
   }, 350)
   }
 
+/**
+ * 仅桌面歌词：主窗口（webview）销毁，桌面歌词窗口留着。
+ * 播放和轻量模式走同一条交接链路（handOffToLite → Rust 播放器），
+ * 之后时间与切歌由 Rust 的 lyrics_only 时间泵推给歌词窗。
+ */
+async function toggleLyricsOnly(e: Event) {
+  const el = e.target as HTMLInputElement
+  if (!el.checked) {
+    settings.lyricsOnly = false
+    return
+  }
+  const ok = await confirmDialog(
+    '开启后主窗口会关闭，只保留桌面歌词。托盘图标还在，右键「显示 XM」就能回来，播放进度接着走。',
+    { okLabel: '只留桌面歌词' },
+  )
+  if (!ok) {
+    el.checked = false
+    return
+  }
+  // 桌面歌词没开就先开：否则主窗口一销毁，桌面上什么都没有了
+  if (!settings.desktopLyrics) {
+    settings.desktopLyrics = true
+    await api.lyricsOpen().catch(() => false)
+  }
+  // 先把设置落盘：主窗口一销毁前端就停了，debounce 里那次保存可能还没写出去
+  settings.lyricsOnly = true
+  await api.storeSet('settings', settings).catch(() => false)
+  const handed = await handOffToLite(settings.quality)
+  if (!handed) toast('队列是空的，先选一首歌再进')
+  setTimeout(() => {
+    api.lyricsOnlyEnter().catch(err => {
+      settings.lyricsOnly = false
+      toast(String(err))
+    })
+  }, 350)
+  }
+
 async function clearCache() {
   if (!(await confirmDialog('清除已缓存的音频？下次播放会重新下载。', { okLabel: '清除' }))) return
   await api.audioCacheClear()
@@ -955,6 +992,10 @@ onMounted(() => {
         <div class="row">
           <span class="label">轻量模式</span>
           <input :checked="settings.liteMode" type="checkbox" class="switch" @change="toggleLite" />
+        </div>
+        <div class="row">
+          <span class="label">仅桌面歌词<span class="muted"> · 关掉主窗口，只留桌面歌词</span></span>
+          <input :checked="settings.lyricsOnly" type="checkbox" class="switch" @change="toggleLyricsOnly" />
         </div>
         <div class="row">
           <!-- 照 Clash Verge 的 auto_light_weight_minutes：自己填分钟数，0 = 关闭。
