@@ -562,8 +562,11 @@ mod tests {
         info.push_quality("320k", None, None);
         info.push_quality("128k", None, None);
         let all: Vec<String> = QUALITY_ORDER.iter().map(|q| q.to_string()).collect();
-        assert_eq!(pick_qualities(&info, "flac", &all), vec!["320k", "128k"]);
-        assert_eq!(pick_qualities(&info, "320k", &all), vec!["320k", "128k"]);
+        // 音源声明支持 flac 时就走 flac，不拿歌曲元数据（常常残缺）否决它 ——
+        // 这是和 CY 的 chooseMusicSourceQuality 对齐后的行为，旧断言是拿元数据筛的时代留下的。
+        assert_eq!(pick_qualities(&info, "flac", &all), vec!["flac", "320k"]);
+        // 备选取「下一个更低且音源支持的档」，11 档顺序里 320k 下面是 192k
+        assert_eq!(pick_qualities(&info, "320k", &all), vec!["320k", "192k"]);
         assert_eq!(pick_qualities(&info, "128k", &all), vec!["128k"]);
         // A source with only 128k still gets asked for it.
         assert_eq!(pick_qualities(&info, "flac", &["128k".to_string()]), vec!["128k"]);
@@ -577,7 +580,8 @@ mod tests {
             info.push_quality(q, None, None);
         }
         let caps: Vec<String> = ["master", "flac", "320k", "128k"].iter().map(|q| q.to_string()).collect();
-        assert_eq!(pick_qualities(&info, "master", &caps), vec!["master", "320k"]);
-        assert_eq!(pick_qualities(&info, "best", &caps), vec!["master", "320k", "128k"]);
+        // 备选那一档取「音源支持的下一个更低档」，caps 里没有 flac24bit，落到 flac
+        assert_eq!(pick_qualities(&info, "master", &caps), vec!["master", "flac"]);
+        assert_eq!(pick_qualities(&info, "best", &caps), vec!["master", "flac", "320k", "128k"]);
     }
 }

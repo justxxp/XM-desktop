@@ -59,6 +59,7 @@ const QUALITY_SHORT: Record<string, string> = {
   wav: 'WAV',
   ape: 'APE',
   flac: 'FLAC',
+  ogg: 'OGG',
   '320k': '320K',
   '192k': '192K',
   '128k': '128K',
@@ -79,7 +80,8 @@ const platformName = computed(() => {
 })
 const qualityTitle = computed(() => {
   // 本地文件探测出来的是真实码率（可能是 256k/192k，不在 QUALITY_NAMES 里），原样显示
-  const actual = player.quality ? QUALITY_NAMES[player.quality] ?? player.quality : ''
+  // 探测出来的档位可能不在命名表里（ogg / 256k），直接大写更整齐
+  const actual = player.quality ? QUALITY_NAMES[player.quality] ?? player.quality.toUpperCase() : ''
   const want = QUALITY_NAMES[settings.quality]
   const head = platformName.value ? `${platformName.value}` : ''
   if (actual) return `${head ? head + ' · ' : ''}实际 ${actual}（设定 ${want}）`

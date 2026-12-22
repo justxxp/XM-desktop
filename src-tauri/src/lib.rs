@@ -371,17 +371,19 @@ fn lyrics_only_enter(app: tauri::AppHandle) -> Result<bool, String> {
     // 到真正播放才建。以前这里见到窗口不存在就报错，前端只好退成纯轻量 ——
     // 表现就是「自动进后台，桌面歌词跟着没了」。现在现建一个，建不出来才放弃。
     tauri::async_runtime::spawn(async move {
+        // 无条件走一遍：窗口不存在就建，存在但藏着（「暂停隐藏」在暂停时把它 hide 了）
+        // 就亮出来 —— 以前只在窗口不存在时才建，于是「已存在但隐藏」的情况永远看不见。
+        let svc = handle.state::<Arc<Service>>().inner().clone();
+        if let Err(e) = open_lyrics_window(handle.clone(), svc, None).await {
+            eprintln!("lyrics-only open: {e}");
+        }
         if handle.get_webview_window("lyrics").is_none() {
-            let svc = handle.state::<Arc<Service>>().inner().clone();
-            if let Err(e) = open_lyrics_window(handle.clone(), svc, None).await {
-                eprintln!("lyrics-only open: {e}");
-                // 建不出来就别把主窗口也杀了，否则用户面前什么都没有
-                let f = handle.state::<AppFlags>();
-                f.lite.store(false, Ordering::Relaxed);
-                f.lyrics_only.store(false, Ordering::Relaxed);
-                refresh_tray_menu(&handle);
-                return;
-            }
+            // 实在建不出来就别把主窗口也杀了，否则用户面前什么都没有
+            let f = handle.state::<AppFlags>();
+            f.lite.store(false, Ordering::Relaxed);
+            f.lyrics_only.store(false, Ordering::Relaxed);
+            refresh_tray_menu(&handle);
+            return;
         }
         let h = handle.clone();
         let _ = h.clone().run_on_main_thread(move || {
@@ -746,7 +748,7 @@ async fn open_lyrics_window(
         _ => None,
     };
     if pos.is_none() {
-        if let Ok(v) = svc.call("storeGet", serde_json::json!({ "key": "lyricsWindow" })).await {
+        if let Some(v) = store_get_quick(&svc, "lyricsWindow").await {
             if let (Some(x), Some(y)) = (
                 v.get("x").and_then(|v| v.as_f64()),
                 v.get("y").and_then(|v| v.as_f64()),
@@ -757,7 +759,7 @@ async fn open_lyrics_window(
     }
     let mut width = num("width").unwrap_or(720.0);
     let mut font_size = 24.0f64;
-    if let Ok(v) = svc.call("storeGet", serde_json::json!({ "key": "settings" })).await {
+    if let Some(v) = store_get_quick(&svc, "settings").await {
         if num("width").is_none() {
             width = v.get("dlWidth").and_then(|x| x.as_f64()).unwrap_or(720.0);
         }
@@ -785,11 +787,46 @@ async fn open_lyrics_window(
     // 必须与主窗口（tauri.conf.json 的 additionalBrowserArgs）逐字一致，见 BROWSER_ARGS
     .additional_browser_args(BROWSER_ARGS)
     .inner_size(width, height);
-    if let Some((x, y)) = pos {
+    // 记下来的位置可能落在别的显示器、或者早就拔掉的屏幕上：建到屏幕外＝看不见。
+    // 落在所有显示器之外就不要这个位置，交给系统默认摆放。
+    if let Some((x, y)) = pos.filter(|(x, y)| point_on_screen(&app, *x, *y)) {
         builder = builder.position(x, y);
     }
-    builder.build().map_err(|e| format!("创建桌面歌词窗口失败：{e}"))?;
+    let win = builder.build().map_err(|e| format!("创建桌面歌词窗口失败：{e}"))?;
+    // 显式亮出来：builder 默认可见，但窗口一建出来就被别的逻辑 hide 过的话，
+    // 这里补一次，别让「建好了却看不见」再出现。
+    let _ = win.show();
     Ok(())
+}
+
+/// 带超时的 storeGet：歌词窗开窗路径不能被一次慢查询拖死。
+async fn store_get_quick(svc: &Arc<Service>, key: &str) -> Option<serde_json::Value> {
+    match tokio::time::timeout(
+        std::time::Duration::from_millis(600),
+        svc.call("storeGet", serde_json::json!({ "key": key })),
+    )
+    .await
+    {
+        Ok(Ok(v)) => Some(v),
+        _ => None,
+    }
+}
+
+/// 这个点是否落在某块显示器上（留一点余量，贴边也算）。
+fn point_on_screen(app: &tauri::AppHandle, x: f64, y: f64) -> bool {
+    let Ok(monitors) = app.available_monitors() else {
+        return true;
+    };
+    if monitors.is_empty() {
+        return true;
+    }
+    monitors.iter().any(|m| {
+        let p = m.position();
+        let s = m.size();
+        let (mx, my) = (p.x as f64, p.y as f64);
+        let (mw, mh) = (s.width as f64, s.height as f64);
+        x + 60.0 > mx && y + 30.0 > my && x < mx + mw && y < my + mh
+    })
 }
 
 /// 关闭桌面歌词窗口（销毁，归还内存）。

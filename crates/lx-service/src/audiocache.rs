@@ -125,17 +125,26 @@ pub fn quality_from_head(b: &[u8]) -> Option<String> {
         }
         "audio/mpeg" => {
             let kbps = mp3_kbps(b)?;
-            let n = match kbps {
-                k if k >= 288 => 320,
-                k if k >= 224 => 256,
-                k if k >= 160 => 192,
-                k if k >= 112 => 128,
-                _ => 64,
-            };
-            Some(format!("{n}k"))
+            Some(kbps_label(kbps))
         }
+        // OGG 一定是 Vorbis/Opus，都是有损：有些平台的「母带/全景声」就返回这么个
+        // 8MB 的 ogg。具体码率要拿总长和时长算，这里先只报「有损」。
+        "audio/ogg" => Some("ogg".to_string()),
         _ => None,
     }
+}
+
+/// 码率吸附到常见档位：编码器实测 130.4k 直接显示像出错，统一报 128K。
+pub fn kbps_label(kbps: u32) -> String {
+    let n = match kbps {
+        // 平均码率不是标称值：320K 的 ogg 实测算出来常在 280~300 之间
+        k if k >= 280 => 320,
+        k if k >= 224 => 256,
+        k if k >= 160 => 192,
+        k if k >= 112 => 128,
+        _ => 64,
+    };
+    format!("{n}k")
 }
 
 /// FLAC 的 STREAMINFO：采样率 20 bit、位深 5 bit(+1)，位置固定在开头 34 行。

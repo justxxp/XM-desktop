@@ -851,6 +851,16 @@ fn reconcile(want: &str, detected: &str, info: &MusicInfo, bytes: u64) -> String
     if detected == want {
         return want.to_string();
     }
+    // OGG（Vorbis/Opus）都是有损：拿总字节和时长算平均码率报出去。
+    // 有些平台点「母带/全景声」就回这么个 8 MB 的 ogg，以前会照脚本的话显示母带。
+    if detected == "ogg" {
+        let secs = interval_secs(info.interval.as_deref().unwrap_or(""));
+        if secs > 0 && bytes > 0 {
+            let kbps = (bytes as f64 * 8.0 / secs as f64 / 1000.0).round() as u32;
+            return audiocache::kbps_label(kbps);
+        }
+        return "ogg".to_string();
+    }
     if !is_lossless(detected) || !is_lossless(want) {
         return detected.to_string();
     }
@@ -883,6 +893,23 @@ fn looks_downgradable(info: &MusicInfo, q: &str) -> bool {
         Some(sz) => parse_size(sz) == 0,
         None => true,
     }
+}
+
+/// `"04:29"` / `"4:29"` / `"269"` → 秒。认不出返回 0。
+fn interval_secs(v: &str) -> u64 {
+    let t = v.trim();
+    if t.is_empty() {
+        return 0;
+    }
+    if let Ok(n) = t.parse::<u64>() {
+        return n;
+    }
+    let mut secs = 0u64;
+    for part in t.split(':') {
+        let n: u64 = part.trim().parse().unwrap_or(0);
+        secs = secs * 60 + n;
+    }
+    secs
 }
 
 /// 用实测体积校正档位标签。
@@ -1214,6 +1241,27 @@ mod quality_label_tests {
     #[test]
     fn keeps_want_when_size_unknown() {
         assert_eq!(matched_quality(&song(), "flac24bit", 0), "flac24bit");
+    }
+
+    /// 用户遇到的酷狗那种：点母带/全景声，回的是 8.2MB 的 ogg。按总长和时长
+    /// 算出来约 290kbps，就该显示 320K，不能显示母带。
+    #[test]
+    fn ogg_sold_as_master_reports_real_bitrate() {
+        let raw = r#"{"id":"kg_1","name":"白日梦醒","singer":"陈小春","source":"kg","interval":"04:00",
+          "meta":{"qualitys":[],"_qualitys":{}}}"#;
+        let info: MusicInfo = serde_json::from_str(raw).unwrap();
+        assert_eq!(reconcile("master", "ogg", &info, 8_600_000), "320k");
+        assert_eq!(reconcile("atmos_plus", "ogg", &info, 8_600_000), "320k");
+        // 小一点的 ogg 也要落到对应档
+        assert_eq!(reconcile("master", "ogg", &info, 3_600_000), "128k");
+    }
+
+    #[test]
+    fn interval_parses() {
+        assert_eq!(interval_secs("04:29"), 269);
+        assert_eq!(interval_secs("4:29"), 269);
+        assert_eq!(interval_secs("269"), 269);
+        assert_eq!(interval_secs(""), 0);
     }
 
     /// 体积写全的歌不必额外探测（省掉一次请求）。
