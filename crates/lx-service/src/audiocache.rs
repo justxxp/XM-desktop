@@ -8,7 +8,10 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
-const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// 缓存总量上限的默认值（用户可在设置里 500 MB – 10 GB 之间调）
+pub const DEFAULT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const MIN_MAX_BYTES: u64 = 500 * 1024 * 1024;
+pub const MAX_MAX_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const MAX_FILE: u64 = 300 * 1024 * 1024;
 const MIN_FILE: u64 = 8 * 1024;
 pub(crate) const RANGE_SLICE: u64 = 2 * 1024 * 1024;
@@ -51,6 +54,8 @@ pub struct AudioCache {
     dir: PathBuf,
     index: Mutex<HashMap<String, Entry>>,
     inflight: Mutex<HashSet<String>>,
+    /// 总量上限（字节）。超过就按最久没听的往下删。
+    max: std::sync::atomic::AtomicU64,
 }
 
 fn now_secs() -> u64 {
@@ -316,7 +321,12 @@ impl AudioCache {
         std::fs::create_dir_all(&dir)?;
         let index: HashMap<String, Entry> =
             std::fs::read(dir.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Self { dir, index: Mutex::new(index), inflight: Mutex::new(HashSet::new()) })
+        Ok(Self {
+            dir,
+            index: Mutex::new(index),
+            inflight: Mutex::new(HashSet::new()),
+            max: std::sync::atomic::AtomicU64::new(DEFAULT_MAX_BYTES),
+        })
     }
 
     fn path(&self, key: &str) -> PathBuf {
@@ -363,6 +373,20 @@ impl AudioCache {
         Some(hit)
     }
 
+    /// 当前上限（字节）
+    pub fn limit(&self) -> u64 {
+        self.max.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// 改上限：立刻按新上限清一次，超出的（最久没听的）当场删掉
+    pub fn set_limit(&self, bytes: u64) {
+        let v = bytes.clamp(MIN_MAX_BYTES, MAX_MAX_BYTES);
+        self.max.store(v, std::sync::atomic::Ordering::Relaxed);
+        let mut map = self.index.lock().unwrap();
+        self.evict(&mut map, 0);
+        self.save_index(&map);
+    }
+
     pub fn info(&self) -> (u64, u32) {
         let map = self.index.lock().unwrap();
         let bytes: u64 = map.values().map(|e| e.size).sum();
@@ -388,14 +412,15 @@ impl AudioCache {
     }
 
     fn evict(&self, map: &mut HashMap<String, Entry>, extra: u64) {
+        let max = self.limit();
         let mut total: u64 = map.values().map(|e| e.size).sum::<u64>().saturating_add(extra);
-        if total <= MAX_BYTES {
+        if total <= max {
             return;
         }
         let mut order: Vec<(u64, String, u64)> = map.iter().map(|(k, e)| (e.at, k.clone(), e.size)).collect();
         order.sort_by_key(|x| x.0);
         for (_, k, size) in order {
-            if total <= MAX_BYTES * 9 / 10 {
+            if total <= max * 9 / 10 {
                 break;
             }
             map.remove(&k);
@@ -569,6 +594,21 @@ mod tests {
         assert_eq!(parse_range("bytes=500-", 1000), Some((500, 999)));
         assert_eq!(parse_range("bytes=-10", 1000), Some((990, 999)));
         assert_eq!(parse_range("bytes=5-1", 1000), None);
+    }
+
+    #[test]
+    fn limit_clamps_to_ui_range() {
+        let dir = std::env::temp_dir().join(format!("xm-cache-test-{}", now_secs()));
+        let c = AudioCache::new(dir.clone()).unwrap();
+        // 设置页滑杆是 500 MB – 10 GB，越界的值必须夹回来
+        assert_eq!(c.limit(), DEFAULT_MAX_BYTES);
+        c.set_limit(100 * 1024 * 1024);
+        assert_eq!(c.limit(), MIN_MAX_BYTES);
+        c.set_limit(99 * 1024 * 1024 * 1024);
+        assert_eq!(c.limit(), MAX_MAX_BYTES);
+        c.set_limit(3 * 1024 * 1024 * 1024);
+        assert_eq!(c.limit(), 3 * 1024 * 1024 * 1024);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

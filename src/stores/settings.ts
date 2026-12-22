@@ -14,7 +14,7 @@ import { setWindowBackdrop, toCssUrl } from '../lib/backdrop'
  *  只影响配色，绝不写进 settings —— 只有点了「确定」才真正加进主题色列表。 */
 export const colorPreview = ref<string | null>(null)
 
-export const SETTINGS_SCHEMA_VERSION = 6
+export const SETTINGS_SCHEMA_VERSION = 7
 
 /** CY 的 LiquidGlassMode：none（关闭）/ standard（标准）/ ultra（增强） */
 export type LiquidGlass = 'none' | 'standard' | 'ultra'
@@ -26,6 +26,8 @@ export interface Settings {
   quality: Quality
   /** 下载默认音质：从这里开始往下逐档试，直到遇到名副其实的那一档 */
   downloadQuality: Quality
+  /** 音频缓存上限（MB，500–10240）：超过就按最久没听的自动删 */
+  cacheLimitMB: number
   /** 全局主题：light / dark / auto（跟随系统）—— 对齐 QUE 的「全局主题」三项 */
   theme: 'auto' | 'light' | 'dark'
   /** 全局主题色板（hex 列表）与当前选中项 —— 对齐 QUE 的 colorList / color */
@@ -106,6 +108,7 @@ export const settings = reactive<Settings>({
   platformOrder: [...SOURCES],
   quality: '320k',
   downloadQuality: 'master',
+  cacheLimitMB: 2048,
   theme: 'auto',
   themeColors: [...DEFAULT_COLORS],
   themeColorIdx: 0,
@@ -159,6 +162,14 @@ export const settings = reactive<Settings>({
  * v1（无版本号的存量数据）→ v2：清理已下线的桌面歌词字段 + 映射早期别名。
  */
 const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {
+  // 6：播放首选音质从「细档」收回五档（母带/Hi-Res/无损/高音质/标准）。
+  // 老存档里存的 atmos_plus / 24bit 之类在下拉里没有对应项，会显示成空白，这里吸附到档族代表。
+  6: s => {
+    const q = String(s.quality ?? '')
+    if (q === 'atmos_plus' || q === 'atmos' || q === 'flac24bit') s.quality = 'hires'
+    else if (q === 'wav' || q === 'ape') s.quality = 'flac'
+    else if (q === '256k' || q === '192k' || q === '64k' || q === 'ogg') s.quality = '128k'
+  },
   1: s => {
     if (s.fontSize != null && s.dlFontSize == null) s.dlFontSize = s.fontSize
     // AMLL 接管后下线的字段
@@ -226,12 +237,20 @@ export async function loadSettings() {
   }
   loaded = true
   applyTheme()
+  // 缓存上限存在前端，后端默认 2 GB：读完设置立刻同步一次，否则会按默认值删
+  pushCacheLimit()
 }
 
 const save = debounce(() => {
   if (loaded) api.storeSet('settings', settings).catch(() => {})
 }, 400)
 watch(settings, save, { deep: true })
+
+/** 缓存上限推给后端（滑杆拖动时 300ms 一次，后端超限当场按最久没听的自删） */
+const pushCacheLimit = debounce(() => {
+  if (loaded) void api.audioCacheLimit(settings.cacheLimitMB).catch(() => {})
+}, 300)
+watch(() => settings.cacheLimitMB, pushCacheLimit)
 
 // 桌面歌词配置同步走「全量拉取」：悬浮窗每 2.5s storeGet('settings') 整包合并
 // （见 LyricsFloat.vue）。不再逐键发事件——v0.2.2/v0.2.3 两次翻车的根源就是

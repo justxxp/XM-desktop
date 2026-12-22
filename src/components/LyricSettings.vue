@@ -145,10 +145,44 @@ function pickAlign(e: MouseEvent) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* 和桌面歌词那几条滑杆完全同款（base.css 的 input[type=range].slider）：
+   4px 圆角轨道 + 14px 主色圆点。以前这里只给 accent-color、走浏览器原生外观，
+   于是播放器歌词是原生小钮、桌面歌词是自定义圆点，同一个 App 里两套控件。 */
 .rng {
   flex: none;
   width: 150px;
-  accent-color: var(--accent);
+  height: 18px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.rng::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--fill-strong);
+}
+.rng::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 1px 4px rgba(16, 24, 40, 0.3);
+}
+.rng::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--fill-strong);
+}
+.rng::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
 }
 .sw {
   flex: none;

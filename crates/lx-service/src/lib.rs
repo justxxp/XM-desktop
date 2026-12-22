@@ -449,7 +449,20 @@ impl Service {
             }
             "audioCacheInfo" => {
                 let (bytes, count) = self.audio.info();
-                Ok(json!({ "bytes": bytes, "count": count, "label": lx_core::util::size_format(bytes) }))
+                Ok(json!({
+                    "bytes": bytes,
+                    "count": count,
+                    "label": lx_core::util::size_format(bytes),
+                    "limitBytes": self.audio.limit(),
+                    "limitLabel": lx_core::util::size_format(self.audio.limit()),
+                }))
+            }
+            // 缓存上限（MB）：设置页滑杆推过来，超出的最久没听的当场删掉
+            "audioCacheLimit" => {
+                let mb: u64 = arg(&args, "mb")?;
+                self.audio.set_limit(mb.saturating_mul(1024 * 1024));
+                let (bytes, _) = self.audio.info();
+                Ok(json!({ "limitBytes": self.audio.limit(), "bytes": bytes }))
             }
             "audioCacheClear" => {
                 self.audio.clear();

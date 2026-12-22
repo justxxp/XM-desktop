@@ -4,8 +4,8 @@ import { useRoute } from 'vue-router'
 import { emit } from '@tauri-apps/api/event'
 import { api, isWebUrl, openExternal, pickFolder } from '../lib/api'
 import { DL_COLORS } from '../lib/lyricColors'
-import type { Quality, Source } from '../lib/types'
-import { QUALITY_NAMES, QUALITY_RANK, SOURCES, SOURCE_NAMES } from '../lib/types'
+import type { Source } from '../lib/types'
+import { SOURCES, SOURCE_NAMES } from '../lib/types'
 import { colorPreview, downloadQualityLabel, downloadQualityValue, settings } from '../stores/settings'
 import { TIER_OPTIONS } from '../lib/qualityChoices'
 import { weightName } from '../lib/format'
@@ -309,7 +309,7 @@ async function doImport() {
     busyData.value = false
   }
 }
-const cacheInfo = ref({ bytes: 0, count: 0, label: '0B' })
+const cacheInfo = ref({ bytes: 0, count: 0, label: '0B', limitBytes: 0, limitLabel: '' })
 const fileInput = ref<HTMLInputElement>()
 const showLogs = ref(false)
 const st = computed(() => userApiState.status)
@@ -548,7 +548,6 @@ const themeOpts = [
 ]
 // 全档位（和胶囊上的音质菜单同一张表，从高到低）。原来只给 4 档，
 // 母带/全景声/Hi-Res 这些平台真有的档位在设置里根本选不到。
-const qualities: Quality[] = [...QUALITY_RANK]
 
 async function afterImport(_id: string, name: string) {
   toast(`已导入并启用「${name}」`)
@@ -604,6 +603,10 @@ async function openLink(link: string) {
     toast(err instanceof Error ? err.message : String(err), 'error', 4000)
   }
 }
+/** 500 MB – 10 GB，拖动即生效（后端超了当场删） */
+const cacheLimitText = computed(() =>
+  settings.cacheLimitMB >= 1024 ? `${(settings.cacheLimitMB / 1024).toFixed(1)} GB` : `${settings.cacheLimitMB} MB`,
+)
 async function refreshCache() {
   try {
     cacheInfo.value = await api.audioCacheInfo()
@@ -937,9 +940,12 @@ onMounted(() => {
       <h2 class="group-title">播放</h2>
       <div class="card">
         <div class="row">
-          <span class="label">首选音质</span>
+          <span class="label">
+            首选音质
+            <span class="muted"> · 取不到就自动往下试</span>
+          </span>
           <select v-model="settings.quality" class="select">
-            <option v-for="q in qualities" :key="q" :value="q">{{ QUALITY_NAMES[q] }}</option>
+            <option v-for="t in TIER_OPTIONS" :key="t.q" :value="t.q">{{ t.label }}</option>
           </select>
         </div>
         <div class="row">
@@ -954,8 +960,27 @@ onMounted(() => {
         </div>
         <div class="row">
           <span class="label">音频缓存</span>
-          <span class="muted">{{ cacheInfo.count ? `${cacheInfo.label} · ${cacheInfo.count} 首` : '空' }}</span>
+          <span class="muted">
+            {{ cacheInfo.count ? `${cacheInfo.label} · ${cacheInfo.count} 首` : '空' }}
+            <template v-if="cacheInfo.limitLabel"> · 上限 {{ cacheInfo.limitLabel }}</template>
+          </span>
           <button class="pill-btn small ghost" :disabled="!cacheInfo.count" @click="clearCache">清除</button>
+        </div>
+        <div class="row">
+          <span class="label">
+            缓存上限
+            <span class="muted"> · 超过就按最久没听的自动删</span>
+          </span>
+          <input
+            v-model.number="settings.cacheLimitMB"
+            type="range"
+            min="500"
+            max="10240"
+            step="500"
+            class="slider"
+            @change="void refreshCache()"
+          />
+          <span class="muted">{{ cacheLimitText }}</span>
         </div>
       </div>
 
@@ -1198,7 +1223,10 @@ onMounted(() => {
           <Segmented v-model="settings.playerStyle" :options="dockOpts" />
         </div>
         <div class="row">
-          <span class="label">播放条宽度</span>
+          <span class="label">
+            播放条宽度
+            <span class="muted"> · 最窄 720px，再窄按钮会挤到音质徽标</span>
+          </span>
           <input v-model.number="settings.playerWidth" type="range" min="60" max="100" step="1" class="slider" />
           <span class="muted" style="width: 40px; text-align: right">{{ settings.playerWidth }}%</span>
         </div>

@@ -176,7 +176,10 @@ export const api = {
   audioCacheSave: (songId: string, quality: Quality, url: string, via?: string) =>
     call<{ key: string; path: string; quality: Quality; mime: string; via?: string | null } | null>('audioCacheSave', { songId, quality, url, via }),
   audioCacheDrop: (key: string) => call<boolean>('audioCacheDrop', { key }),
-  audioCacheInfo: () => call<{ bytes: number; count: number; label: string }>('audioCacheInfo'),
+  audioCacheInfo: () =>
+    call<{ bytes: number; count: number; label: string; limitBytes: number; limitLabel: string }>('audioCacheInfo'),
+  /** 缓存总量上限（MB，后端会 clamp 到 500–10240） */
+  audioCacheLimit: (mb: number) => call<{ limitBytes: number; bytes: number }>('audioCacheLimit', { mb }),
   audioCacheClear: () => call<boolean>('audioCacheClear'),
   audioLocalBase: () => call<string | null>('audioLocalBase'),
   localDirs: () => call<LocalDirs>('localDirs'),
