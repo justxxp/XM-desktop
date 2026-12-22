@@ -12,7 +12,7 @@ import { installTips } from './lib/tips'
 import Toasts from './components/Toasts.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import Icon from './components/Icon.vue'
-import { adoptLiteSession, current, handOffToLite, next, prev, seek, player, toggle } from './stores/player'
+import { current, next, prev, seek, player, toggle } from './stores/player'
 import { api, isTauri } from './lib/api'
 import { settings } from './stores/settings'
 import { emit as emitToWindows } from '@tauri-apps/api/event'
@@ -65,60 +65,9 @@ async function setupTaskbar() {
     await listen('thumbar:prev', () => prev())
     await listen('thumbar:toggle', () => toggle())
     await listen('thumbar:next', () => next())
-    // 托盘右键菜单里的「轻量模式」：队列只有前端知道，所以交接放在这边做，
-    // 交完（把队列和进度推给 Rust）再让 Rust 销毁窗口。进程留着，托盘和声音都在。
-    // auto:true = 最小化到点自动进；auto:false / 旧版裸 true 之外的形态 = 手动点勾。
-    // 两者规则不同：手动连桌面歌词一起收，自动则保留成「仅桌面歌词」。
-    await listen('tray-lite', e => {
-      const p = e.payload as { auto?: boolean } | boolean | null
-      const auto = typeof p === 'object' && p !== null ? p.auto !== false : true
-      if (auto) void enterLiteFromTray()
-      else void enterLiteManual()
-    })
-    await listen('tray-lyrics-only', () => void enterLyricsOnlyFromTray())
   } catch {
     /* 非 Windows 或旧版运行时：静默跳过 */
   }
-}
-
-/**
- * 交接队列给 Rust 播放器，然后把主窗口拆掉。
- * keepLyrics = true 时只杀主窗口、留桌面歌词（「仅桌面歌词」），否则连歌词窗一起杀。
- * 防连点：交接完 350ms 才真的拆窗口，跟设置页那条路径一致。
- */
-let liteBusy = false
-async function goLite(keepLyrics: boolean) {
-  if (liteBusy || !isTauri) return
-  liteBusy = true
-  window.setTimeout(() => (liteBusy = false), 1500)
-  // 两个开关互斥：liteMode = 纯轻量，lyricsOnly = 仅桌面歌词（也是轻量态，但菜单上只勾它）
-  settings.liteMode = !keepLyrics
-  settings.lyricsOnly = keepLyrics
-  await handOffToLite(settings.quality).catch(() => false)
-  window.setTimeout(() => {
-    const enter = keepLyrics ? api.lyricsOnlyEnter() : api.liteEnter()
-    // 进不去就复位开关。以前这里会「仅桌面歌词失败 → 退成纯轻量」，
-    // 结果自动进后台时把桌面歌词一起关了；现在宁可什么都不动。
-    void enter.catch(() => {
-      settings.liteMode = false
-      settings.lyricsOnly = false
-    })
-  }, 350)
-}
-
-/** 托盘 / 最小化自动进入：**桌面歌词开着就只杀主窗口**，没开就进纯轻量（规则见设置页注释） */
-function enterLiteFromTray() {
-  void goLite(settings.desktopLyrics)
-}
-
-/** 托盘手动点「轻量模式」：连桌面歌词一起收（自动进入才按桌面歌词开关分叉） */
-function enterLiteManual() {
-  void goLite(false)
-}
-
-/** 托盘「仅桌面歌词」：主窗口还在时走这里 */
-function enterLyricsOnlyFromTray() {
-  void goLite(true)
 }
 
 // 播放状态变化 → 推给任务栏（换播放/暂停图标、没歌时置灰）
@@ -155,15 +104,9 @@ onMounted(() => {
   installTips()
   if (isTauri) {
     setupTaskbar()
-    // 从轻量模式回来：窗口刚重建，Rust 那边还在放，把队列和进度接回来再让它停。
-    // 窗口能重建起来本身就说明已经不在轻量里了，设置页的开关要跟着弹回去。
-    // 「仅桌面歌词」同理：主窗口回来了，那一项也该复位（Rust 侧 ensure_main 已经置回来了）。
-    settings.liteMode = false
-    settings.lyricsOnly = false
-    void adoptLiteSession()
-    // 进轻量时 Rust 把桌面歌词窗口一起销毁了（它也是 webview），按开关状态重建。
-    // 但「暂停隐藏」开着且当前没在播时先不建——歌词窗是第二个 webview，冷启动要再执行
-    // 一遍整份 bundle，白白和主窗口抢首帧，建完还得立刻 hide。等真正开始播放再建。
+    // 桌面歌词窗按开关重建。但「暂停隐藏」开着且当前没在播时先不建——歌词窗是
+    // 第二个 webview，冷启动要再执行一遍整份 bundle，白白和主窗口抢首帧，
+    // 建完还得立刻 hide。等真正开始播放再建。
     if (settings.desktopLyrics && !settings.dlPauseHide) void openLyricsWin()
     watch(
       () => player.playing,
@@ -171,13 +114,6 @@ onMounted(() => {
         if (!playing) return
         if (settings.desktopLyrics && !lyricsWinOpened) void openLyricsWin()
       },
-    )
-    // 最小化 N 分钟后自动进轻量：分钟数交给 Rust 看门狗（0 = 关闭），
-    // 之后改设置要跟着推。看门狗到点只发 `tray-lite`，交接逻辑和托盘菜单完全共用。
-    void api.liteAuto(settings.liteAutoMin).catch(() => {})
-    watch(
-      () => settings.liteAutoMin,
-      m => void api.liteAuto(m).catch(() => {}),
     )
   }
   // 鼠标侧键 = 后退/前进，对齐系统默认习惯（Windows WebView2 里是 XButton1/XButton2，

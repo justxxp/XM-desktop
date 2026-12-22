@@ -24,14 +24,6 @@ export interface Settings {
   /** 顶栏平台 chips 的显示顺序（长按 0.8s 拖动排序写的），只影响展示 */
   platformOrder: Source[]
   quality: Quality
-  /** 轻量模式：把主窗口（webview）关掉，播放交给 Rust 后端，内存省两三百兆 */
-  liteMode: boolean
-  /** 仅桌面歌词：销毁主窗口、只留桌面歌词窗（比轻量模式多留一个 webview，但没有主界面）。
-   *  纯 UI 记账，真正的状态在 Rust 的 AppFlags::lyrics_only；重建窗口就会复位 */
-  lyricsOnly: boolean
-  /** 最小化多久后自动进轻量模式（分钟，0 = 关闭）。照 Clash Verge 的
-   *  auto_light_weight_minutes，默认 3 分钟；计时在 Rust 看门狗里 */
-  liteAutoMin: number
   /** 下载默认音质：'best' = 取该源能给出的最高，取不到逐档降 */
   downloadQuality: Quality | 'best'
   /** 全局主题：light / dark / auto（跟随系统）—— 对齐 QUE 的「全局主题」三项 */
@@ -113,9 +105,6 @@ export const settings = reactive<Settings>({
   source: 'tx',
   platformOrder: [...SOURCES],
   quality: '320k',
-  liteMode: false,
-  lyricsOnly: false,
-  liteAutoMin: 3,
   downloadQuality: 'best',
   theme: 'auto',
   themeColors: [...DEFAULT_COLORS],

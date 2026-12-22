@@ -2,7 +2,6 @@ import { reactive, ref, watch } from 'vue'
 import { api } from '../lib/api'
 import type { MusicInfo, UserList } from '../lib/types'
 import { debounce, uid } from '../lib/format'
-import { settings } from './settings'
 
 export interface Library {
   liked: UserList
@@ -24,15 +23,14 @@ let loaded = false
  */
 const pushTray = debounce(() => {
   if (!loaded) return
-  // 歌曲内容一起推：轻量模式下主窗口已经销毁，Rust 侧要能自己开播
-  const items: { id: string; name: string; songs: MusicInfo[] }[] = [
-    { id: 'liked', name: library.liked.name || '喜欢', songs: library.liked.list },
+  const items: { id: string; name: string }[] = [
+    { id: 'liked', name: library.liked.name || '喜欢' },
   ]
-  if (library.recent.length) items.push({ id: 'recent', name: '最近播放', songs: library.recent })
+  if (library.recent.length) items.push({ id: 'recent', name: '最近播放' })
   for (const l of library.playlists) {
-    items.push({ id: l.id, name: l.name || '未命名歌单', songs: l.list })
+    items.push({ id: l.id, name: l.name || '未命名歌单' })
   }
-  api.trayPlaylists(items, settings.quality, settings.volume).catch(() => {})
+  api.trayPlaylists(items).catch(() => {})
 }, 1200)
 watch(library, pushTray, { deep: true })
 

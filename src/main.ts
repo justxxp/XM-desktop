@@ -49,7 +49,7 @@ function revealWindow() {
   setTimeout(showMainWindow, 1200)
 }
 
-/* 冷启动保险：窗口虽然已经 visible:true，但重建（退出轻量）或 WebView 起得慢时仍可能
+/* 冷启动保险：窗口虽然已经 visible:true，但窗口重建或 WebView 起得慢时仍可能
    藏着。这不依赖任何数据，到点就 show（Rust 侧 3s 还有一层同样的兜底）。 */
 if (isTauri && !isFloatWin) setTimeout(showMainWindow, 2000)
 

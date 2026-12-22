@@ -427,14 +427,13 @@ export function bindTray() {
       else if (e.payload === 'next') next()
       else if (e.payload === 'prev') prev()
     })
-    // 托盘右键「播放列表」里点中的歌单：直接开播，不惊动主窗口
+    // 托盘右键「播放列表」里点中的歌单：直接开播
     void listen<string>('tray-playlist', e => playTrayList(e.payload))
   })
 }
 
 /**
- * 托盘菜单点歌单：喜欢 / 最近播放 / 自建歌单。只换队列开播，不碰窗口——
- * 轻量模式（主窗口关掉）也走这一条。
+ * 托盘菜单点歌单：喜欢 / 最近播放 / 自建歌单。只换队列开播，不碰窗口。
  */
 function playTrayList(id: string) {
   if (id === 'liked') return playList(library.liked.list)
@@ -543,52 +542,6 @@ export function seek(t: number) {
   player.time = t
   if (loadedUrlFor === current.value.id && audio.src) audio.currentTime = t
   else setPendingSeek(current.value.id, t)
-}
-
-/**
- * 把当前播放交给 Rust 后端（轻量模式）。webview 即将被销毁，所以先把自己这边
- * 的 audio 停掉，再把队列、当前序号、进度、音质一次性推过去，让声音无缝续上。
- */
-export async function handOffToLite(quality: string) {
-  if (!player.queue.length) return false
-  const pos = player.time
-  const index = player.index
-  // 暂停状态要一起交过去：Rust 那边一 append 就出声，不传的话「暂停着放后台，
-  // 进了轻量模式自己唱起来」。快照必须在 audio.pause() 之前取。
-  const wasPlaying = player.playing
-  audio.pause()
-  // 音量一起交过去：rodio 的 Sink 默认 1.0，不带的话一进轻量模式就比界面里响一大截
-  await api.litePlay(player.queue, index, quality, settings.volume, !wasPlaying)
-  if (pos > 0.5) await api.liteSeek(pos).catch(() => false)
-  return true
-}
-
-/**
- * 从轻量模式回到完整界面：Rust 那边可能还在放，把队列和进度接回来，
- * 然后让它停，交还给 webview 的播放器。
- */
-export async function adoptLiteSession() {
-  let st
-  try {
-    st = await api.liteStatus()
-  } catch {
-    return false
-  }
-  if (!st || (!st.playing && !st.loading)) return false
-  let queue: MusicInfo[] = []
-  try {
-    queue = await api.liteQueue<MusicInfo>()
-  } catch {
-    return false
-  }
-  if (!queue.length) return false
-  player.queue = queue
-  const index = Math.max(0, Math.min(st.index, queue.length - 1))
-  player.index = index
-  seek(st.position)
-  await load(index, st.playing)
-  await api.liteStop().catch(() => false)
-  return true
 }
 
 export function toggleShuffle() {
