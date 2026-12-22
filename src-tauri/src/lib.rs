@@ -240,9 +240,16 @@ fn ensure_main(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn lite_play(app: tauri::AppHandle, items: Vec<lx_core::MusicInfo>, index: i64, quality: String, volume: Option<f32>) -> Result<bool, String> {
+fn lite_play(
+    app: tauri::AppHandle,
+    items: Vec<lx_core::MusicInfo>,
+    index: i64,
+    quality: String,
+    volume: Option<f32>,
+    paused: Option<bool>,
+) -> Result<bool, String> {
     app.state::<audio::Lite>()
-        .send(audio::Cmd::Play(items, index, quality, volume.unwrap_or(1.0)));
+        .send(audio::Cmd::Play(items, index, quality, volume.unwrap_or(1.0), paused.unwrap_or(false)));
     Ok(true)
 }
 
@@ -1069,7 +1076,7 @@ pub fn run() {
                                 let songs = store.songs_of(id);
                                 if !songs.is_empty() {
                                     app.state::<audio::Lite>()
-                                        .send(audio::Cmd::Play(songs, 0, store.quality(), store.volume()));
+                                        .send(audio::Cmd::Play(songs, 0, store.quality(), store.volume(), false));
                                 }
                             }
                         }

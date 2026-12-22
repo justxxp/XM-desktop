@@ -525,9 +525,12 @@ export async function handOffToLite(quality: string) {
   if (!player.queue.length) return false
   const pos = player.time
   const index = player.index
+  // 暂停状态要一起交过去：Rust 那边一 append 就出声，不传的话「暂停着放后台，
+  // 进了轻量模式自己唱起来」。快照必须在 audio.pause() 之前取。
+  const wasPlaying = player.playing
   audio.pause()
   // 音量一起交过去：rodio 的 Sink 默认 1.0，不带的话一进轻量模式就比界面里响一大截
-  await api.litePlay(player.queue, index, quality, settings.volume)
+  await api.litePlay(player.queue, index, quality, settings.volume, !wasPlaying)
   if (pos > 0.5) await api.liteSeek(pos).catch(() => false)
   return true
 }
