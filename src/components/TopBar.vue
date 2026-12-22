@@ -127,9 +127,12 @@ function pickSource(s: Source) {
     return
   }
   settings.source = s
-  // 点顶栏平台 = 「我要看这个平台的东西」：不管现在在下载/本地/喜欢/播放列表/设置，
-  // 都先回主页再看。留在原地会变成「换了平台但屏幕上一堆还是旧平台的列表」。
-  if (route.path !== '/') void router.push('/')
+  // 搜索结果页是例外：那里换平台的含义是「同一个词、换家再搜一遍」，
+  // 不该把人送回主页（Search.vue 自己 watch 了 platform，会带关键词重搜）。
+  const onSearchResults = route.path === '/search' && String(route.query.q ?? '').trim() !== ''
+  // 其余页面：点顶栏平台 = 「我要看这个平台的东西」，先回主页再看。
+  // 留在原地会变成「换了平台但屏幕上一堆还是旧平台的列表」。
+  if (!onSearchResults && route.path !== '/') void router.push('/')
 }
 
 const loadTips = debounce(async (text: string) => {

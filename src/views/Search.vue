@@ -135,6 +135,12 @@ async function playCatalog(l: CatalogItem) {
   }
 }
 
+// 点顶栏某个平台徽标 = 「用这一家搜这个词」，所以顺手退出「全平台」。
+// 不这么做的话，在全平台模式下点平台只会再全平台搜一遍，看着像没反应。
+watch(platform, () => {
+  allPlatform.value = false
+})
+
 watch(
   () => [q.value, platform.value, allPlatform.value] as const,
   () => {
