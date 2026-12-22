@@ -26,7 +26,11 @@ const BUFFER_JS: &str = include_str!("js/buffer.js");
 const PRELUDE_JS: &str = include_str!("js/prelude.js");
 
 const ALL_SOURCES: [&str; 6] = ["kw", "kg", "tx", "wy", "mg", "local"];
-const QUALITYS: [&str; 4] = ["128k", "320k", "flac", "flac24bit"];
+/// 允许脚本声明的音质档位（老版本洛雪只有前四档，新版扩充到母带/全景声）。
+/// 这里必须和 `lx_service::userapi::QUALITY_ORDER` 同一套，否则脚本明明声明了
+/// `master`，能力表里却被裁掉，后端就永远不敢向它要母带 —— 这就是「CY 能放母带、
+/// XM 只能拿到 Hi-Res」的直接原因。顺序仍按从低到高，读取方自己排序。
+const QUALITYS: [&str; 11] = ["128k", "192k", "320k", "flac", "ape", "wav", "flac24bit", "hires", "atmos", "atmos_plus", "master"];
 const INIT_TIMEOUT: Duration = Duration::from_secs(20);
 const SLICE_LIMIT: Duration = Duration::from_secs(10);
 
