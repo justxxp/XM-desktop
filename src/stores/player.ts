@@ -22,6 +22,8 @@ export const player = reactive({
   duration: 0,
   buffered: 0,
   quality: null as Quality | null,
+  /** 正在后台确认真实档位：胶囊上先显示跳动的点，探到了再换成真档位 */
+  verifying: false,
   via: '' as string,
   fallback: false,
   cover: '' as string, // raw (unproxied) large cover URL
@@ -30,6 +32,29 @@ export const player = reactive({
 })
 
 export const current = computed<MusicInfo | null>(() => player.queue[player.index] ?? null)
+
+/**
+ * 后台验真轮询：起播不等探测，声音先出去，这里隔一会儿问一次后端
+ * 「这条链接实际是哪一档」。零点几秒内问到就替换，问不到（超时）就保持原样。
+ */
+async function watchProbe(songId: string, asked: Quality) {
+  for (let i = 0; i < 6; i++) {
+    await new Promise(r => setTimeout(r, 400))
+    if (current.value?.id !== songId) return
+    const real = await api.qualityProbe(songId).catch(() => null)
+    if (real) {
+      if (current.value?.id === songId) {
+        player.quality = real
+        player.verifying = false
+      }
+      return
+    }
+  }
+  if (current.value?.id === songId) {
+    player.verifying = false
+    player.quality = asked
+  }
+}
 
 /** Precise playback position for animation frames (timeupdate only fires ~4×/s). */
 export function now(): number {
@@ -292,6 +317,8 @@ async function load(index: number, autoplay = true) {
       player.quality = got.quality
       player.via = got.via ?? ''
       player.fallback = Boolean(got.fallback)
+      player.verifying = Boolean(got.verifying)
+      if (got.verifying) void watchProbe(song.id, got.quality)
       src = got.url
     }
     loadedUrlFor = song.id

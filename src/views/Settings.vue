@@ -7,6 +7,7 @@ import { DL_COLORS } from '../lib/lyricColors'
 import type { Quality, Source } from '../lib/types'
 import { QUALITY_NAMES, QUALITY_RANK, SOURCES, SOURCE_NAMES } from '../lib/types'
 import { colorPreview, downloadQualityLabel, downloadQualityValue, settings } from '../stores/settings'
+import { TIER_OPTIONS } from '../lib/qualityChoices'
 import { weightName } from '../lib/format'
 import { handOffToLite } from '../stores/player'
 import {
@@ -1057,8 +1058,8 @@ onMounted(() => {
         <div class="row">
           <span class="label">默认下载音质</span>
           <select v-model="settings.downloadQuality" class="select">
-            <option value="best">最高（自动）</option>
-            <option v-for="q in qualities" :key="q" :value="q">{{ QUALITY_NAMES[q] }}</option>
+            <option value="best">最高（自动降档）</option>
+            <option v-for="t in TIER_OPTIONS" :key="t.q" :value="t.q">{{ t.label }}</option>
           </select>
         </div>
         <div class="row">

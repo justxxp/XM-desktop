@@ -160,8 +160,13 @@ export const api = {
   catalogDetail: (source: Source, kind: 'album' | 'artist', id: string, page = 1) =>
     call<SongListDetail>('catalogDetail', { source, kind, id, page }),
   musicUrl: (info: MusicInfo, quality: Quality) =>
-    call<{ url: string; quality: Quality; via?: string; fallback?: boolean }>('musicUrl', { info, quality }),
+    call<{ url: string; quality: Quality; via?: string; fallback?: boolean; verifying?: boolean }>('musicUrl', {
+      info,
+      quality,
+    }),
   /** exact = 只认这一档自己的缓存（手动选档用；默认 false 会拿最接近的档位兜底） */
+  /** 后台验真结果：有值就是这条链接真正的档位（没有就是还没验完 / 本来就不用验） */
+  qualityProbe: (songId: string) => call<Quality | null>('qualityProbe', { songId }),
   audioCached: (songId: string, quality: Quality, exact = false) =>
     call<{ key: string; path: string; quality: Quality; mime: string; via?: string | null } | null>('audioCached', {
       songId,

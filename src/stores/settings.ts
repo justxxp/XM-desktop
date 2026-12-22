@@ -1,6 +1,7 @@
 import { reactive, ref, watch } from 'vue'
 import { isTauri } from '../lib/api'
 import { api } from '../lib/api'
+import { tierLabel } from '../lib/qualityChoices'
 import { QUALITY_NAMES, SOURCES } from '../lib/types'
 import type { Quality, Source } from '../lib/types'
 import { debounce } from '../lib/format'
@@ -331,7 +332,7 @@ export function downloadQualityValue(): Quality | 'best' {
 
 /** 下载音质的中文标签（用在菜单/设置里） */
 export function downloadQualityLabel(q: Quality | 'best' = downloadQualityValue()): string {
-  return q === 'best' ? '最高（自动）' : QUALITY_NAMES[q]
+  return q === 'best' ? '最高（自动）' : tierLabel(q) || QUALITY_NAMES[q]
 }
 
 export function pushHistory(q: string) {

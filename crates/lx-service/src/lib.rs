@@ -32,6 +32,8 @@ struct Pick {
     quality: String,
     /// The link answered with audio bytes (or was not checked).
     checked: bool,
+    /// 后台正在验真实档位：前端据此先显示跳动的点，探到了再换。
+    verifying: bool,
 }
 
 pub struct Service {
@@ -45,6 +47,8 @@ pub struct Service {
     downloads: Arc<download::Downloads>,
     /// Weak self, so a spawned download task can call music_url.
     me: std::sync::OnceLock<std::sync::Weak<Service>>,
+    /// 后台验出来的真实档位（song id → quality）。播放不等它，前端随后自己来问。
+    probed: Mutex<HashMap<String, String>>,
 }
 
 /// Awaits the same async function on whichever platform crate `$src` names.
@@ -107,6 +111,7 @@ impl Service {
             audio: Arc::new(AudioCache::new(data_dir.join("cache").join("audio"))?),
             downloads: Arc::new(downloads),
             me: std::sync::OnceLock::new(),
+            probed: Mutex::new(HashMap::new()),
             audio_port: Mutex::new(None),
             data_dir,
             lyric_cache: Mutex::new(HashMap::new()),
@@ -376,6 +381,11 @@ impl Service {
                 let info: MusicInfo = arg(&args, "info")?;
                 let quality: String = arg_or(&args, "quality", "320k".to_string());
                 self.music_url(&info, &quality).await
+            }
+            "qualityProbe" => {
+                let song_id: String = arg(&args, "songId")?;
+                let hit = self.probed.lock().unwrap().get(&song_id).cloned();
+                Ok(hit.map(Value::String).unwrap_or(Value::Null))
             }
             "userApiList" => to_json(self.userapis.list()),
             "userApiStatus" => to_json(self.userapis.status()),
@@ -669,6 +679,8 @@ impl Service {
 
     /// Asks one source, walking down at most two qualities.
     async fn pick_from(&self, id: &str, info: &MusicInfo, want: &str, timeout: Duration, check: bool, strict: bool) -> Result<Pick> {
+        // 每次重新取链先丢掉上一次的验真结论，别让旧结果套到新链接上
+        self.probed.lock().unwrap().remove(&info.id);
         let rt = self.userapis.runtime_of(id).ok_or_else(|| anyhow!("自定义源未就绪"))?;
         let qs = if strict { userapi::qualities_down(&rt, info, want) } else { userapi::qualities_for(&rt, info, want) };
         // 取链决策写进「自定义源 → 日志」，出问题时能直接看到要的档位、脚本声明和候选顺序，
@@ -696,7 +708,15 @@ impl Service {
                 Ok(url) => {
                     // 无损以上那几档也要探一次体积：脚本常见「说是给 Hi-Res、其实拿 flac
                     // 顶上」，不量一下就会把 flac 当 Hi-Res 播、还一直显示 Hi-Res。
-                    let measure = check || looks_downgradable(info, &q);
+                    // 播放要快：元数据里这一档有体积就直接信（零探测）；没体积、又属于无损
+                    // 以上，或者链接一看就是 .ogg，才花一次 16 字节探测。下载（strict）一律验。
+                    let measure = if strict {
+                        true
+                    } else {
+                        // 多源时 check 仍在：得确认首选源给的链接真能播，否则不会往备用源退。
+                        // 但播放不再抓文件头（那要下 256 KB），只探体积。
+                        check || looks_downgradable(info, &q) || audiocache::url_is_ogg(&url)
+                    };
 
                     let mut bytes = 0;
                     let checked = if !measure {
@@ -711,11 +731,26 @@ impl Service {
                         }
                     };
                     if checked {
-                        let real = if measure {
+                        let real = if !measure {
+                            q.clone()
+                        } else if strict {
                             settle_quality(info, &q, &url, bytes).await
                         } else {
+                            // 播放不等探测：先把请求档报上去让声音出来，后台验完写进表，
+                            // 前端随后查一次把徽标改成真实档位（起播零等待）。
+                            if let Some(me) = self.me_arc() {
+                                let (i2, u2, q2) = (info.clone(), url.clone(), q.clone());
+                                tokio::spawn(async move {
+                                    let bytes = audiocache::probe_len(&u2).await.unwrap_or(0);
+                                    let real = quick_quality(&i2, &q2, &u2, bytes);
+                                    if real != q2 {
+                                        me.probed.lock().unwrap().insert(i2.id.clone(), real);
+                                    }
+                                });
+                            }
                             q.clone()
                         };
+                        let verifying = strict == false && measure && real == q;
                         if real != q {
                             self.userapis.note(&format!(
                                 "[取链] {} 实际给的是 {}（实测 {} 字节），按真实档位记",
@@ -726,16 +761,16 @@ impl Service {
                             // 下载场景：脚本说给了这一档，实测不是 —— 当成这一档没取到，继续往下
                             self.userapis.note(&format!("[取链] {} 实际是 {}，下载要真档位，继续往下试", q, real));
                             last_err = Some(anyhow!("自定义源「{}」把 {} 当 {} 给", rt.meta.name, real, q));
-                            degraded = Some(Pick { url, quality: real.clone(), checked: true });
+                            degraded = Some(Pick { url, quality: real.clone(), checked: true, verifying: false });
                             continue;
                         }
                         self.userapis.note(&format!("[取链] {} 拿到链接（{}）", q, short_url(&url)));
                         self.userapis.record(id, true);
-                        return Ok(Pick { url, quality: real, checked: true });
+                        return Ok(Pick { url, quality: real, checked: true, verifying });
                     }
                     self.userapis.note(&format!("[取链] {} 给的链接打不开，往下退", q));
                     last_err = Some(anyhow!("自定义源「{}」给的链接打不开", rt.meta.name));
-                    spare.get_or_insert(Pick { url, quality: q, checked: false });
+                    spare.get_or_insert(Pick { url, quality: q, checked: false, verifying: false });
                 }
                 Err(e) => {
                     let hung = e.to_string().contains("超时");
@@ -767,7 +802,7 @@ impl Service {
             tokio::time::sleep(Duration::from_secs(8)).await;
             let _ = cache.save(&song, &quality, &url, Some(name)).await;
         });
-        json!({ "url": p.url, "quality": p.quality, "via": via, "fallback": fallback })
+        json!({ "url": p.url, "quality": p.quality, "via": via, "fallback": fallback, "verifying": p.verifying })
     }
 
     /// Serves a cached audio file (Range requests supported so the player can seek).
@@ -856,6 +891,19 @@ pub async fn settle_quality(info: &MusicInfo, want: &str, url: &str, bytes: u64)
         Some(detected) => reconcile(want, &detected, info, bytes),
         None => matched_quality(info, want, bytes),
     }
+}
+
+/// 播放路径的轻量判定：不下载文件头，只看链接后缀和体积。
+pub fn quick_quality(info: &MusicInfo, want: &str, url: &str, bytes: u64) -> String {
+    if audiocache::url_is_ogg(url) {
+        let secs = interval_secs(info.interval.as_deref().unwrap_or(""));
+        if secs > 0 && bytes > 0 {
+            let kbps = (bytes as f64 * 8.0 / secs as f64 / 1000.0).round() as u32;
+            return audiocache::kbps_label(kbps);
+        }
+        return "ogg".to_string();
+    }
+    matched_quality(info, want, bytes)
 }
 
 /// 文件头判出来的真实档位 vs 脚本声称的档位，以文件为准。

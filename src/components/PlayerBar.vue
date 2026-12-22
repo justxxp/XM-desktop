@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { fmtTime } from '../lib/format'
-import { qualityChoices } from '../lib/qualityChoices'
+import { qualityChoices, qualityTiers, tierLabel, tierOf } from '../lib/qualityChoices'
 import { QUALITY_NAMES, SOURCE_NAMES } from '../lib/types'
 import type { Quality } from '../lib/types'
 import { isLiked, toggleLike } from '../stores/library'
@@ -68,7 +68,7 @@ const qualityLabel = computed(() => {
   // 实际取链命中的音质优先（PlayerBar 就是唯一权威显示处，别处不许再算一套）
   const actual = player.quality
   const q = actual || settings.quality
-  const name = q ? QUALITY_SHORT[q] || q.toUpperCase() : ''
+  const name = tierLabel(q) || (q ? QUALITY_SHORT[q] || q.toUpperCase() : '')
   if (!name) return ''
   return actual ? name : `${name}*`
 })
@@ -112,13 +112,14 @@ function pickQuality(e: MouseEvent) {
   const one = current.value
   if (!one) return
   // 元数据带的 ∪ 音源声明支持的：元数据缺档（QQ 常缺母带）时菜单里也要能选，size 留空。
-  const list = qualityChoices(one)
+  const list = qualityTiers(one)
+  const now = tierOf(player.quality)
   openMenu(
     e,
-    list.map(({ q, size }) => ({
-      label: `${player.quality === q ? '✓ ' : ''}${QUALITY_NAMES[q]}${size ? ` · ${size}` : ''}`,
+    list.map(({ q, label, size }) => ({
+      label: `${now === q ? '✓ ' : ''}${label}${size ? ` · ${size}` : ''}`,
       action: () => {
-        if (player.quality === q) return
+        if (now === q) return
         void requalify(q)
       },
     })),
@@ -464,7 +465,10 @@ function onFlatSeek(v: number) {
         @click="pickQuality"
       >
         <Icon class="qico" name="chart" :size="17" :stroke="2" />
-        <span class="qtext">{{ badgeQ }}<i v-if="badgeEstimated" class="est" title="还没取到实际音质，显示的是设定值">*</i></span>
+        <span class="qtext">
+          <i v-if="player.verifying" class="qdots" title="正在确认这首歌的真实音质"><b>·</b><b>·</b><b>·</b></i>
+          <template v-else>{{ badgeQ }}<i v-if="badgeEstimated" class="est" title="还没取到实际音质，显示的是设定值">*</i></template>
+        </span>
       </button>
       <!-- 平台徽标：只认「这首歌是从哪个平台取的」，纯标识，不可点 -->
       <span v-if="current && badgeWho" class="badge src hover-only" :title="platformBadgeTitle">
@@ -850,6 +854,36 @@ function onFlatSeek(v: number) {
 }
 .qbadge .qico {
   display: block;
+}
+/* 校验中的三个点：一个一个慢慢亮，亮度循环（用户要的「1 点 2 点 3 点」小灰标） */
+.qbadge .qdots {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5px;
+  height: 9px;
+}
+.qbadge .qdots b {
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.25;
+  animation: qdot 1.15s ease-in-out infinite;
+}
+.qbadge .qdots b:nth-child(2) {
+  animation-delay: 0.19s;
+}
+.qbadge .qdots b:nth-child(3) {
+  animation-delay: 0.38s;
+}
+@keyframes qdot {
+  0%,
+  70%,
+  100% {
+    opacity: 0.22;
+  }
+  25% {
+    opacity: 0.85;
+  }
 }
 .qbadge .qtext {
   font-size: 9.5px;

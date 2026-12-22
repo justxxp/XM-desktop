@@ -1,7 +1,7 @@
 import type { Router } from 'vue-router'
 import { QUALITY_NAMES } from '../lib/types'
 import type { MusicInfo, Quality } from '../lib/types'
-import { qualityChoices } from '../lib/qualityChoices'
+import { qualityTiers, tierLabel, tierOf } from '../lib/qualityChoices'
 import { addToList, createPlaylist, isLiked, library, removeFromList, toggleLike } from './library'
 import { addToQueue, playNext, playSong } from './player'
 import { addDownloads } from './download'
@@ -56,23 +56,22 @@ export function songMenu(
   })
   // 按这首歌**真实带的档位**列（平台/脚本没声明 master 之类就不会出现），
   // 每档后面直接跟上音源给的真实文件大小，没有就不显示——和 CY 一个逻辑。
-  const choices = qualityChoices(one)
+  const choices = qualityTiers(one)
   const qualities: Quality[] = choices.map(t => t.q)
-  const sizeOf = (q: Quality) => choices.find(t => t.q === q)?.size ?? null
   // 「当前音质」必须是这首歌真的在放的音质（后端取链命中的那一档），
   // 不是设置里的偏好。菜单对象不是当前播放曲时，回落到「默认下载音质」。
   const liveQ = one && current.value?.id === one.id ? player.quality : null
-  const headLabel = liveQ ? `当前音质（${QUALITY_NAMES[liveQ]}）` : `下载音质（${downloadQualityLabel()}）`
-  const headQ: Quality | 'best' = liveQ ?? downloadQualityValue()
+  const headLabel = liveQ ? `当前音质（${tierLabel(liveQ)}）` : `下载音质（${downloadQualityLabel()}）`
+  const headQ: Quality | 'best' = (liveQ ? tierOf(liveQ) : null) ?? downloadQualityValue()
   items.push({
     label: songs.length > 1 ? `下载 ${songs.length} 首` : '下载',
     children: [
       { label: headLabel, action: () => void queue(headQ) },
       { divider: true, label: '' },
-      ...qualities.map(q => {
-        const sz = sizeOf(q)
-        return { label: sz ? `${QUALITY_NAMES[q]} · ${sz}` : QUALITY_NAMES[q], action: () => void queue(q) }
-      }),
+      ...choices.map(({ q, label, size }) => ({
+        label: size ? `${label} · ${size}` : label,
+        action: () => void queue(q),
+      })),
     ],
   })
   if (opts.listId) {

@@ -134,6 +134,12 @@ pub fn quality_from_head(b: &[u8]) -> Option<String> {
     }
 }
 
+/// 链接自己就把话说清楚了：路径以 .ogg/.opus 结尾的就是有损，不用下载也不必探体积。
+pub fn url_is_ogg(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("").to_lowercase();
+    path.ends_with(".ogg") || path.ends_with(".opus")
+}
+
 /// 码率吸附到常见档位：编码器实测 130.4k 直接显示像出错，统一报 128K。
 pub fn kbps_label(kbps: u32) -> String {
     let n = match kbps {
