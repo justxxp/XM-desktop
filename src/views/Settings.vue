@@ -6,7 +6,7 @@ import { api, isWebUrl, openExternal, pickFolder } from '../lib/api'
 import { DL_COLORS } from '../lib/lyricColors'
 import type { Quality, Source } from '../lib/types'
 import { QUALITY_NAMES, QUALITY_RANK, SOURCES, SOURCE_NAMES } from '../lib/types'
-import { downloadQualityLabel, downloadQualityValue, settings } from '../stores/settings'
+import { colorPreview, downloadQualityLabel, downloadQualityValue, settings } from '../stores/settings'
 import { weightName } from '../lib/format'
 import { handOffToLite } from '../stores/player'
 import {
@@ -48,6 +48,8 @@ const TABS = ['source', 'play', 'lyric', 'download', 'dlyric', 'data', 'look'] a
 type Tab = (typeof TABS)[number]
 const qTab = String(useRoute().query.tab ?? '')
 const tab = ref<Tab>((TABS as readonly string[]).includes(qTab) ? (qTab as Tab) : 'source')
+// 切 tab 也收掉取色预览：预览色只属于「外观」这一屏的操作过程
+watch(tab, () => (colorPreview.value = null))
 const schemeLabel = computed(() => COLOR_SCHEMES.find(x => x.value === settings.colorScheme)?.label ?? '默认')
 const backLabel = computed(() => BACK_MODES.find(x => x.value === settings.background)?.label ?? '默认')
 function pickScheme(e: MouseEvent) {
@@ -68,43 +70,66 @@ function pickBack(e: MouseEvent) {
     })),
   )
 }
-/** 主题色：用系统取色器加一色（QUE 最多 8 个，这里同口径） */
+/** 主题色：用系统取色器选色（QUE 最多 8 个，这里同口径） */
 const colorInput = ref<HTMLInputElement>()
-// 取色器拖动色盘时 input 事件是连续的（每移一格一次），以前每格都往列表里追加，
-// 拖一下就刷出长长一列色块把面板塞满。现在一次点「+」只收一个色：
-// 事件先防抖 220ms，停手后取最终色提交；提交即上锁，同一次取色里后续事件全忽略。
-const COLOR_COMMIT_MS = 220
-let colorArmed = false
-let colorTimer: ReturnType<typeof setTimeout> | undefined
 
 function addColor() {
   if (settings.themeColors.length >= 8) {
     toast('最多 8 个主题色')
     return
   }
-  colorArmed = true
-  window.clearTimeout(colorTimer)
   colorInput.value?.click()
 }
-function commitColor(e: Event) {
-  if (!colorArmed) return
-  const el = e.target as HTMLInputElement
-  if (!el.value) return
-  window.clearTimeout(colorTimer)
-  colorTimer = window.setTimeout(() => {
-    if (!colorArmed) return
-    colorArmed = false
-    const c = el.value
-    if (!c) return
-    const at = settings.themeColors.indexOf(c)
-    if (at >= 0) {
-      settings.themeColorIdx = at
-      return
-    }
-    if (settings.themeColors.length >= 8) return
-    settings.themeColors = [...settings.themeColors, c]
-    settings.themeColorIdx = settings.themeColors.length - 1
-  }, COLOR_COMMIT_MS)
+
+/**
+ * 取色器里选到的颜色只做**预览**，不落库：
+ * 拖色盘时整窗配色实时跟着变，满意了点「确定」才写进那一排色块，
+ * 点「取消」就把预览清掉、回到原来选中的那一个。
+ * （以前是防抖 220ms 后直接提交，「点到什么就是什么」，没有反悔余地。）
+ */
+let previewRaf = 0
+let pendingColor = ''
+
+function previewColor(e: Event) {
+  const v = (e.target as HTMLInputElement).value
+  if (!v) return
+  pendingColor = v
+  if (previewRaf) return
+  // rAF 节流：色盘拖动是逐格发事件，每格都重算整套色板会卡
+  previewRaf = requestAnimationFrame(() => {
+    previewRaf = 0
+    colorPreview.value = pendingColor
+  })
+}
+
+function confirmColor() {
+  const c = colorPreview.value
+  if (!c) return
+  const at = settings.themeColors.indexOf(c)
+  if (at >= 0) {
+    settings.themeColorIdx = at
+    colorPreview.value = null
+    toast('这个颜色已经在列表里了')
+    return
+  }
+  if (settings.themeColors.length >= 8) {
+    colorPreview.value = null
+    toast('最多 8 个主题色')
+    return
+  }
+  settings.themeColors = [...settings.themeColors, c]
+  settings.themeColorIdx = settings.themeColors.length - 1
+  colorPreview.value = null
+}
+
+function cancelColor() {
+  colorPreview.value = null
+}
+
+/** 点色块 / 删色块前先收掉预览，否则预览色会盖住这次选择 */
+function pickSwatch(i: number) {
+  colorPreview.value = null
+  settings.themeColorIdx = i
 }
 function removeColor(i: number) {
   if (settings.themeColors.length <= 1) return
@@ -606,6 +631,7 @@ async function toggleLite(e: Event) {
     return
   }
   settings.liteMode = true
+  settings.lyricsOnly = false
   const handed = await handOffToLite(settings.quality)
   if (!handed) {
     toast('队列是空的，先进轻量模式待命')
@@ -641,6 +667,7 @@ async function toggleLyricsOnly(e: Event) {
   }
   // 先把设置落盘：主窗口一销毁前端就停了，debounce 里那次保存可能还没写出去
   settings.lyricsOnly = true
+  settings.liteMode = false
   await api.storeSet('settings', settings).catch(() => false)
   const handed = await handOffToLite(settings.quality)
   if (!handed) toast('队列是空的，先选一首歌再进')
@@ -683,7 +710,11 @@ onActivated(() => {
   void refreshCache()
   startBeat()
 })
-onDeactivated(stopBeat)
+onDeactivated(() => {
+  stopBeat()
+  // 离开设置页就收掉取色预览，否则临时色会一直挂在整窗上（settings 里没这个值）
+  colorPreview.value = null
+})
 onUnmounted(stopBeat)
 watch(tab, startBeat)
 
@@ -1182,27 +1213,41 @@ onMounted(() => {
         </div>
         <div class="row">
           <span class="label">全局主题色</span>
-          <div class="swatches">
-            <button
-              v-for="(c, i) in settings.themeColors"
-              :key="c + '-' + i"
-              class="sw"
-              :class="{ on: i === settings.themeColorIdx }"
-              :style="{ background: c }"
-              :title="c"
-              @click="settings.themeColorIdx = i"
-              @contextmenu.prevent="removeColor(i)"
-            ></button>
-            <button class="sw add" title="添加主题色" @click="addColor">
-              <Icon name="plus" :size="13" />
-            </button>
-            <input
-              ref="colorInput"
-              type="color"
-              class="color-input"
-              @input="commitColor"
-              @change="commitColor"
-            />
+          <div class="sw-wrap">
+            <div class="swatches">
+              <button
+                v-for="(c, i) in settings.themeColors"
+                :key="c + '-' + i"
+                class="sw"
+                :class="{ on: i === settings.themeColorIdx && !colorPreview }"
+                :style="{ background: c }"
+                :title="c"
+                @click="pickSwatch(i)"
+                @contextmenu.prevent="removeColor(i)"
+              ></button>
+              <button
+                v-if="!colorPreview"
+                class="sw add"
+                title="添加主题色"
+                @click="addColor"
+              >
+                <Icon name="plus" :size="13" />
+              </button>
+              <input
+                ref="colorInput"
+                type="color"
+                class="color-input"
+                @input="previewColor"
+                @change="previewColor"
+              />
+            </div>
+            <!-- 选色先预览，满意了再确定：确定才加进上面那一排，取消回到原来的色 -->
+            <div v-if="colorPreview" class="sw-confirm">
+              <span class="sw-preview" :style="{ background: colorPreview }"></span>
+              <span class="sw-hex">{{ colorPreview }}</span>
+              <button class="pill-btn small" @click="confirmColor">确定</button>
+              <button class="pill-btn small ghost" @click="cancelColor">取消</button>
+            </div>
           </div>
         </div>
         <div class="row">
@@ -1705,6 +1750,32 @@ onMounted(() => {
   height: 0;
   opacity: 0;
   pointer-events: none;
+}
+/* 色块那一排 + 下面的「预览色 · 确定 / 取消」 */
+.sw-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.sw-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+}
+.sw-preview {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.sw-hex {
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
 }
 .pick {
   height: 30px;

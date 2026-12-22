@@ -67,7 +67,14 @@ async function setupTaskbar() {
     await listen('thumbar:next', () => next())
     // 托盘右键菜单里的「轻量模式」：队列只有前端知道，所以交接放在这边做，
     // 交完（把队列和进度推给 Rust）再让 Rust 销毁窗口。进程留着，托盘和声音都在。
-    await listen('tray-lite', () => void enterLiteFromTray())
+    // auto:true = 最小化到点自动进；auto:false / 旧版裸 true 之外的形态 = 手动点勾。
+    // 两者规则不同：手动连桌面歌词一起收，自动则保留成「仅桌面歌词」。
+    await listen('tray-lite', e => {
+      const p = e.payload as { auto?: boolean } | boolean | null
+      const auto = typeof p === 'object' && p !== null ? p.auto !== false : true
+      if (auto) void enterLiteFromTray()
+      else void enterLiteManual()
+    })
     await listen('tray-lyrics-only', () => void enterLyricsOnlyFromTray())
   } catch {
     /* 非 Windows 或旧版运行时：静默跳过 */
@@ -84,22 +91,29 @@ async function goLite(keepLyrics: boolean) {
   if (liteBusy || !isTauri) return
   liteBusy = true
   window.setTimeout(() => (liteBusy = false), 1500)
-  settings.liteMode = true
-  if (keepLyrics) settings.lyricsOnly = true
+  // 两个开关互斥：liteMode = 纯轻量，lyricsOnly = 仅桌面歌词（也是轻量态，但菜单上只勾它）
+  settings.liteMode = !keepLyrics
+  settings.lyricsOnly = keepLyrics
   await handOffToLite(settings.quality).catch(() => false)
   window.setTimeout(() => {
-    if (keepLyrics) {
-      // 桌面歌词窗没开（比如刚被关掉）就退回纯轻量，别把主窗口杀了却什么都不剩
-      api.lyricsOnlyEnter().catch(() => api.liteEnter().catch(() => false))
-    } else {
-      void api.liteEnter().catch(() => {})
-    }
+    const enter = keepLyrics ? api.lyricsOnlyEnter() : api.liteEnter()
+    // 进不去就复位开关。以前这里会「仅桌面歌词失败 → 退成纯轻量」，
+    // 结果自动进后台时把桌面歌词一起关了；现在宁可什么都不动。
+    void enter.catch(() => {
+      settings.liteMode = false
+      settings.lyricsOnly = false
+    })
   }, 350)
 }
 
 /** 托盘 / 最小化自动进入：**桌面歌词开着就只杀主窗口**，没开就进纯轻量（规则见设置页注释） */
 function enterLiteFromTray() {
   void goLite(settings.desktopLyrics)
+}
+
+/** 托盘手动点「轻量模式」：连桌面歌词一起收（自动进入才按桌面歌词开关分叉） */
+function enterLiteManual() {
+  void goLite(false)
 }
 
 /** 托盘「仅桌面歌词」：主窗口还在时走这里 */

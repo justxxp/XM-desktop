@@ -42,7 +42,9 @@ fn spawn_lite_watchdog(app: tauri::AppHandle) {
             let since = *armed.get_or_insert_with(std::time::Instant::now);
             if since.elapsed().as_secs() >= secs {
                 armed = None;
-                let _ = app.emit("tray-lite", true);
+                // 带 auto:true —— 自动进入和手动点菜单在托盘上是两个不同的语义：
+                // 手动画勾 = 连桌面歌词一起收（纯轻量）；自动 = 开着桌面歌词就留成「仅桌面歌词」。
+                let _ = app.emit("tray-lite", serde_json::json!({ "auto": true }));
                 // 兜底：前端在最小化状态下可能被后台节流，交接拖太久。
                 // 等 6 秒窗口还在就自己拆掉 —— 宁可断声（用户已经把界面收起来了）
                 // 也要把两三百兆还回去，否则「自动轻量」形同虚设。
@@ -58,7 +60,13 @@ fn spawn_lite_watchdog(app: tauri::AppHandle) {
                         if let Some(w) = hh.get_webview_window("main") {
                             let _ = w.destroy();
                         }
-                        hh.state::<AppFlags>().lite.store(true, Ordering::Relaxed);
+                        let f = hh.state::<AppFlags>();
+                        f.lite.store(true, Ordering::Relaxed);
+                        // 前端没赶上交接时，桌面歌词窗可能还留着 —— 把它认成「仅桌面歌词」，
+                        // 时间泵才会接管，否则那个窗口还挂着却永远停在原地。
+                        if hh.get_webview_window("lyrics").is_some() {
+                            f.lyrics_only.store(true, Ordering::Relaxed);
+                        }
                         refresh_tray_menu(&hh);
                     });
                 });
@@ -149,10 +157,12 @@ fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Resul
 
     // 轻量模式：勾选状态看显式标记（见 AppFlags::lite 的注释，不能拿 has_main 现问）。
     // 和 Clash Verge 一样，右键菜单一眼能看出来现在是不是轻量模式。
-    let in_lite = app.state::<AppFlags>().lite.load(Ordering::Relaxed);
+    // 两个勾互斥：「仅桌面歌词」本身就是轻量态的一种，勾了它就别再勾「轻量模式」，
+    // 否则菜单一眼看不出现在到底在哪一层。
+    let in_lyrics_only = app.state::<AppFlags>().lyrics_only.load(Ordering::Relaxed);
+    let in_lite = app.state::<AppFlags>().lite.load(Ordering::Relaxed) && !in_lyrics_only;
     let lite = CheckMenuItem::with_id(app, "lite", "轻量模式", true, in_lite, None::<&str>)?;
     // 「仅桌面歌词」：轻量态下点它 = 只把桌面歌词窗开出来，主窗口不重建
-    let in_lyrics_only = app.state::<AppFlags>().lyrics_only.load(Ordering::Relaxed);
     let lyrics_only =
         CheckMenuItem::with_id(app, "lyrics-only", "仅桌面歌词", true, in_lyrics_only, None::<&str>)?;
 
@@ -332,8 +342,10 @@ fn lite_enter(app: tauri::AppHandle) -> Result<bool, String> {
                 eprintln!("lite destroy: {e}");
             }
         }
-        // 托盘菜单里的「轻量模式」要跟着打勾
-        handle.state::<AppFlags>().lite.store(true, Ordering::Relaxed);
+        // 托盘菜单里的「轻量模式」要跟着打勾；纯轻量不是「仅桌面歌词」，那一项要清掉
+        let f = handle.state::<AppFlags>();
+        f.lite.store(true, Ordering::Relaxed);
+        f.lyrics_only.store(false, Ordering::Relaxed);
         refresh_tray_menu(&handle);
     })
     .map_err(|e| format!("投递销毁任务失败：{e}"))?;
@@ -354,22 +366,36 @@ fn lite_exit(app: tauri::AppHandle) -> Result<bool, String> {
 /// 所以时间与切歌由 `spawn_lyrics_only_pump` 从 Rust 播放器直接补上。
 #[tauri::command]
 fn lyrics_only_enter(app: tauri::AppHandle) -> Result<bool, String> {
-    if app.get_webview_window("lyrics").is_none() {
-        return Err("桌面歌词窗口没开".into());
-    }
     let handle = app.clone();
-    app.run_on_main_thread(move || {
-        if let Some(w) = handle.get_webview_window("main") {
-            if let Err(e) = w.destroy() {
-                eprintln!("lyrics-only destroy: {e}");
+    // 桌面歌词窗这时候常常还没建：开了「暂停隐藏」的话，启动阶段本来就不渲染，
+    // 到真正播放才建。以前这里见到窗口不存在就报错，前端只好退成纯轻量 ——
+    // 表现就是「自动进后台，桌面歌词跟着没了」。现在现建一个，建不出来才放弃。
+    tauri::async_runtime::spawn(async move {
+        if handle.get_webview_window("lyrics").is_none() {
+            let svc = handle.state::<Arc<Service>>().inner().clone();
+            if let Err(e) = open_lyrics_window(handle.clone(), svc, None).await {
+                eprintln!("lyrics-only open: {e}");
+                // 建不出来就别把主窗口也杀了，否则用户面前什么都没有
+                let f = handle.state::<AppFlags>();
+                f.lite.store(false, Ordering::Relaxed);
+                f.lyrics_only.store(false, Ordering::Relaxed);
+                refresh_tray_menu(&handle);
+                return;
             }
         }
-        let f = handle.state::<AppFlags>();
-        f.lite.store(true, Ordering::Relaxed);
-        f.lyrics_only.store(true, Ordering::Relaxed);
-        refresh_tray_menu(&handle);
-    })
-    .map_err(|e| format!("投递销毁任务失败：{e}"))?;
+        let h = handle.clone();
+        let _ = h.clone().run_on_main_thread(move || {
+            if let Some(w) = h.get_webview_window("main") {
+                if let Err(e) = w.destroy() {
+                    eprintln!("lyrics-only destroy: {e}");
+                }
+            }
+            let f = h.state::<AppFlags>();
+            f.lite.store(true, Ordering::Relaxed);
+            f.lyrics_only.store(true, Ordering::Relaxed);
+            refresh_tray_menu(&h);
+        });
+    });
     Ok(true)
 }
 
@@ -1031,19 +1057,46 @@ pub fn run() {
                     // 轻量模式开关：勾上时窗口还活着 → 先让前端交接队列再销毁窗口；
                     // 已在轻量里 → 重建窗口回来。
                     "lite" => {
-                        if !app.state::<AppFlags>().lite.load(Ordering::Relaxed) {
+                        let f = app.state::<AppFlags>();
+                        let pure = f.lite.load(Ordering::Relaxed) && !f.lyrics_only.load(Ordering::Relaxed);
+                        if pure {
+                            // 已经在纯轻量里，再点一次 = 退出
+                            if let Err(e) = ensure_main(app) {
+                                eprintln!("lite exit: {e}");
+                            }
+                        } else if has_main(app) {
                             // 前端收到后做 handOffToLite + liteEnter（它自己 destroy 窗口），
-                            // Rust 只负责说一声，避免把前端正在播的队列丢掉
-                            let _ = app.emit("tray-lite", true);
-                        } else if let Err(e) = ensure_main(app) {
-                            eprintln!("lite exit: {e}");
+                            // Rust 只负责说一声，避免把前端正在播的队列丢掉。
+                            // auto:false = 手动，桌面歌词一起收。
+                            let _ = app.emit("tray-lite", serde_json::json!({ "auto": false }));
+                        } else {
+                            // 从「仅桌面歌词」切到纯轻量：把歌词窗也拆掉
+                            let h = app.clone();
+                            let _ = h.clone().run_on_main_thread(move || {
+                                if let Some(w) = h.get_webview_window("lyrics") {
+                                    if let Err(e) = w.destroy() {
+                                        eprintln!("lite destroy lyrics: {e}");
+                                    }
+                                }
+                                let f = h.state::<AppFlags>();
+                                f.lite.store(true, Ordering::Relaxed);
+                                f.lyrics_only.store(false, Ordering::Relaxed);
+                                refresh_tray_menu(&h);
+                            });
                         }
                         refresh_tray_menu(app);
                     }
                     // 「仅桌面歌词」：主窗口还在时交给前端交接队列（和设置页同一入口）；
                     // 已经在轻量态时只把桌面歌词窗开出来，主窗口不重建。
                     "lyrics-only" => {
-                        if has_main(app) {
+                        let in_lo = app.state::<AppFlags>().lyrics_only.load(Ordering::Relaxed);
+                        if in_lo {
+                            // 已经在这层，再点一次 = 退出（主窗口建回来）
+                            if let Err(e) = ensure_main(app) {
+                                eprintln!("lyrics-only exit: {e}");
+                            }
+                            refresh_tray_menu(app);
+                        } else if has_main(app) {
                             let _ = app.emit("tray-lyrics-only", true);
                         } else {
                             let h = app.clone();
