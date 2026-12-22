@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { emit } from '@tauri-apps/api/event'
 import { api, isWebUrl, openExternal, pickFolder } from '../lib/api'
 import { DL_COLORS } from '../lib/lyricColors'
-import type { Source } from '../lib/types'
+import type { Quality, Source } from '../lib/types'
 import { SOURCES, SOURCE_NAMES } from '../lib/types'
 import { colorPreview, downloadQualityLabel, downloadQualityValue, settings } from '../stores/settings'
 import { TIER_OPTIONS } from '../lib/qualityChoices'
@@ -159,6 +159,39 @@ const url = ref('')
 const dlDir = ref('')
 const dlParallel = ref(3)
 const dlFileName = ref<'title-artist' | 'artist-title' | 'title'>('title-artist')
+
+/* 原生 <select> 的展开列表是系统画的：Windows 上是一块经典灰白方块，跟这套深色玻璃
+   UI 完全不是一个路数（用户反复说「很老的经典 Windows 风格」）。全部改成项目自己的
+   浮层菜单 —— 和胶囊右键菜单、播放页歌词设置同一套（stores/ui 的 openMenu）。 */
+type Opt<T> = { value: T; label: string }
+const TIER_SEL: Opt<Quality>[] = TIER_OPTIONS.map(t => ({ value: t.q, label: t.label }))
+const SRC_SEL: Opt<Source>[] = SOURCES.map(s => ({ value: s as Source, label: SOURCE_NAMES[s] }))
+const PARALLEL_SEL: Opt<number>[] = [1, 2, 3, 4, 5, 6].map(n => ({
+  value: n,
+  label: `${n}${n === 1 ? '（最稳）' : n === 3 ? '（官方默认）' : n === 6 ? '（最快）' : ''}`,
+}))
+const FNAME_SEL: Opt<'title-artist' | 'artist-title' | 'title'>[] = [
+  { value: 'title-artist', label: '歌名 - 歌手' },
+  { value: 'artist-title', label: '歌手 - 歌名' },
+  { value: 'title', label: '歌名' },
+]
+const ALIGN_SEL: Opt<'left' | 'center' | 'right'>[] = [
+  { value: 'left', label: '靠左' },
+  { value: 'center', label: '居中' },
+  { value: 'right', label: '靠右' },
+]
+const DLCOLOR_SEL = computed<Opt<string>[]>(() => DL_COLORS.map(c => ({ value: c.key, label: c.name })))
+
+function pickMenu<T extends string | number>(e: MouseEvent, cur: T, opts: Opt<T>[], set: (v: T) => void) {
+  openMenu(
+    e,
+    opts.map(o => ({ label: `${o.value === cur ? '✓ ' : ''}${o.label}`, action: () => set(o.value) })),
+  )
+}
+const tierName = (q: Quality) => TIER_OPTIONS.find(t => t.q === q)?.label ?? ''
+const fnameName = computed(() => FNAME_SEL.find(o => o.value === dlFileName.value)?.label ?? '')
+const alignName = computed(() => ALIGN_SEL.find(o => o.value === settings.dlAlign)?.label ?? '居中')
+const dlColorName = computed(() => DL_COLORS.find(c => c.key === settings.dlColor)?.name ?? '')
 const dlSkipExisting = ref(true)
 
 async function loadDownload() {
@@ -607,6 +640,12 @@ async function openLink(link: string) {
 const cacheLimitText = computed(() =>
   settings.cacheLimitMB >= 1024 ? `${(settings.cacheLimitMB / 1024).toFixed(1)} GB` : `${settings.cacheLimitMB} MB`,
 )
+/** 松手才把上限推给后端（拖动中发 IPC 会触发大规模删文件，滑杆会跟不上鼠标） */
+async function commitCacheLimit() {
+  await api.audioCacheLimit(settings.cacheLimitMB).catch(() => {})
+  await refreshCache()
+}
+
 async function refreshCache() {
   try {
     cacheInfo.value = await api.audioCacheInfo()
@@ -668,25 +707,25 @@ onMounted(() => {
       <!-- 左侧分节导航（参照 QueMusic 设置页），右侧只渲染当前分节 -->
       <nav class="set-nav">
         <button class="set-tab" :class="{ on: tab === 'source' }" @click="tab = 'source'">
-          <Icon name="radio" :size="16" />自定义源
+          <Icon name="radio" :size="16" /><span class="t">自定义源</span>
         </button>
         <button class="set-tab" :class="{ on: tab === 'play' }" @click="tab = 'play'">
-          <Icon name="play" :size="16" />播放
+          <Icon name="play" :size="16" /><span class="t">播放</span>
         </button>
         <button class="set-tab" :class="{ on: tab === 'lyric' }" @click="tab = 'lyric'">
-          <Icon name="lyrics" :size="16" />播放器歌词
+          <Icon name="lyrics" :size="16" /><span class="t">播放器歌词</span>
         </button>
         <button class="set-tab" :class="{ on: tab === 'dlyric' }" @click="tab = 'dlyric'">
-          <Icon name="display" :size="16" />桌面歌词
+          <Icon name="display" :size="16" /><span class="t">桌面歌词</span>
         </button>
         <button class="set-tab" :class="{ on: tab === 'download' }" @click="tab = 'download'">
-          <Icon name="download" :size="16" />下载
+          <Icon name="download" :size="16" /><span class="t">下载</span>
         </button>
         <button class="set-tab" :class="{ on: tab === 'data' }" @click="tab = 'data'">
-          <Icon name="folder" :size="16" />数据
+          <Icon name="folder" :size="16" /><span class="t">数据</span>
         </button>
         <button class="set-tab" :class="{ on: tab === 'look' }" @click="tab = 'look'">
-          <Icon name="sparkle" :size="16" />外观
+          <Icon name="sparkle" :size="16" /><span class="t">外观</span>
         </button>
         <div class="set-ver">XM v{{ appVer }}</div>
       </nav>
@@ -940,13 +979,10 @@ onMounted(() => {
       <h2 class="group-title">播放</h2>
       <div class="card">
         <div class="row">
-          <span class="label">
-            首选音质
-            <span class="muted"> · 取不到就自动往下试</span>
-          </span>
-          <select v-model="settings.quality" class="select">
-            <option v-for="t in TIER_OPTIONS" :key="t.q" :value="t.q">{{ t.label }}</option>
-          </select>
+          <span class="label">首选音质</span>
+          <button class="select" @click="pickMenu($event, settings.quality, TIER_SEL, v => (settings.quality = v))">
+            <span class="cur">{{ tierName(settings.quality) }}</span>
+          </button>
         </div>
         <div class="row">
           <span class="label">播放出错时自动播放下一首</span>
@@ -954,23 +990,17 @@ onMounted(() => {
         </div>
         <div class="row">
           <span class="label">默认平台</span>
-          <select v-model="settings.source" class="select">
-            <option v-for="s in SOURCES" :key="s" :value="s as Source">{{ SOURCE_NAMES[s] }}</option>
-          </select>
+          <button class="select" @click="pickMenu($event, settings.source, SRC_SEL, v => (settings.source = v))">
+            <span class="cur">{{ SOURCE_NAMES[settings.source] }}</span>
+          </button>
         </div>
         <div class="row">
           <span class="label">音频缓存</span>
-          <span class="muted">
-            {{ cacheInfo.count ? `${cacheInfo.label} · ${cacheInfo.count} 首` : '空' }}
-            <template v-if="cacheInfo.limitLabel"> · 上限 {{ cacheInfo.limitLabel }}</template>
-          </span>
+          <span class="muted">{{ cacheInfo.count ? `${cacheInfo.label} · ${cacheInfo.count} 首` : '空' }}</span>
           <button class="pill-btn small ghost" :disabled="!cacheInfo.count" @click="clearCache">清除</button>
         </div>
         <div class="row">
-          <span class="label">
-            缓存上限
-            <span class="muted"> · 超过就按最久没听的自动删</span>
-          </span>
+          <span class="label">缓存上限</span>
           <input
             v-model.number="settings.cacheLimitMB"
             type="range"
@@ -978,9 +1008,9 @@ onMounted(() => {
             max="10240"
             step="500"
             class="slider"
-            @change="void refreshCache()"
+            @change="void commitCacheLimit()"
           />
-          <span class="muted">{{ cacheLimitText }}</span>
+          <span class="val">{{ cacheLimitText }}</span>
         </div>
       </div>
 
@@ -995,29 +1025,31 @@ onMounted(() => {
           <button class="pill-btn small ghost" @click="saveDownload">保存</button>
         </div>
         <div class="row">
-          <span class="label">默认下载音质<span class="muted"> · 取不到就自动往下试</span></span>
-          <select v-model="settings.downloadQuality" class="select">
-            <option v-for="t in TIER_OPTIONS" :key="t.q" :value="t.q">{{ t.label }}</option>
-          </select>
+          <span class="label">默认下载音质</span>
+          <button
+            class="select"
+            @click="pickMenu($event, settings.downloadQuality, TIER_SEL, v => (settings.downloadQuality = v))"
+          >
+            <span class="cur">{{ tierName(settings.downloadQuality) }}</span>
+          </button>
         </div>
         <div class="row">
           <span class="label">并行数</span>
-          <select v-model.number="dlParallel" class="select" @change="saveDownload">
-            <option :value="1">1（最稳）</option>
-            <option :value="2">2</option>
-            <option :value="3">3（官方默认）</option>
-            <option :value="4">4</option>
-            <option :value="5">5</option>
-            <option :value="6">6（最快）</option>
-          </select>
+          <button
+            class="select"
+            @click="pickMenu($event, dlParallel, PARALLEL_SEL, v => { dlParallel = v; saveDownload() })"
+          >
+            <span class="cur">{{ PARALLEL_SEL.find(o => o.value === dlParallel)?.label ?? dlParallel }}</span>
+          </button>
         </div>
         <div class="row">
           <span class="label">文件命名</span>
-          <select v-model="dlFileName" class="select" @change="saveDownload">
-            <option value="title-artist">歌名 - 歌手</option>
-            <option value="artist-title">歌手 - 歌名</option>
-            <option value="title">歌名</option>
-          </select>
+          <button
+            class="select"
+            @click="pickMenu($event, dlFileName, FNAME_SEL, v => { dlFileName = v; saveDownload() })"
+          >
+            <span class="cur">{{ fnameName }}</span>
+          </button>
         </div>
         <div class="row">
           <span class="label">跳过已存在</span>
@@ -1052,11 +1084,12 @@ onMounted(() => {
             <button class="pill-btn small ghost" @click="unlockLyrics">解锁</button>
           </div>
           <div class="row">
-            <span class="label">行距<span class="muted"> · {{ settings.dlLineGap }}px</span></span>
+            <span class="label">行距</span>
             <input v-model.number="settings.dlLineGap" type="range" min="0" max="30" step="2" class="slider" />
+            <span class="val">{{ settings.dlLineGap }}px</span>
           </div>
           <div class="row">
-            <span class="label">字号<span class="muted"> · {{ settings.dlFontSize }}px</span></span>
+            <span class="label">字号</span>
             <input
               v-model.number="settings.dlFontSize"
               type="range"
@@ -1066,21 +1099,24 @@ onMounted(() => {
               class="slider"
               @change="applyLyricsSize"
             />
+            <span class="val">{{ settings.dlFontSize }}px</span>
           </div>
           <div class="row">
-            <span class="label">字重<span class="muted"> · {{ weightName(settings.dlWeight) }} {{ settings.dlWeight }}</span></span>
+            <span class="label">字重</span>
             <input v-model.number="settings.dlWeight" type="range" min="300" max="900" step="100" class="slider" />
+            <span class="val">{{ settings.dlWeight }}</span>
           </div>
           <div class="row">
-            <span class="label">显示翻译<span class="muted"> · 只影响桌面歌词</span></span>
+            <span class="label">显示翻译</span>
             <input v-model="settings.dlShowTranslation" type="checkbox" class="switch" />
           </div>
           <div class="row">
-            <span class="label">显示罗马音<span class="muted"> · 只影响桌面歌词</span></span>
+            <span class="label">显示罗马音</span>
             <input v-model="settings.dlShowRoma" type="checkbox" class="switch" />
           </div>
           <div class="row">
-            <span class="label">宽度<span class="muted"> · {{ settings.dlWidth }}px</span></span>          <input
+            <span class="label">宽度</span>
+            <input
               v-model.number="settings.dlWidth"
               type="range"
               min="400"
@@ -1089,15 +1125,16 @@ onMounted(() => {
               class="slider"
               @change="applyLyricsSize"
             />
+            <span class="val">{{ settings.dlWidth }}px</span>
           </div>
           <div class="row">
             <span class="label">颜色</span>
-            <select v-model="settings.dlColor" class="select">
-              <option v-for="c in DL_COLORS" :key="c.key" :value="c.key">{{ c.name }}</option>
-            </select>
+            <button class="select" @click="pickMenu($event, settings.dlColor, DLCOLOR_SEL, v => (settings.dlColor = v))">
+              <span class="cur">{{ dlColorName }}</span>
+            </button>
           </div>
           <div class="row">
-            <span class="label">透明度<span class="muted"> · {{ Math.round(settings.dlOpacity * 100) }}%</span></span>
+            <span class="label">透明度</span>
             <input
               v-model.number="settings.dlOpacity"
               type="range"
@@ -1106,6 +1143,7 @@ onMounted(() => {
               step="0.05"
               class="slider"
             />
+            <span class="val">{{ Math.round(settings.dlOpacity * 100) }}%</span>
           </div>
           <div class="row">
             <span class="label">暂停时隐藏</span>
@@ -1113,11 +1151,12 @@ onMounted(() => {
           </div>
           <div class="row">
             <span class="label">对齐</span>
-            <select v-model="settings.dlAlign" class="select">
-              <option value="left">靠左</option>
-              <option value="center">居中</option>
-              <option value="right">靠右</option>
-            </select>
+            <button
+              class="select"
+              @click="pickMenu($event, settings.dlAlign, ALIGN_SEL, v => (settings.dlAlign = v))"
+            >
+              <span class="cur">{{ alignName }}</span>
+            </button>
           </div>
         </template>
       </div>
@@ -1223,12 +1262,9 @@ onMounted(() => {
           <Segmented v-model="settings.playerStyle" :options="dockOpts" />
         </div>
         <div class="row">
-          <span class="label">
-            播放条宽度
-            <span class="muted"> · 最窄 720px，再窄按钮会挤到音质徽标</span>
-          </span>
+          <span class="label">播放条宽度</span>
           <input v-model.number="settings.playerWidth" type="range" min="60" max="100" step="1" class="slider" />
-          <span class="muted" style="width: 40px; text-align: right">{{ settings.playerWidth }}%</span>
+          <span class="val">{{ settings.playerWidth }}%</span>
         </div>
       </div>
         </section>
@@ -1245,7 +1281,7 @@ onMounted(() => {
 .settings-body {
   display: flex;
   align-items: flex-start;
-  gap: 36px;
+  gap: clamp(12px, 2.2vw, 36px);
 }
 .set-ver {
   margin-top: auto;
@@ -1259,7 +1295,9 @@ onMounted(() => {
 .set-nav {
   position: sticky;
   top: 0;
-  width: 176px;
+  /* 二级导航也跟着窗口按比例收（176 → 118），别一直占死 176 */
+  width: clamp(118px, 14vw, 176px);
+  min-width: 0;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -1273,10 +1311,19 @@ onMounted(() => {
   height: 36px;
   padding: 0 12px;
   border-radius: 10px;
+  /* 窄时四个字的「播放器歌词」放不下就省略，绝不换行把行高顶开 */
+  white-space: nowrap;
+  overflow: hidden;
   font-size: 13.5px;
   color: var(--text-2);
   text-align: left;
   transition: background 0.14s, color 0.14s;
+}
+.set-tab .t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .set-tab :deep(.icon) {
   color: var(--text-3);
@@ -1353,15 +1400,29 @@ onMounted(() => {
 .row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: clamp(8px, 1vw, 12px);
   min-height: 50px;
-  padding: 9px 16px;
+  padding: 9px clamp(10px, 1.2vw, 16px);
+}
+/* 行里的控件（下拉/滑杆/按钮/开关）宽度一律不动，让位给文字那一列 */
+.row > *:not(.label) {
+  flex: none;
+}
+.row .select,
+.row .seg {
+  max-width: 46%;
+  min-width: 0;
 }
 .row + .row {
   border-top: 1px solid var(--sep);
 }
 .label {
   flex: 1;
+  /* 一行放不下的说明文字走省略号，不换行、不顶开行高 */
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .muted {
   color: var(--text-2);
@@ -1541,6 +1602,15 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 别名 + 成功率 + 脚本长名 + 版本号：窄窗口里允许折行，但不许顶出卡片 */
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.api-name .sname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .api-name .sname {
   min-width: 0;
@@ -1572,6 +1642,10 @@ onMounted(() => {
   margin-top: 2px;
   font-size: 12px;
   color: var(--text-2);
+  /* 描述压成一行省略：窄的时候不要变成三四行把小卡片撑高 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .api-err {
   margin-top: 6px;
@@ -1629,8 +1703,12 @@ onMounted(() => {
 .del:hover {
   background: var(--fill);
 }
+.import {
+  flex-wrap: wrap;
+}
 .import .text-input {
   flex: 1;
+  min-width: 120px;
 }
 .alert .pre {
   white-space: pre-wrap;
@@ -1699,12 +1777,17 @@ onMounted(() => {
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+  /* 色块 + 预览确认在窄窗口里不许顶出卡片 */
+  max-width: 100%;
+  min-width: 0;
 }
 .sw-confirm {
   display: flex;
   align-items: center;
   gap: 8px;
   height: 28px;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 .sw-preview {
   width: 22px;
@@ -1742,10 +1825,17 @@ onMounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 现在是个按钮（点开项目自己的浮层菜单，不再用系统画的原生下拉） */
 .select {
   appearance: none;
   -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  cursor: pointer;
   height: 30px;
+  text-overflow: ellipsis;
   border-radius: 999px;
   border: 0;
   outline: none;
@@ -1761,6 +1851,37 @@ onMounted(() => {
 }
 .select:hover {
   background-color: var(--fill-strong);
+}
+/* 数值徽标：和开关一样高（19），挂在滑杆右边，替代原来跟在标题后面的「· 22px」 */
+.val {
+  flex: none;
+  min-width: 38px;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  place-items: center;
+  white-space: nowrap;
+}
+/* 滑杆往左收一点，给右边的徽标让位 */
+.row .slider {
+  width: clamp(110px, 34%, 168px);
+}
+/* 数值文案长短不一（500 MB / 10.0 GB），宽度固定住，拖到最左时滑杆不会左右抖 */
+.row .val {
+  width: 48px;
+  padding: 0;
+}
+.select .cur {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .select:focus-visible {
   box-shadow: 0 0 0 3px var(--accent-soft);

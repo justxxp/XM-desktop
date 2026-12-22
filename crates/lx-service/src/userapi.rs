@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 /// 音质从高到低。前四档是洛雪脚本的约定（128k/320k/flac/flac24bit），
 /// 后面几档是 CyShineMusic 那套扩展档位——脚本 `init` 里声明了
 /// `master`/`hires`/`192k` 之类就原样透传，不再被白名单吃掉。
-const QUALITY_ORDER: [&str; 11] =
+pub const QUALITY_ORDER: [&str; 11] =
     ["master", "atmos_plus", "atmos", "hires", "flac24bit", "wav", "ape", "flac", "320k", "192k", "128k"];
 /// 不认识的 `want` 就当「无损」起，和以前的行为一致。
 const QUALITY_DEFAULT_RANK: usize = 5;
@@ -166,19 +166,32 @@ pub(crate) fn qualities_for(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -
     pick_qualities(info, want, caps)
 }
 
+/// 合并档 → 族内最高档位（下载起点）
+pub const FAMILY_HEAD: [(&str, &str); 5] = [
+    ("master", "master"),
+    ("hires", "atmos_plus"),
+    ("flac", "wav"),
+    ("320k", "320k"),
+    ("128k", "192k"),
+];
+
 /// 从 want 这一档开始，把该源支持的所有更低档全列出来。
 /// 下载用：脚本常「说给了母带、其实给个 ogg」，得一档一档往下验，直到名副其实的那一档。
-pub(crate) fn qualities_down(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -> Vec<String> {
+pub fn qualities_down(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -> Vec<String> {
     let caps: &[String] = rt.init.sources.get(&info.source).map(|c| c.qualitys.as_slice()).unwrap_or(&[]);
     let supported = |q: &str| caps.iter().any(|c| c == q);
     // "best" = 从该源能给的最高档开始往下试（设置里的「最高（自动降档）」就是它）。
     // 以前这里只认具体档位，best 落进 unwrap_or(QUALITY_DEFAULT_RANK=wav)，
     // 于是批量下载永远从「无损」起，母带 / Hi-Res 全被跳过 —— 手动选母带却没事，
     // 因为那条路传的是具体的 "master"。
+    // 「一档」不等于「一个档位」：UI 上 Hi-Res 这一档把全景声 / 全景声 Plus 一起合进来了，
+    // 无损这一档也含 wav / ape。所以要 Hi-Res 时得从族里最高那个（atmos_plus）开始试，
+    // 否则真放在 atmos_plus 上的那份 68 MB 链接永远拿不到，只能一路掉到 flac。
+    let head = FAMILY_HEAD.iter().find(|(f, _)| *f == want).map(|(_, h)| *h).unwrap_or(want);
     let start = if want == "best" {
         0
     } else {
-        QUALITY_ORDER.iter().position(|q| *q == want).unwrap_or(QUALITY_DEFAULT_RANK)
+        QUALITY_ORDER.iter().position(|q| *q == head).unwrap_or(QUALITY_DEFAULT_RANK)
     };
     let mut out: Vec<String> = QUALITY_ORDER[start..].iter().filter(|q| supported(q)).map(|q| q.to_string()).collect();
     if out.is_empty() && !caps.is_empty() {

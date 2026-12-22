@@ -5,7 +5,6 @@ import { computed } from 'vue'
 import Icon from './Icon.vue'
 import { DL_COLORS } from '../lib/lyricColors'
 import { settings } from '../stores/settings'
-import { weightName } from '../lib/format'
 import { openMenu } from '../stores/ui'
 
 /* 原生 <select> 的展开列表是系统画的（Windows 上是一块灰白方块），跟这套深色玻璃
@@ -48,7 +47,7 @@ function pickAlign(e: MouseEvent) {
 <template>
   <div class="ls">
     <div class="r">
-      <span class="k">颜色<span class="h"> · 全屏与侧栏歌词共用</span></span>
+      <span class="k">颜色</span>
       <button class="sel" @click="pickColor">
         <span class="ellipsis">{{ colorLabel }}</span>
         <Icon name="chevronDown" :size="11" :stroke="2" />
@@ -56,18 +55,21 @@ function pickAlign(e: MouseEvent) {
     </div>
 
     <div class="r">
-      <span class="k">字号<span class="h"> · {{ settings.lyricFontSize }}px</span></span>
+      <span class="k">字号</span>
       <input v-model.number="settings.lyricFontSize" type="range" min="16" max="56" step="2" class="rng" />
+      <span class="val">{{ settings.lyricFontSize }}px</span>
     </div>
 
     <div class="r">
-      <span class="k">字重<span class="h"> · {{ weightName(settings.lyricWeight) }} {{ settings.lyricWeight }}</span></span>
+      <span class="k">字重</span>
       <input v-model.number="settings.lyricWeight" type="range" min="300" max="900" step="100" class="rng" />
+      <span class="val">{{ settings.lyricWeight }}</span>
     </div>
 
     <div class="r">
-      <span class="k">行距<span class="h"> · {{ settings.lyricLineGap }}px</span></span>
+      <span class="k">行距</span>
       <input v-model.number="settings.lyricLineGap" type="range" min="0" max="40" step="2" class="rng" />
+      <span class="val">{{ settings.lyricLineGap }}px</span>
     </div>
 
     <div class="r">
@@ -79,7 +81,7 @@ function pickAlign(e: MouseEvent) {
     </div>
 
     <div class="r">
-      <span class="k">远处行模糊<span class="h"> · 只压暗不聚焦的行</span></span>
+      <span class="k">远处行模糊</span>
       <input v-model="settings.lyricBlur" type="checkbox" class="sw" />
     </div>
 
@@ -118,10 +120,6 @@ function pickAlign(e: MouseEvent) {
   font-size: var(--ls-fs, 13.5px);
   color: var(--text);
 }
-.h {
-  color: var(--text-3);
-  font-size: 12px;
-}
 .sel {
   flex: none;
   height: 30px;
@@ -148,9 +146,25 @@ function pickAlign(e: MouseEvent) {
 /* 和桌面歌词那几条滑杆完全同款（base.css 的 input[type=range].slider）：
    4px 圆角轨道 + 14px 主色圆点。以前这里只给 accent-color、走浏览器原生外观，
    于是播放器歌词是原生小钮、桌面歌词是自定义圆点，同一个 App 里两套控件。 */
+/* 数值徽标：和开关一样高（19），挂在滑杆右边 */
+.val {
+  flex: none;
+  min-width: 38px;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  place-items: center;
+  white-space: nowrap;
+}
 .rng {
   flex: none;
-  width: 150px;
+  width: 118px;
   height: 18px;
   appearance: none;
   -webkit-appearance: none;

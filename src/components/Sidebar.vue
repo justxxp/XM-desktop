@@ -245,6 +245,9 @@ onMounted(() => {
 .sidebar {
   position: relative;
   flex: none;
+  /* 手指拖出来的是「上限」：窗口再宽也不超过它，窗口变窄时按比例让位（22vw），
+     但不低于 96 —— 低于这个宽度本来就会切成图标态，不会挤坏文字 */
+  max-width: max(96px, 22vw);
   display: flex;
   flex-direction: column;
   /* QUE 的 LeftSideBar 只有一句 color: Theme.secondaryColor —— 侧栏和内容区之间

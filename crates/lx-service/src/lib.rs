@@ -5,7 +5,7 @@ pub mod download;
 pub mod local;
 mod tag;
 mod store;
-mod userapi;
+pub mod userapi;
 
 use crate::audiocache::AudioCache;
 use lx_core::{anyhow, bail, MusicInfo, Result};
@@ -525,7 +525,23 @@ impl Service {
             }
             "downloadPause" => {
                 let paused: bool = arg_or(&args, "paused", true);
+                let was_paused = self.downloads.is_paused();
                 self.downloads.set_paused(paused);
+                // 只在「暂停 → 恢复」这一下补拉起，重复调用 / 非暂停状态不会重复开任务
+                if was_paused && !paused {
+                    // 暂停时进行中的任务已经主动退出、退回排队（没有活着的 task），
+                    // 恢复必须自己把它们重新拉起来，否则列表上永远停在"等待中"。
+                    if let Some(me) = self.me_arc() {
+                        for job in self.downloads.list() {
+                            if !matches!(job.state, download::State::Pending) {
+                                continue;
+                            }
+                            if let Some(song) = job.song.clone() {
+                                Service::spawn_job(Arc::clone(&me), job.id.clone(), song, job.quality.clone());
+                            }
+                        }
+                    }
+                }
                 Ok(json!({ "paused": paused }))
             }
             "downloadRemove" => {
@@ -789,7 +805,10 @@ impl Service {
                                 q, real, bytes
                             ));
                         }
-                        if strict && real != q {
+                        // 只有「实测比要的更低」才算没取到；脚本给得更高（要 Hi-Res 却给了
+                        // 母带）是赚了，直接用，别把它当失败往下掉。
+                        let rank = |x: &str| userapi::QUALITY_ORDER.iter().position(|y| *y == x).unwrap_or(99);
+                        if strict && real != q && rank(&real) > rank(&q) {
                             // 下载场景：脚本说给了这一档，实测不是 —— 当成这一档没取到，继续往下
                             self.userapis.note(&format!("[取链] {} 实际是 {}，下载要真档位，继续往下试", q, real));
                             last_err = Some(anyhow!("自定义源「{}」把 {} 当 {} 给", rt.meta.name, real, q));
@@ -1161,7 +1180,12 @@ impl Service {
         let dl = Arc::clone(&self.downloads);
         let canceled = dl.cancel_flag(id);
         let _permit = match dl.permit().await {
-            Ok(p) => p,
+            Ok(Some(p)) => p,
+            // 暂停中：退回排队（进度清零），恢复时由 downloadPause 重新拉起
+            Ok(None) => {
+                dl.reset(id);
+                return Ok(());
+            }
             Err(e) => {
                 dl.fail(id, e.to_string());
                 return Ok(());
@@ -1183,7 +1207,13 @@ impl Service {
         }
         dl.mark_running(id);
 
-        let got = match self.music_url_ext(song, quality, true).await {
+        // 起始档归一：老存档/老任务里可能还是 "best" 或空（0.3.17 之前的口径），
+        // 一律当「母带」从最高档往下试，别让它掉进某个默认档。
+        let want_q = match quality {
+            "" | "best" => "master",
+            q => q,
+        };
+        let got = match self.music_url_ext(song, want_q, true).await {
             Ok(v) => v,
             Err(e) => {
                 dl.fail(id, format!("取不到下载链接：{e:#}"));
@@ -1222,11 +1252,14 @@ impl Service {
             let part = tmp_dir.join(format!("{id}.part"));
             let prog = Arc::clone(&dl);
             let flag = Arc::clone(&canceled);
+            let dl_pause = Arc::clone(&dl);
+            let pause_flag: download::CancelFlag = Arc::new(move || dl_pause.is_paused());
             let sid = id_owned.clone();
-            let mime = download::fetch_to_part(&url, &part, &flag, pace.speed(), move |done, total| {
-                prog.progress(&sid, done, total)
-            })
-            .await?;
+            let mime =
+                download::fetch_to_part(&url, &part, &flag, &pause_flag, pace.speed(), move |done, total| {
+                    prog.progress(&sid, done, total)
+                })
+                .await?;
             let ext = download::ext_for_mime(&mime).to_string();
             let named = tmp_dir.join(format!("{id}.{ext}"));
             std::fs::rename(&part, &named).map_err(|e| anyhow!("无法重命名临时文件：{e}"))?;
@@ -1236,6 +1269,11 @@ impl Service {
         let (tmp, ext) = match fetched {
             Ok(v) => v,
             Err(e) => {
+                // 暂停不是失败：任务退回排队，恢复后从头下（残件已删）
+                if format!("{e:#}").contains(download::PAUSE_MSG) {
+                    dl.reset(id);
+                    return Ok(());
+                }
                 dl.fail(id, format!("{e:#}"));
                 return Ok(());
             }

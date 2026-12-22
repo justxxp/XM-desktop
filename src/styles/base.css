@@ -255,7 +255,8 @@ img {
   text-overflow: ellipsis;
 }
 .page {
-  padding: 24px 34px 64px;
+  /* 左右留白随窗口收（34 → 16）：窗口拖窄时不把内容区再挤掉 68px */
+  padding: 24px clamp(16px, 3vw, 34px) 64px;
   max-width: 1500px;
 }
 .page-title {
@@ -305,6 +306,12 @@ img {
   gap: 6px;
   height: 34px;
   padding: 0 20px;
+  /* 窄窗口里按钮文字绝不换行、也不许溢出按钮：放不下就裁掉 */
+  flex: none;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: 999px;
   background: var(--accent);
   color: #fff;
@@ -365,6 +372,9 @@ img {
 .text-input {
   height: 32px;
   border-radius: 999px;
+  /* 在 flex 行里能被压缩，压缩时占位符/内容走省略号而不是顶出去 */
+  min-width: 0;
+  text-overflow: ellipsis;
   border: 0;
   outline: none;
   padding: 0 14px;

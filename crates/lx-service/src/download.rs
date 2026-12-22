@@ -97,6 +97,9 @@ impl Pace {
 /// Asked before every chunk so a removed job stops writing promptly.
 pub type CancelFlag = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// 暂停时让进行中的传输主动退出的标记（不是失败，任务会退回排队等恢复）。
+pub const PAUSE_MSG: &str = "__xm_paused__";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum State {
@@ -505,13 +508,29 @@ impl Downloads {
     /// 顺序不能反：v0.1.9 的旧实现先查暂停再 acquire，排队中的任务
     /// 早在入队瞬间就通过了暂停检查，暂停后名额一空照样下载（真机复现）。
     /// 拿住名额等待可保恢复时顺序天然有序，也不会突然放出并发洪峰。
-    pub async fn permit(&self) -> Result<OwnedSemaphorePermit> {
+    /// 拿并发名额。`Ok(None)` = 暂停中，别开工（任务退回排队）。
+    ///
+    /// v0.3.18 之前这里拿不到名额就死等，而且只检查一次标志：点「全部暂停」后
+    /// **正在传输的那几个任务完全不受影响**，会一直下完（用户实测：暂停了还在下）。
+    /// 现在等待期间每 200 ms 查一次暂停，命中就交还名额退出；传输循环里也查。
+    pub async fn permit(&self) -> Result<Option<OwnedSemaphorePermit>> {
         let sem = Arc::clone(&*self.sem.lock().unwrap());
-        let permit = sem.acquire_owned().await.map_err(|_| anyhow!("下载队列已关闭"))?;
-        while self.is_paused() {
-            tokio::time::sleep(Duration::from_millis(400)).await;
+        loop {
+            if self.is_paused() {
+                return Ok(None);
+            }
+            tokio::select! {
+                r = Arc::clone(&sem).acquire_owned() => {
+                    let permit = r.map_err(|_| anyhow!("下载队列已关闭"))?;
+                    // 拿到名额的瞬间可能刚好被暂停：名额还回去，任务退回排队
+                    if self.is_paused() {
+                        return Ok(None);
+                    }
+                    return Ok(Some(permit));
+                }
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+            }
         }
-        Ok(permit)
     }
 
     /// 设置并行数（1..=MAX_CONCURRENCY）。重建信号量：调整后新任务走新名额，
@@ -585,7 +604,14 @@ impl Downloads {
 
 /// Streams `url` into `part`, reporting bytes as they arrive, and returns the
 /// sniffed mime so the caller can pick an extension.
-pub async fn fetch_to_part<F>(url: &str, part: &Path, canceled: &CancelFlag, speed: u64, on_progress: F) -> Result<String>
+pub async fn fetch_to_part<F>(
+    url: &str,
+    part: &Path,
+    canceled: &CancelFlag,
+    paused: &CancelFlag,
+    speed: u64,
+    on_progress: F,
+) -> Result<String>
 where
     F: Fn(u64, u64),
 {
@@ -635,6 +661,12 @@ where
             drop(file);
             let _ = tokio::fs::remove_file(part).await;
             bail!("已取消");
+        }
+        // 暂停：立刻断开这一路，残件删掉，调用方会把任务退回排队（恢复后重下）
+        if (*paused)() {
+            drop(file);
+            let _ = tokio::fs::remove_file(part).await;
+            bail!("{PAUSE_MSG}");
         }
         let chunk = match resp.chunk().await {
             Ok(Some(c)) => c,

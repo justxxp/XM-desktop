@@ -238,7 +238,7 @@ export async function loadSettings() {
   loaded = true
   applyTheme()
   // 缓存上限存在前端，后端默认 2 GB：读完设置立刻同步一次，否则会按默认值删
-  pushCacheLimit()
+  void syncCacheLimit()
 }
 
 const save = debounce(() => {
@@ -246,11 +246,14 @@ const save = debounce(() => {
 }, 400)
 watch(settings, save, { deep: true })
 
-/** 缓存上限推给后端（滑杆拖动时 300ms 一次，后端超限当场按最久没听的自删） */
-const pushCacheLimit = debounce(() => {
-  if (loaded) void api.audioCacheLimit(settings.cacheLimitMB).catch(() => {})
-}, 300)
-watch(() => settings.cacheLimitMB, pushCacheLimit)
+/**
+ * 缓存上限推给后端。只在「启动」和「滑杆松手」时调，**拖动过程中一次都不发**：
+ * 后端 set_limit 会立刻按新上限删文件，拖到 500 MB 时要删几百个文件 + 重写索引，
+ * 拖动中每变一格都发一次会把 IPC 和磁盘排队拖慢，滑杆就跟不上鼠标（500/1000 来回闪）。
+ */
+export async function syncCacheLimit() {
+  await api.audioCacheLimit(settings.cacheLimitMB).catch(() => {})
+}
 
 // 桌面歌词配置同步走「全量拉取」：悬浮窗每 2.5s storeGet('settings') 整包合并
 // （见 LyricsFloat.vue）。不再逐键发事件——v0.2.2/v0.2.3 两次翻车的根源就是
@@ -339,8 +342,11 @@ watch(
 
 
 /** 下载默认音质：后端拿它当起点，逐档往下验，直到名副其实 */
+/** 下载起始档：老存档里可能是 'best'（已下线的「最高（自动）」），一律按母带起 */
 export function downloadQualityValue(): Quality {
-  return settings.downloadQuality || 'master'
+  const q = settings.downloadQuality as string | undefined
+  if (!q || q === 'best') return 'master'
+  return q as Quality
 }
 
 /** 下载音质的中文标签（用在菜单/设置里） */

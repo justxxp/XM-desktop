@@ -256,7 +256,8 @@ onMounted(() => {
   padding-bottom: 88px;
 }
 .side {
-  width: 320px;
+  /* 二级栏也不再吃死 320：窗口窄时收到 200，把宽度让给内容区 */
+  width: clamp(200px, 26vw, 320px);
   flex: none;
   display: flex;
   flex-direction: column;

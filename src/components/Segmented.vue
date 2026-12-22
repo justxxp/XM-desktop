@@ -28,6 +28,9 @@ const model = defineModel<T>({ required: true })
   gap: 2px;
   border-radius: 8px;
   background: var(--fill);
+  /* 窄窗口里分段控件也要能收缩，别把整行顶出去 */
+  max-width: 100%;
+  min-width: 0;
 }
 button {
   height: 24px;
@@ -35,6 +38,12 @@ button {
   border-radius: 6px;
   font-size: 12.5px;
   font-weight: 500;
+  /* 放不下就省略，绝不换行把 24px 的行顶成两行 */
+  min-width: 0;
+  flex: 0 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text);
   transition: background 0.15s, box-shadow 0.15s;
 }

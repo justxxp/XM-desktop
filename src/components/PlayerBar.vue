@@ -35,10 +35,17 @@ const mode = computed<Mode>(() =>
 /** 胶囊最窄多少 px。低于这个数，音质徽标会顶到播放键上 —— 百分比再小也按这个兜底。
  *  按当前控件实测量出来：封面 54 + 歌名（可缩到 0）+ 三键 194 + 音质/平台/音量/时间 234
  *  + 间距 ≈ 590，留出长歌名和悬停余量取 720。 */
-const PILL_MIN_PX = 720
+const PILL_MIN_PX = 620
+/* 间距跟着「胶囊自己的宽度」收，不跟窗口：用户把胶囊拖到最窄时，三块之间要几乎并上。
+   620px → 4px，1400px → 14px，中间线性（以前用 vw，窗口 1280 时永远是 14，所以怎么拖都不变）。 */
+const pillGap = computed(() => Math.round(Math.min(14, Math.max(4, (box.value.w - 560) / 60))))
 const pillStyle = computed(() => {
   if (settings.playerStyle !== 'pill') return null
-  return { width: `max(${PILL_MIN_PX}px, ${settings.playerWidth}%)`, maxWidth: '100%' }
+  return {
+    width: `max(${PILL_MIN_PX}px, ${settings.playerWidth}%)`,
+    maxWidth: '100%',
+    '--pgap': `${pillGap.value}px`,
+  }
 })
 const MODE_ICON: Record<Mode, string> = { shuffle: 'shuffle', repeatOne: 'repeat1', repeatAll: 'repeat' }
 const MODE_LABEL: Record<Mode, string> = { shuffle: '随机播放', repeatOne: '单曲循环', repeatAll: '列表循环' }
@@ -616,9 +623,9 @@ function onFlatSeek(v: number) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  /* 间距随窗口宽度收紧（14→6），按钮/徽标本身尺寸一律不动 */
-  gap: clamp(6px, 1vw, 14px);
-  padding: 0 16px 0 8px;
+  /* 间距随胶囊自身宽度收紧（14 → 4），按钮/徽标本身尺寸一律不动 */
+  gap: var(--pgap, 14px);
+  padding: 0 calc(8px + var(--pgap, 14px) * 0.55) 0 calc(var(--pgap, 14px) * 0.55);
   border-radius: 999px;
   background: var(--bg-elev);
   box-shadow: 0 8px 26px rgba(16, 24, 40, 0.1), 0 1px 3px rgba(16, 24, 40, 0.05);
@@ -718,7 +725,7 @@ function onFlatSeek(v: number) {
 .left {
   display: flex;
   align-items: center;
-  gap: clamp(6px, 0.9vw, 12px);
+  gap: calc(var(--pgap, 14px) * 0.85);
   min-width: 0;
   /* 浮在 seek-wrap（z 1）之上，但容器本身透明不挡：空白处仍然能拖进度，
      只有真正的控件接指针（照 CyShineMusic，整条胶囊都可 scrub） */
@@ -968,7 +975,7 @@ function onFlatSeek(v: number) {
 .center {
   display: flex;
   align-items: center;
-  gap: clamp(4px, 0.7vw, 8px);
+  gap: calc(var(--pgap, 14px) * 0.55);
   justify-self: center;
   /* 浮在 seek-wrap（z 1）之上，但容器本身透明不挡：空白处仍然能拖进度，
      只有真正的控件接指针（照 CyShineMusic，整条胶囊都可 scrub） */
