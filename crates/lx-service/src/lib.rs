@@ -689,6 +689,7 @@ impl Service {
                     // 无损以上那几档也要探一次体积：脚本常见「说是给 Hi-Res、其实拿 flac
                     // 顶上」，不量一下就会把 flac 当 Hi-Res 播、还一直显示 Hi-Res。
                     let measure = check || looks_downgradable(info, &q);
+
                     let mut bytes = 0;
                     let checked = if !measure {
                         true
@@ -702,7 +703,11 @@ impl Service {
                         }
                     };
                     if checked {
-                        let real = if is_lossless(&q) { matched_quality(info, &q, bytes) } else { q.clone() };
+                        let real = if measure {
+                            settle_quality(info, &q, &url, bytes).await
+                        } else {
+                            q.clone()
+                        };
                         if real != q {
                             self.userapis.note(&format!(
                                 "[取链] {} 实际给的是 {}（实测 {} 字节），按真实档位记",
@@ -824,10 +829,54 @@ fn parse_size(s: &str) -> u64 {
     (n * mul) as u64
 }
 
+/// 定这一条链接到底是什么档位：体积能解释就信体积（只花一次 16 字节），
+/// 解释不了就把开头 256 KB 拉下来读文件头 —— 只认文件本身，不信脚本的声称。
+async fn settle_quality(info: &MusicInfo, want: &str, url: &str, bytes: u64) -> String {
+    let expected = info.meta._qualitys.get(want).and_then(|d| d.size.as_deref()).map(parse_size).unwrap_or(0);
+    if expected > 0 && (bytes as f64) >= expected as f64 * 0.85 {
+        return want.to_string();
+    }
+    match audiocache::sniff_url(url).await {
+        Some(detected) => reconcile(want, &detected, info, bytes),
+        None => matched_quality(info, want, bytes),
+    }
+}
+
+/// 文件头判出来的真实档位 vs 脚本声称的档位，以文件为准。
+///
+/// 有损一律按实测报（请求 320k、给 128k 就报 128k）。两边都无损时只能看位深和
+/// 采样率，母带和 Hi-Res 在文件头上是同一档（都是 24bit），这时候才回头信元数据
+/// 里的体积：体积对得上就保留脚本那一档，对不上就老实报 Hi-Res。
+fn reconcile(want: &str, detected: &str, info: &MusicInfo, bytes: u64) -> String {
+    if detected == want {
+        return want.to_string();
+    }
+    if !is_lossless(detected) || !is_lossless(want) {
+        return detected.to_string();
+    }
+    if detected == "flac24bit" {
+        let exp = info.meta._qualitys.get(want).and_then(|d| d.size.as_deref()).map(parse_size).unwrap_or(0);
+        if exp > 0 && (bytes as f64) >= exp as f64 * 0.85 {
+            return want.to_string();
+        }
+    }
+    detected.to_string()
+}
+
 /// 这一档值不值得花一次探测去验：无损以上、而且元数据里连这一档的体积都没写。
 /// 体积写全了（QQ 详情接口会给 `size_new`）就直接信它，别为每首歌多跑一次请求。
 fn looks_downgradable(info: &MusicInfo, q: &str) -> bool {
     if !is_lossless(q) {
+        return false;
+    }
+    // 整张表一个体积都没有（酷狗常见，它照样有母带）：没有参照物，探了也认不出档，
+    // 白多一次请求，直接信脚本。
+    let has_any_size = info
+        .meta
+        ._qualitys
+        .values()
+        .any(|d| d.size.as_deref().map(parse_size).unwrap_or(0) > 0);
+    if !has_any_size {
         return false;
     }
     match info.meta._qualitys.get(q).and_then(|d| d.size.as_deref()) {
@@ -1180,6 +1229,19 @@ mod quality_label_tests {
         let sparse: MusicInfo = serde_json::from_str(raw).unwrap();
         assert!(looks_downgradable(&sparse, "flac24bit"));
         assert!(!looks_downgradable(&sparse, "flac"));
+    }
+
+    /// 酷狗这种整张表都不带体积的：探了也没参照物，别白花一次请求，直接信脚本。
+    #[test]
+    fn kg_style_without_any_size_is_not_probed() {
+        let raw = r#"{"id":"kg_x","name":"某歌","singer":"s","source":"kg","interval":"04:00",
+          "meta":{"qualitys":[{"type":"128k"},{"type":"320k"},{"type":"flac"},{"type":"master"}],
+          "_qualitys":{"128k":{},"320k":{},"flac":{},"master":{}}}}"#;
+        let info: MusicInfo = serde_json::from_str(raw).unwrap();
+        assert!(!looks_downgradable(&info, "master"));
+        assert!(!looks_downgradable(&info, "flac"));
+        // 而且就算硬探了，也不会瞎改口
+        assert_eq!(matched_quality(&info, "master", 170_000_000), "master");
     }
 
     /// 整张表都没体积（列表接口常见）就没法比对，保持原档位。

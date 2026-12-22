@@ -83,6 +83,107 @@ pub fn sniff_audio(b: &[u8]) -> &'static str {
     "application/octet-stream"
 }
 
+/// 把链接开头那段拉下来，交给 `tag::detect_quality` 读文件头 —— 脚本说是什么
+/// 不算数，文件自己说是什么才算。抓不到、认不出就返回 None，由调用方回落。
+///
+/// 取 256 KB：FLAC 的 STREAMINFO 在最前面几行，MP3 前面可能压着几百 KB 的封面，
+/// 这个量够跳过 ID3 摸到第一帧。m4a 的 moov 有时在文件末尾，那种抓不到属正常。
+pub async fn sniff_url(url: &str) -> Option<String> {
+    if !cacheable_url(url) {
+        return None;
+    }
+    let fetch = async {
+        let resp = lx_core::http::client()
+            .get(url)
+            .header("Accept", "*/*")
+            .header("Range", "bytes=0-262143")
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.bytes().await.ok()
+    };
+    let bytes = tokio::time::timeout(Duration::from_secs(10), fetch).await.ok()??;
+    if bytes.len() < 2048 {
+        return None;
+    }
+    quality_from_head(&bytes)
+}
+
+/// 从开头的字节直接判档，不落盘、也不要求文件完整。
+///
+/// 不借 lofty 是对着实测调出来的：截断的 mp3 交给它算码率会报成 64k（它按文件
+/// 长度除时长），可头一帧明明写着 320k。所以 flac 读 STREAMINFO、mp3 读第一帧头，
+/// 都是定长结构，读得越少越不容易被截断带偏。
+pub fn quality_from_head(b: &[u8]) -> Option<String> {
+    match sniff_audio(b) {
+        "audio/flac" => {
+            let (rate, bits) = flac_stream_info(b)?;
+            Some(if bits > 16 || rate > 48_000 { "flac24bit" } else { "flac" }.to_string())
+        }
+        "audio/mpeg" => {
+            let kbps = mp3_kbps(b)?;
+            let n = match kbps {
+                k if k >= 288 => 320,
+                k if k >= 224 => 256,
+                k if k >= 160 => 192,
+                k if k >= 112 => 128,
+                _ => 64,
+            };
+            Some(format!("{n}k"))
+        }
+        _ => None,
+    }
+}
+
+/// FLAC 的 STREAMINFO：采样率 20 bit、位深 5 bit(+1)，位置固定在开头 34 行。
+fn flac_stream_info(b: &[u8]) -> Option<(u32, u32)> {
+    if b.len() < 42 || &b[..4] != b"fLaC" || b[4] & 0x7F != 0 {
+        return None;
+    }
+    let s = &b[8..42];
+    // 20 bit 采样率 + 3 bit 声道 + 5 bit 位深，正好并成 28 bit，跨在 s[12]/s[13] 上
+    let rate = ((s[10] as u32) << 12) | ((s[11] as u32) << 4) | ((s[12] as u32) >> 4);
+    let bits = ((((s[12] as u32) & 0x01) << 4) | ((s[13] as u32) >> 4)) + 1;
+    (rate > 0 && (8..=32).contains(&bits)).then_some((rate, bits))
+}
+
+/// MP3 第一帧头里的码率（kbps）。先跳过 ID3v2（封面可能几百 KB），再逐字节找同步字。
+fn mp3_kbps(b: &[u8]) -> Option<u32> {
+    let start = if b.len() >= 10 && &b[..3] == b"ID3" {
+        let sz = ((b[6] as usize & 0x7F) << 21)
+            | ((b[7] as usize & 0x7F) << 14)
+            | ((b[8] as usize & 0x7F) << 7)
+            | (b[9] as usize & 0x7F);
+        10 + sz
+    } else {
+        0
+    };
+    const V1L3: [u32; 16] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+    const V2L3: [u32; 16] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+    let mut i = start;
+    while i + 4 <= b.len() {
+        let (h0, h1, h2) = (b[i], b[i + 1], b[i + 2]);
+        if h0 == 0xFF && h1 & 0xE0 == 0xE0 {
+            let ver = (h1 >> 3) & 0x03; // 3 = MPEG1
+            let layer = (h1 >> 1) & 0x03; // 1 = Layer III
+            let br = (h2 >> 4) & 0x0F;
+            let sr = (h2 >> 2) & 0x03;
+            if layer == 1 && br != 0 && br != 15 && sr != 3 {
+                let table = if ver == 3 { &V1L3 } else { &V2L3 };
+                let kbps = table[br as usize];
+                if kbps > 0 {
+                    return Some(kbps);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 pub fn parse_range(h: &str, len: u64) -> Option<(u64, u64)> {
     let h = h.trim().strip_prefix("bytes=")?;
     let (a, b) = h.split_once('-')?;
@@ -465,5 +566,63 @@ mod tests {
         assert_eq!(pick_key("320k", &have, true), None);
         // 精确模式命中仍然生效
         assert_eq!(pick_key("flac", &have, true).as_deref(), Some("b"));
+    }
+}
+
+#[cfg(test)]
+mod head_tests {
+    use super::*;
+
+    /// 造一个只有开头的 flac：`fLaC` + STREAMINFO，写进采样率与位深。
+    fn flac_head(rate: u32, bits: u32) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"fLaC");
+        b.extend_from_slice(&[0x80, 0x00, 0x00, 34]); // last block, type 0, len 34
+        let mut s = [0u8; 34];
+        s[10] = (rate >> 12) as u8;
+        s[11] = (rate >> 4) as u8;
+        s[12] = (((rate & 0x0F) as u8) << 4) | (((2 - 1) & 0x07) << 1) | (((bits - 1) >> 4) as u8 & 0x01);
+        s[13] = (((bits - 1) & 0x0F) as u8) << 4;
+        b.extend_from_slice(&s);
+        b
+    }
+
+    #[test]
+    fn flac_head_reads_rate_and_depth() {
+        assert_eq!(quality_from_head(&flac_head(96_000, 24)).as_deref(), Some("flac24bit"));
+        assert_eq!(quality_from_head(&flac_head(192_000, 24)).as_deref(), Some("flac24bit"));
+        assert_eq!(quality_from_head(&flac_head(44_100, 16)).as_deref(), Some("flac"));
+        // 16bit 但高于 48k 也算 Hi-Res，和本地文件判档口径一致
+        assert_eq!(quality_from_head(&flac_head(96_000, 16)).as_deref(), Some("flac24bit"));
+    }
+
+    #[test]
+    fn mp3_head_reads_frame_bitrate() {
+        let mut b = vec![0xFF, 0xFB, 0xE0, 0x00]; // MPEG1 Layer III, 320 kbps, 44.1 kHz
+        b.extend_from_slice(&[0u8; 512]);
+        assert_eq!(quality_from_head(&b).as_deref(), Some("320k"));
+
+        let mut low = vec![0xFF, 0xFB, 0x90, 0x00]; // MPEG1 Layer III, 128 kbps
+        low.extend_from_slice(&[0u8; 512]);
+        assert_eq!(quality_from_head(&low).as_deref(), Some("128k"));
+    }
+
+    /// 前面压着 ID3 封面时也要能摸到第一帧。
+    #[test]
+    fn mp3_head_skips_id3_cover() {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"ID3");
+        b.extend_from_slice(&[4, 0, 0]); // 版本
+        let cover = 300usize;
+        b.extend_from_slice(&[0, 0, (cover >> 7) as u8, (cover & 0x7F) as u8]); // syncsafe size
+        b.extend(std::iter::repeat(0u8).take(cover));
+        b.extend_from_slice(&[0xFF, 0xFB, 0xE0, 0x00]);
+        b.extend_from_slice(&[0u8; 512]);
+        assert_eq!(quality_from_head(&b).as_deref(), Some("320k"));
+    }
+
+    #[test]
+    fn unknown_head_gives_none() {
+        assert_eq!(quality_from_head(b"<html>not audio"), None);
     }
 }
