@@ -11,10 +11,11 @@
       桌面歌词浮窗必须保持透明，否则会先闪一块不透明方块，所以用 class 排除它。
     -->
     <style>
-      html, body { margin: 0; height: 100%; background: #101014; }
-      @media (prefers-color-scheme: light) {
-        html, body { background: #f4f4f7; }
-      }
+      /* 首帧底色固定深灰，**刻意不跟 prefers-color-scheme**：
+         WebView2 报的是 Windows「应用模式」而不是「Windows 模式」，系统深色但应用模式
+         浅色的机器上会先铺一块白底再被 Vue 换成深色——就是那下白闪。
+         宁可浅色主题的人看到一下深灰（不刺眼），也不能让深色主题的人被白一下。 */
+      html, body { margin: 0; height: 100%; background: #0f0f12; color-scheme: dark; }
       html.xm-float, html.xm-float body { background: transparent !important; }
     </style>
     <script>

@@ -713,16 +713,19 @@ impl Service {
                     // 顶上」，不量一下就会把 flac 当 Hi-Res 播、还一直显示 Hi-Res。
                     // 播放要快：元数据里这一档有体积就直接信（零探测）；没体积、又属于无损
                     // 以上，或者链接一看就是 .ogg，才花一次 16 字节探测。下载（strict）一律验。
-                    let measure = if strict {
-                        true
-                    } else {
-                        // 多源时 check 仍在：得确认首选源给的链接真能播，否则不会往备用源退。
-                        // 但播放不再抓文件头（那要下 256 KB），只探体积。
-                        check || looks_downgradable(info, &q) || audiocache::url_is_ogg(&url)
-                    };
+                    // 「可达性」和「档位真不真」是两件事，别搅在一起：
+                    //  - check：多源时确认首选源给的链接真能播，探不到就往备用源退；
+                    //  - verify：要不要量一下这一档到底是不是名副其实。
+                    // 播放路径 check=false 时不能因为探测失败就判「链接打不开」，
+                    // 那会把一条能播的链接扔掉（以前 measure 合一的时候就这么错过）。
+                    //
+                    // 无损族（母带 / Hi-Res / 无损…）一律要验：脚本最爱干的活就是
+                    // 「要母带给你一个 flac」，而防守只有读文件头才能看出来。
+                    let lossless_ask = is_lossless(&q);
+                    let verify = strict || lossless_ask || looks_downgradable(info, &q) || audiocache::url_is_ogg(&url);
 
-                    let mut bytes = 0;
-                    let checked = if !measure {
+                    let mut bytes = 0u64;
+                    let checked = if !check {
                         true
                     } else {
                         match audiocache::probe_len(&url).await {
@@ -734,10 +737,12 @@ impl Service {
                         }
                     };
                     if checked {
-                        let real = if !measure {
+                        let real = if !verify {
                             q.clone()
                         } else if strict {
-                            settle_quality(info, &q, &url, bytes).await
+                            // 下载：同步量，体积 + 文件头都要（下载慢一点无所谓，档位必须真）
+                            let b = if bytes > 0 { bytes } else { audiocache::probe_len(&url).await.unwrap_or(0) };
+                            settle_quality(info, &q, &url, b).await
                         } else {
                             // 播放不等探测：先把请求档报上去让声音出来，后台验完写进表，
                             // 前端随后查一次把徽标改成真实档位（起播零等待）。
@@ -755,7 +760,8 @@ impl Service {
                                     .ok()
                                     .and_then(|r| r.ok())
                                     .unwrap_or(0);
-                                    let real = quick_quality(&i2, &q2, &u2, bytes);
+                                    // 体积只能分大档，母带 / Hi-Res / 无损得读文件头才分得清
+                                    let real = settle_quality(&i2, &q2, &u2, bytes).await;
                                     // 不管和声明一不一样都记下来：前端要知道「验完了」才能停，
                                     // 否则它得空转到 10 秒超时。
                                     me.probed.lock().unwrap().insert(i2.id.clone(), real);
@@ -763,7 +769,7 @@ impl Service {
                             }
                             q.clone()
                         };
-                        let verifying = strict == false && measure && real == q;
+                        let verifying = !strict && verify && real == q;
                         if real != q {
                             self.userapis.note(&format!(
                                 "[取链] {} 实际给的是 {}（实测 {} 字节），按真实档位记",

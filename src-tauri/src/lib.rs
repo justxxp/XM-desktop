@@ -750,12 +750,16 @@ pub fn run() {
                         app.state::<AppFlags>().quitting.store(true, Ordering::Relaxed);
                         app.exit(0);
                     }
-                    // 点某个歌单：把窗口叫出来，再让前端开播
+                    // 点某个歌单：直接把事件发给界面开播，不碰窗口（静默换歌单）。
+                    // 最小化/收进任务栏时 webview 还在跑，声音照常出；只有窗口真被销毁
+                    // 过（例如异常退出后重建）才需要先把它建出来。
                     other if other.starts_with("pl:") => {
                         let id = &other[3..];
                         if !id.is_empty() && id != "none" {
-                            if let Err(e) = ensure_main(app) {
-                                eprintln!("playlist window: {e}");
+                            if !has_main(app) {
+                                if let Err(e) = ensure_main(app) {
+                                    eprintln!("playlist window: {e}");
+                                }
                             }
                             let _ = app.emit("tray-playlist", id.to_string());
                         }
