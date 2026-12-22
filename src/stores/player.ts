@@ -38,7 +38,8 @@ export const current = computed<MusicInfo | null>(() => player.queue[player.inde
  * 「这条链接实际是哪一档」。零点几秒内问到就替换，问不到（超时）就保持原样。
  */
 async function watchProbe(songId: string, asked: Quality) {
-  for (let i = 0; i < 6; i++) {
+  // 给到 10 秒（25 × 400ms）：探得慢的源也能等到真值，超时就按声明档显示
+  for (let i = 0; i < 25; i++) {
     await new Promise(r => setTimeout(r, 400))
     if (current.value?.id !== songId) return
     const real = await api.qualityProbe(songId).catch(() => null)

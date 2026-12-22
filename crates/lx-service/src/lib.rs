@@ -49,6 +49,8 @@ pub struct Service {
     me: std::sync::OnceLock<std::sync::Weak<Service>>,
     /// 后台验出来的真实档位（song id → quality）。播放不等它，前端随后自己来问。
     probed: Mutex<HashMap<String, String>>,
+    /// 同时最多 4 个验真任务：快速连续切歌时别把带宽全占了。
+    probes: Arc<tokio::sync::Semaphore>,
 }
 
 /// Awaits the same async function on whichever platform crate `$src` names.
@@ -112,6 +114,7 @@ impl Service {
             downloads: Arc::new(downloads),
             me: std::sync::OnceLock::new(),
             probed: Mutex::new(HashMap::new()),
+            probes: Arc::new(tokio::sync::Semaphore::new(4)),
             audio_port: Mutex::new(None),
             data_dir,
             lyric_cache: Mutex::new(HashMap::new()),
@@ -739,13 +742,23 @@ impl Service {
                             // 播放不等探测：先把请求档报上去让声音出来，后台验完写进表，
                             // 前端随后查一次把徽标改成真实档位（起播零等待）。
                             if let Some(me) = self.me_arc() {
+                                let sem = Arc::clone(&me.probes);
                                 let (i2, u2, q2) = (info.clone(), url.clone(), q.clone());
                                 tokio::spawn(async move {
-                                    let bytes = audiocache::probe_len(&u2).await.unwrap_or(0);
+                                    let _permit = sem.acquire().await.ok();
+                                    // 10 秒还没探出来就放弃，徽标按声明档显示就好
+                                    let bytes = tokio::time::timeout(
+                                        Duration::from_secs(10),
+                                        audiocache::probe_len(&u2),
+                                    )
+                                    .await
+                                    .ok()
+                                    .and_then(|r| r.ok())
+                                    .unwrap_or(0);
                                     let real = quick_quality(&i2, &q2, &u2, bytes);
-                                    if real != q2 {
-                                        me.probed.lock().unwrap().insert(i2.id.clone(), real);
-                                    }
+                                    // 不管和声明一不一样都记下来：前端要知道「验完了」才能停，
+                                    // 否则它得空转到 10 秒超时。
+                                    me.probed.lock().unwrap().insert(i2.id.clone(), real);
                                 });
                             }
                             q.clone()
