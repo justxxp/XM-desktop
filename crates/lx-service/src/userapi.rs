@@ -166,6 +166,20 @@ pub(crate) fn qualities_for(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -
     pick_qualities(info, want, caps)
 }
 
+/// 从 want 这一档开始，把该源支持的所有更低档全列出来。
+/// 下载用：脚本常「说给了母带、其实给个 ogg」，得一档一档往下验，直到名副其实的那一档。
+pub(crate) fn qualities_down(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -> Vec<String> {
+    let caps: &[String] = rt.init.sources.get(&info.source).map(|c| c.qualitys.as_slice()).unwrap_or(&[]);
+    let supported = |q: &str| caps.iter().any(|c| c == q);
+    let start = QUALITY_ORDER.iter().position(|q| *q == want).unwrap_or(QUALITY_DEFAULT_RANK);
+    let mut out: Vec<String> = QUALITY_ORDER[start..].iter().filter(|q| supported(q)).map(|q| q.to_string()).collect();
+    if out.is_empty() && !caps.is_empty() {
+        // 这一档及以下脚本都没声明：退回原来那条「要这一档 + 一个更低的备选」的路子
+        out = pick_qualities(info, want, caps);
+    }
+    out
+}
+
 fn pick_qualities(info: &MusicInfo, want: &str, caps: &[String]) -> Vec<String> {
     let supported = |q: &str| caps.iter().any(|c| c == q);
     let has = |q: &str| info.meta._qualitys.contains_key(q) || info.meta.qualitys.iter().any(|x| x.ty == q);

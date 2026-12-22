@@ -618,6 +618,12 @@ impl Service {
     /// The audio streams straight into `<audio>`; a copy goes into the cache in
     /// the background, so nothing waits on a full download.
     pub async fn music_url(&self, info: &MusicInfo, want: &str) -> Result<Value> {
+        self.music_url_ext(info, want, false).await
+    }
+
+    /// strict = 逐档验真（下载用）：脚本声称给了这一档、实测却是更低一档，就当这一档没取到，
+    /// 继续往下试，直到有一档名副其实。播放用 false：第一个能播的就用，只是把档位标真。
+    pub async fn music_url_ext(&self, info: &MusicInfo, want: &str, strict: bool) -> Result<Value> {
         let ids = self.userapis.ranked_ids(&info.source);
         let Some((first, rest)) = ids.split_first() else {
             if self.userapis.loaded() == 0 {
@@ -626,7 +632,7 @@ impl Service {
             bail!("已导入的自定义源都不支持这个平台");
         };
         let check = !rest.is_empty();
-        let (spare, primary_err) = match self.pick_from(first, info, want, PRIMARY_TIMEOUT, check).await {
+        let (spare, primary_err) = match self.pick_from(first, info, want, PRIMARY_TIMEOUT, check, strict).await {
             Ok(p) if p.checked => return Ok(self.picked(first, info, p)),
             Ok(p) => (Some(p), None),
             Err(e) => (None, Some(e)),
@@ -635,7 +641,7 @@ impl Service {
         let mut racing: futures::stream::FuturesUnordered<_> = rest
             .iter()
             .map(|id| async move {
-                let r = tokio::time::timeout(FALLBACK_BUDGET, self.pick_from(id, info, want, FALLBACK_BUDGET, true))
+                let r = tokio::time::timeout(FALLBACK_BUDGET, self.pick_from(id, info, want, FALLBACK_BUDGET, true, strict))
                     .await
                     .unwrap_or_else(|_| Err(anyhow!("自定义源请求超时")));
                 (id, r)
@@ -662,9 +668,9 @@ impl Service {
     }
 
     /// Asks one source, walking down at most two qualities.
-    async fn pick_from(&self, id: &str, info: &MusicInfo, want: &str, timeout: Duration, check: bool) -> Result<Pick> {
+    async fn pick_from(&self, id: &str, info: &MusicInfo, want: &str, timeout: Duration, check: bool, strict: bool) -> Result<Pick> {
         let rt = self.userapis.runtime_of(id).ok_or_else(|| anyhow!("自定义源未就绪"))?;
-        let qs = userapi::qualities_for(&rt, info, want);
+        let qs = if strict { userapi::qualities_down(&rt, info, want) } else { userapi::qualities_for(&rt, info, want) };
         // 取链决策写进「自定义源 → 日志」，出问题时能直接看到要的档位、脚本声明和候选顺序，
         // 不用猜（「设置了母带却只拿到 Hi-Res」这类问题全靠这一行定位）。
         let caps = rt.init.sources.get(&info.source).map(|c| c.qualitys.join("/")).unwrap_or_default();
@@ -683,6 +689,8 @@ impl Service {
         }
         let mut last_err = None;
         let mut spare = None;
+        // 严格模式下「能播但档位不对」的候选：都不名副其实时就是它（按实测档位标）
+        let mut degraded: Option<Pick> = None;
         for q in qs {
             match rt.music_url_timed(info, &q, timeout).await {
                 Ok(url) => {
@@ -714,6 +722,13 @@ impl Service {
                                 q, real, bytes
                             ));
                         }
+                        if strict && real != q {
+                            // 下载场景：脚本说给了这一档，实测不是 —— 当成这一档没取到，继续往下
+                            self.userapis.note(&format!("[取链] {} 实际是 {}，下载要真档位，继续往下试", q, real));
+                            last_err = Some(anyhow!("自定义源「{}」把 {} 当 {} 给", rt.meta.name, real, q));
+                            degraded = Some(Pick { url, quality: real.clone(), checked: true });
+                            continue;
+                        }
                         self.userapis.note(&format!("[取链] {} 拿到链接（{}）", q, short_url(&url)));
                         self.userapis.record(id, true);
                         return Ok(Pick { url, quality: real, checked: true });
@@ -734,7 +749,8 @@ impl Service {
             }
         }
         self.userapis.record(id, false);
-        match spare {
+        // 优先给「能播且档位是真话」的那个；其次才是链接打不开的兜底
+        match degraded.or(spare) {
             Some(p) => Ok(p),
             None => Err(last_err.unwrap_or_else(|| anyhow!("自定义源「{}」没拿到播放链接", rt.meta.name))),
         }
@@ -1087,7 +1103,7 @@ impl Service {
         }
         dl.mark_running(id);
 
-        let got = match self.music_url(song, quality).await {
+        let got = match self.music_url_ext(song, quality, true).await {
             Ok(v) => v,
             Err(e) => {
                 dl.fail(id, format!("取不到下载链接：{e:#}"));
