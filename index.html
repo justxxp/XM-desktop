@@ -4,6 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>XM</title>
+    <!--
+      首帧底色：主窗口是 transparent + 启动即可见，内容画出来之前如果什么都不画，
+      窗口就是「完全透明 = 看不见」。所以这里在 head 里先铺一块跟系统深浅色一致的底，
+      窗口一出现就是一块干净的底色，而不是等 Vue 挂载完才露面（冷启动 3~4 秒的空等）。
+      桌面歌词浮窗必须保持透明，否则会先闪一块不透明方块，所以用 class 排除它。
+    -->
+    <style>
+      html, body { margin: 0; height: 100%; background: #101014; }
+      @media (prefers-color-scheme: light) {
+        html, body { background: #f4f4f7; }
+      }
+      html.xm-float, html.xm-float body { background: transparent !important; }
+    </style>
+    <script>
+      if (location.hash.startsWith('#/lyrics-float')) document.documentElement.classList.add('xm-float')
+    </script>
   </head>
   <body>
     <div id="app"></div>

@@ -228,8 +228,8 @@ fn ensure_main(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .build()
         .map_err(|e| e.to_string())?;
-    // 不在这里 show：主窗口配置是 visible:false，由前端等首帧配色落定后再露脸，
-    // 否则重建窗口（退出轻量模式）会再走一遍「白一下」的闪屏。
+    // 主窗口配置是 visible:true，from_config 建出来就显示，首帧底色由 index.html 内联，
+    // 不再需要在这里补 show。
     let _ = win;
     // 窗口建回来 = 已经不在轻量模式（也不是「仅桌面歌词」），托盘里那项取消打勾
     let flags = app.state::<AppFlags>();

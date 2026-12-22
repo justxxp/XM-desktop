@@ -23,7 +23,7 @@
         "decorations": false,
         "dragDropEnabled": false,
         "transparent": true,
-        "visible": false,
+        "visible": true,
         "additionalBrowserArgs": "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding"
       }
     ],

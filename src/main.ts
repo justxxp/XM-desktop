@@ -29,25 +29,28 @@ if (isFloatWin) {
   document.body.style.background = 'transparent'
 }
 
-/* 主窗口在 tauri.conf 里是 visible:false。挂载后等两帧，让 palette 把最终配色
-   （深色 / 磨砂 / 图片背景）真正画进第一帧，再把窗口露出来 —— 之前是窗口先出、
-   设置随后异步到达，肉眼看到「白一下 → 变深色」连闪两下。 */
+/* 主窗口现在是 visible:true：WebView 一建好窗口就出现，首帧底色由 index.html 里那段
+   内联样式铺（跟随系统深浅色），不再等 Vue 挂载 —— 冷启动从「盯着 3~4 秒什么都没有」
+   变成「不到 1 秒就出窗口，内容随后填」。下面这个只在窗口真的没露脸时兜底（比如
+   WebView 初始化异常、窗口被系统藏起来），可见就不去抢焦点。 */
 function showMainWindow() {
   void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
     const w = getCurrentWindow()
-    void w.show()
-    void w.setFocus()
+    void w.isVisible().then(v => {
+      if (v) return
+      void w.show()
+      void w.setFocus()
+    })
   })
 }
 function revealWindow() {
   requestAnimationFrame(() => requestAnimationFrame(showMainWindow))
-  // 兜底：万一帧回调没来（首帧被打断），1.2s 后也要露脸
+  // 兜底：万一窗口真的没露脸（首帧被打断 / WebView 起得慢），1.2s 后再试一次
   setTimeout(showMainWindow, 1200)
 }
 
-/* 冷启动保险：revealWindow 挂在 loadSettings/loadLibrary 之后，那两个 promise 只要
-   有一个迟迟不落地，窗口就一直是 hidden —— 冷启动只剩任务栏一个图标，得再点一下才出来。
-   这不依赖任何数据，到点就 show（Rust 侧 3s 还有一层同样的兜底）。 */
+/* 冷启动保险：窗口虽然已经 visible:true，但重建（退出轻量）或 WebView 起得慢时仍可能
+   藏着。这不依赖任何数据，到点就 show（Rust 侧 3s 还有一层同样的兜底）。 */
 if (isTauri && !isFloatWin) setTimeout(showMainWindow, 2000)
 
 /* 首屏只等 settings：主题/配色/播放条形态都从它来，第一帧必须是对的。
