@@ -158,19 +158,38 @@ fn pick_key(want: &str, have: &[(String, String)], exact: bool) -> Option<String
 /// the connection and never answers (some scripts' PHP relays) all fail.
 /// Streams (m3u8/mpd) cannot be judged by their first bytes and pass.
 pub async fn probe(url: &str) -> Result<()> {
+    probe_len(url).await.map(|_| ())
+}
+
+/// 同 `probe`，但把整首的字节数带回来（`Content-Range` 的总长，退而求其次用
+/// `Content-Length`）。拿不到就返回 0 —— 用它把「脚本说是 Hi-Res、实际给的是
+/// flac」这种降级认出来：体积比元数据里那一档小一大截，就不是那一档。
+pub async fn probe_len(url: &str) -> Result<u64> {
     if !cacheable_url(url) {
-        return Ok(());
+        return Ok(0);
     }
     let fetch = async {
         let mut resp = lx_core::http::client().get(url).header("Accept", "*/*").header("Range", "bytes=0-15").send().await?;
         if !resp.status().is_success() {
             bail!("HTTP {}", resp.status());
         }
+        let header_u64 = |name: &str| -> u64 {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit('/').next())
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        let total = match header_u64("content-range") {
+            0 => header_u64("content-length"),
+            n => n,
+        };
         let first = resp.chunk().await?.unwrap_or_default();
         match first.first() {
             None => bail!("empty response"),
             Some(b'<' | b'{' | b'[') => bail!("not audio"),
-            Some(_) => Ok(()),
+            Some(_) => Ok(total),
         }
     };
     tokio::time::timeout(Duration::from_secs(8), fetch).await.map_err(|_| anyhow!("no answer in 8 s"))?

@@ -686,11 +686,32 @@ impl Service {
         for q in qs {
             match rt.music_url_timed(info, &q, timeout).await {
                 Ok(url) => {
-                    let checked = !check || audiocache::probe(&url).await.is_ok();
+                    // 无损以上那几档也要探一次体积：脚本常见「说是给 Hi-Res、其实拿 flac
+                    // 顶上」，不量一下就会把 flac 当 Hi-Res 播、还一直显示 Hi-Res。
+                    let measure = check || looks_downgradable(info, &q);
+                    let mut bytes = 0;
+                    let checked = if !measure {
+                        true
+                    } else {
+                        match audiocache::probe_len(&url).await {
+                            Ok(n) => {
+                                bytes = n;
+                                true
+                            }
+                            Err(_) => false,
+                        }
+                    };
                     if checked {
+                        let real = if is_lossless(&q) { matched_quality(info, &q, bytes) } else { q.clone() };
+                        if real != q {
+                            self.userapis.note(&format!(
+                                "[取链] {} 实际给的是 {}（实测 {} 字节），按真实档位记",
+                                q, real, bytes
+                            ));
+                        }
                         self.userapis.note(&format!("[取链] {} 拿到链接（{}）", q, short_url(&url)));
                         self.userapis.record(id, true);
-                        return Ok(Pick { url, quality: q, checked: true });
+                        return Ok(Pick { url, quality: real, checked: true });
                     }
                     self.userapis.note(&format!("[取链] {} 给的链接打不开，往下退", q));
                     last_err = Some(anyhow!("自定义源「{}」给的链接打不开", rt.meta.name));
@@ -779,6 +800,68 @@ impl Service {
         };
         let ct = sniff_image(&bytes).to_string();
         Ok((bytes, ct))
+    }
+}
+
+/// 无损以上：这几档最容易出现「脚本说给了这一档，其实拿更低一档顶上」。
+fn is_lossless(q: &str) -> bool {
+    matches!(q, "flac" | "flac24bit" | "hires" | "atmos" | "atmos_plus" | "master" | "wav" | "ape")
+}
+
+/// `size_format` 的反向：`"178.30MB"` / `"4.10MB"` → 字节。认不出就 0。
+fn parse_size(s: &str) -> u64 {
+    let t = s.trim();
+    let num: String = t.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let unit: String = t[num.len()..].trim().to_uppercase();
+    let n: f64 = num.parse().unwrap_or(0.0);
+    let mul = match unit.trim_end_matches('B') {
+        "K" => 1024.0,
+        "M" => 1_048_576.0,
+        "G" => 1_073_741_824.0,
+        "T" => 1_099_511_627_776.0,
+        _ => 1.0,
+    };
+    (n * mul) as u64
+}
+
+/// 这一档值不值得花一次探测去验：无损以上、而且元数据里连这一档的体积都没写。
+/// 体积写全了（QQ 详情接口会给 `size_new`）就直接信它，别为每首歌多跑一次请求。
+fn looks_downgradable(info: &MusicInfo, q: &str) -> bool {
+    if !is_lossless(q) {
+        return false;
+    }
+    match info.meta._qualitys.get(q).and_then(|d| d.size.as_deref()) {
+        Some(sz) => parse_size(sz) == 0,
+        None => true,
+    }
+}
+
+/// 用实测体积校正档位标签。
+///
+/// 只在「明显小一截」时才改口（< 预期 75%）：跨平台兜底源给的同一档文件大小会有
+/// 几个点出入，收得太紧会把好链接误判成降级。改口目标必须和实测体积对得上
+/// （差 30% 以内），否则说明元数据本身不准，宁可保持原档位。
+fn matched_quality(info: &MusicInfo, want: &str, bytes: u64) -> String {
+    if bytes == 0 {
+        return want.to_string();
+    }
+    let expected = info.meta._qualitys.get(want).and_then(|d| d.size.as_deref()).map(parse_size).unwrap_or(0);
+    if expected > 0 && (bytes as f64) >= expected as f64 * 0.75 {
+        return want.to_string();
+    }
+    // expected == 0：这一档连体积都没给，说明这首歌没有这一档的文件（界面里那一行
+    // 也是空着没大小），那就干脆按实测体积认档，别硬撑成这一档。
+    let mut best: Option<(u64, String)> = None;
+    for (q, d) in &info.meta._qualitys {
+        let Some(sz) = d.size.as_deref().map(parse_size).filter(|n| *n > 0) else { continue };
+        let diff = sz.abs_diff(bytes);
+        if best.as_ref().map(|(b, _)| diff < *b).unwrap_or(true) {
+            best = Some((diff, q.clone()));
+        }
+    }
+    match best {
+        Some((diff, q)) if (diff as f64) <= bytes as f64 * 0.3 => q,
+        _ => want.to_string(),
     }
 }
 
@@ -1028,5 +1111,99 @@ impl Service {
         }
         dl.succeed(id, &target, &ext, detected.or(real_quality.clone()));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod quality_label_tests {
+    use super::*;
+
+    const SONG: &str = r#"{"id":"tx_x","name":"某歌","singer":"某人","source":"tx","interval":"04:00",
+      "meta":{"qualitys":[
+        {"type":"128k","size":"4.10MB"},{"type":"320k","size":"10.20MB"},{"type":"flac","size":"28.90MB"},
+        {"type":"flac24bit","size":"74.10MB"},{"type":"master","size":"178.30MB"}],
+      "_qualitys":{
+        "128k":{"size":"4.10MB"},"320k":{"size":"10.20MB"},"flac":{"size":"28.90MB"},
+        "flac24bit":{"size":"74.10MB"},"master":{"size":"178.30MB"}}}}"#;
+
+    fn song() -> MusicInfo {
+        serde_json::from_str(SONG).unwrap()
+    }
+
+    #[test]
+    fn parses_lx_size_strings() {
+        assert_eq!(parse_size("178.30MB"), (178.30f64 * 1_048_576.0) as u64);
+        assert_eq!(parse_size("4.10MB"), (4.10f64 * 1_048_576.0) as u64);
+        assert_eq!(parse_size("0B"), 0);
+        assert_eq!(parse_size(""), 0);
+    }
+
+    /// 设置 Hi-Res、脚本却把 flac 顶上：按实测体积认成 flac，不再自称 Hi-Res。
+    #[test]
+    fn recognises_flac_sold_as_hires() {
+        let flac_bytes = (28.90f64 * 1_048_576.0) as u64;
+        assert_eq!(matched_quality(&song(), "flac24bit", flac_bytes), "flac");
+    }
+
+    /// 真给了母带就别改口（体积和元数据对得上）。
+    #[test]
+    fn keeps_master_when_size_matches() {
+        let master = (178.30f64 * 1_048_576.0) as u64;
+        assert_eq!(matched_quality(&song(), "master", master), "master");
+    }
+
+    /// 跨平台兜底源大小差几个点时不能误判。
+    #[test]
+    fn tolerates_small_size_skew() {
+        let master = (178.30f64 * 1_048_576.0) as u64;
+        assert_eq!(matched_quality(&song(), "master", (master as f64 * 0.9) as u64), "master");
+        let flac = (28.90f64 * 1_048_576.0) as u64;
+        assert_eq!(matched_quality(&song(), "flac", (flac as f64 * 0.95) as u64), "flac");
+    }
+
+    /// 量不到体积（流媒体、服务器不给长度）就保持原档位。
+    #[test]
+    fn keeps_want_when_size_unknown() {
+        assert_eq!(matched_quality(&song(), "flac24bit", 0), "flac24bit");
+    }
+
+    /// 体积写全的歌不必额外探测（省掉一次请求）。
+    #[test]
+    fn only_probes_when_size_is_missing() {
+        let full = song();
+        assert!(!looks_downgradable(&full, "flac24bit"));
+        assert!(!looks_downgradable(&full, "master"));
+        assert!(!looks_downgradable(&full, "320k"));
+        let raw = r#"{"id":"tx_z2","name":"老歌","singer":"s","source":"tx","interval":"04:00",
+          "meta":{"qualitys":[{"type":"flac","size":"28.90MB"},{"type":"flac24bit"}],
+          "_qualitys":{"flac":{"size":"28.90MB"},"flac24bit":{}}}}"#;
+        let sparse: MusicInfo = serde_json::from_str(raw).unwrap();
+        assert!(looks_downgradable(&sparse, "flac24bit"));
+        assert!(!looks_downgradable(&sparse, "flac"));
+    }
+
+    /// 整张表都没体积（列表接口常见）就没法比对，保持原档位。
+    #[test]
+    fn keeps_want_when_meta_has_no_size_at_all() {
+        let raw = r#"{"id":"tx_y","name":"n","singer":"s","source":"tx","interval":"04:00",
+          "meta":{"qualitys":[{"type":"flac24bit"},{"type":"flac"}],"_qualitys":{"flac24bit":{},"flac":{}}}}"#;
+        let info: MusicInfo = serde_json::from_str(raw).unwrap();
+        assert_eq!(matched_quality(&info, "flac24bit", 30_000_000), "flac24bit");
+    }
+
+    /// 用户实际遇到的那种：设置 Hi-Res，这首歌的 Hi-Res 那一档连体积都没有
+    /// （菜单里那行是空的），脚本拿 flac 顶上 —— 要认成 flac。
+    #[test]
+    fn recognises_hires_level_without_size() {
+        let raw = r#"{"id":"tx_z","name":"老歌","singer":"某人","source":"tx","interval":"04:00",
+          "meta":{"qualitys":[
+            {"type":"128k","size":"4.10MB"},{"type":"320k","size":"10.20MB"},
+            {"type":"flac","size":"28.90MB"},{"type":"flac24bit"}],
+          "_qualitys":{
+            "128k":{"size":"4.10MB"},"320k":{"size":"10.20MB"},
+            "flac":{"size":"28.90MB"},"flac24bit":{}}}}"#;
+        let info: MusicInfo = serde_json::from_str(raw).unwrap();
+        let flac = (28.90f64 * 1_048_576.0) as u64;
+        assert_eq!(matched_quality(&info, "flac24bit", flac), "flac");
     }
 }
