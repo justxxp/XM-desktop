@@ -665,6 +665,18 @@ impl Service {
     async fn pick_from(&self, id: &str, info: &MusicInfo, want: &str, timeout: Duration, check: bool) -> Result<Pick> {
         let rt = self.userapis.runtime_of(id).ok_or_else(|| anyhow!("自定义源未就绪"))?;
         let qs = userapi::qualities_for(&rt, info, want);
+        // 取链决策写进「自定义源 → 日志」，出问题时能直接看到要的档位、脚本声明和候选顺序，
+        // 不用猜（「设置了母带却只拿到 Hi-Res」这类问题全靠这一行定位）。
+        let caps = rt.init.sources.get(&info.source).map(|c| c.qualitys.join("/")).unwrap_or_default();
+        self.userapis.note(&format!(
+            "[取链] 《{}》({}) 要 {} → 候选 {}{}（源：{}）",
+            info.name,
+            info.source,
+            want,
+            if qs.is_empty() { "空".to_string() } else { qs.join(" > ") },
+            if caps.is_empty() { "，脚本没声明该平台音质".to_string() } else { format!("，脚本声明 {caps}") },
+            rt.meta.name
+        ));
         if qs.is_empty() {
             self.userapis.record(id, false);
             bail!("自定义源「{}」没有这首歌可用的音质", rt.meta.name);
@@ -676,14 +688,17 @@ impl Service {
                 Ok(url) => {
                     let checked = !check || audiocache::probe(&url).await.is_ok();
                     if checked {
+                        self.userapis.note(&format!("[取链] {} 拿到链接（{}）", q, short_url(&url)));
                         self.userapis.record(id, true);
                         return Ok(Pick { url, quality: q, checked: true });
                     }
+                    self.userapis.note(&format!("[取链] {} 给的链接打不开，往下退", q));
                     last_err = Some(anyhow!("自定义源「{}」给的链接打不开", rt.meta.name));
                     spare.get_or_insert(Pick { url, quality: q, checked: false });
                 }
                 Err(e) => {
                     let hung = e.to_string().contains("超时");
+                    self.userapis.note(&format!("[取链] {} 失败：{e}", q));
                     last_err = Some(e);
                     // A hung script will not answer a lower quality any faster.
                     if hung {
@@ -765,6 +780,13 @@ impl Service {
         let ct = sniff_image(&bytes).to_string();
         Ok((bytes, ct))
     }
+}
+
+/// 日志里只留能辨认的部分（域名 + 长度），不把带签名参数的整条地址写进去。
+fn short_url(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let host = rest.split('/').next().unwrap_or(rest);
+    format!("{host}…（{} 字节）", url.len())
 }
 
 fn audio_loopback_thread(svc: Arc<Service>, server: tiny_http::Server) {

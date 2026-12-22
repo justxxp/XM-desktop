@@ -120,7 +120,7 @@ impl MusicInfo {
     }
 
     /// LX `toOldMusicInfo`: the flat shape custom-source scripts receive as `musicInfo`.
-    pub fn to_old(&self) -> Value {
+    pub fn to_old(&self, quality: Option<&str>) -> Value {
         let m = &self.meta;
         let mut o = Map::new();
         o.insert("name".into(), json!(self.name));
@@ -132,15 +132,61 @@ impl MusicInfo {
         o.insert("img".into(), json!(m.pic_url.clone().unwrap_or_default()));
         o.insert("typeUrl".into(), json!({}));
         o.insert("albumId".into(), json!(m.album_id));
-        o.insert("types".into(), serde_json::to_value(&m.qualitys).unwrap_or(Value::Null));
-        o.insert("_types".into(), serde_json::to_value(&m._qualitys).unwrap_or(Value::Null));
+        // CY 的 toOldMusicInfoJson 会把每一档的 `mediaInfo`（该档自己的 media mid）原样带上，
+        // 有些自定义源脚本就是读 `_types[type].mediaInfo` 或者是 `types[i].mediaInfo` 来拼地址的。
+        // XM 这边把档位 mid 存在 `hash` 里，所以两个键都给同一个值 —— 脚本读哪个都能拿到。
+        o.insert(
+            "types".into(),
+            Value::Array(
+                m.qualitys
+                    .iter()
+                    .map(|q| {
+                        let mut e = Map::new();
+                        e.insert("type".into(), json!(q.ty));
+                        e.insert("size".into(), json!(q.size));
+                        if let Some(h) = &q.hash {
+                            e.insert("hash".into(), json!(h));
+                            e.insert("mediaInfo".into(), json!(h));
+                        }
+                        Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+        o.insert(
+            "_types".into(),
+            Value::Object(
+                m._qualitys
+                    .iter()
+                    .map(|(k, d)| {
+                        let mut e = Map::new();
+                        e.insert("size".into(), json!(d.size));
+                        if let Some(h) = &d.hash {
+                            e.insert("hash".into(), json!(h));
+                            e.insert("mediaInfo".into(), json!(h));
+                        }
+                        (k.clone(), Value::Object(e))
+                    })
+                    .collect(),
+            ),
+        );
         match self.source.as_str() {
             "kg" => {
                 o.insert("hash".into(), json!(m.hash));
                 o.insert("albumAudioId".into(), json!(m.album_audio_id));
             }
             "tx" => {
-                o.insert("strMediaMid".into(), json!(m.str_media_mid));
+                // QQ 的音质是靠 media mid 区分的：母带 / 全景声这些高档位有自己独立的 mid，
+                // 解析时存在 `_qualitys[那一档].hash` 里。顶层 `strMediaMid` 永远是搜索接口
+                // 给的默认档 mid —— 不按请求的档位替换，脚本就算收到 "master" 也只会拼出
+                // 普通档的地址（这正是「CY 能放母带、XM 只能拿到 Hi-Res」的原因）。
+                // 行为对齐 CY 的 toOldMusicInfoJson：按 quality 取该档的 mediaInfo 顶上。
+                let per_quality = quality
+                    .and_then(|q| m._qualitys.get(q))
+                    .and_then(|d| d.hash.as_deref())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty());
+                o.insert("strMediaMid".into(), json!(per_quality.or(m.str_media_mid.as_deref())));
                 o.insert("albumMid".into(), json!(m.album_mid));
                 o.insert("songId".into(), json!(m.tx_id));
             }
@@ -290,10 +336,26 @@ mod tests {
         let m: MusicInfo = serde_json::from_str(raw).unwrap();
         assert_eq!(m.meta.album_id.as_deref(), Some("12"));
         assert_eq!(m.meta.tx_id, Some(123));
-        let old = m.to_old();
+        let old = m.to_old(None);
         assert_eq!(old["songmid"], "001");
         assert_eq!(old["songId"], 123);
         assert_eq!(old["strMediaMid"], "abc");
+        // 没请求具体档位时保持默认 mid
+        assert_eq!(m.to_old(Some("flac"))["strMediaMid"], "abc");
+    }
+
+    #[test]
+    fn tx_master_uses_its_own_media_mid() {
+        // 母带档自己带 mid（解析 vs/size_new 时写进 hash），请求母带时顶层 strMediaMid 必须是它
+        let raw = r#"{"id":"tx_002","name":"某首","singer":"某人","source":"tx","interval":"04:00",
+            "meta":{"songId":"002","albumName":"专辑","qualitys":[
+                {"type":"320k","size":"10M"},{"type":"master","size":"139M","hash":"003MASTERmid"}],
+            "_qualitys":{"320k":{"size":"10M"},"master":{"size":"139M","hash":"003MASTERmid"}},
+            "strMediaMid":"003DEFAULTmid"}}"#;
+        let m: MusicInfo = serde_json::from_str(raw).unwrap();
+        assert_eq!(m.to_old(Some("master"))["strMediaMid"], "003MASTERmid");
+        assert_eq!(m.to_old(Some("320k"))["strMediaMid"], "003DEFAULTmid");
+        assert_eq!(m.to_old(None)["strMediaMid"], "003DEFAULTmid");
     }
 }
 

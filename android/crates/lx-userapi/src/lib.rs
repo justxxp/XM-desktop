@@ -186,7 +186,7 @@ impl UserApiRuntime {
             bail!("当前自定义源不支持获取「{}」的播放链接", info.source);
         }
         let v = self
-            .request(&info.source, "musicUrl", serde_json::json!({ "type": quality, "musicInfo": info.to_old() }), timeout)
+            .request(&info.source, "musicUrl", serde_json::json!({ "type": quality, "musicInfo": info.to_old(Some(quality)) }), timeout)
             .await?;
         match v {
             Value::String(s) if s.len() <= 2048 && (s.starts_with("http://") || s.starts_with("https://")) => Ok(s),

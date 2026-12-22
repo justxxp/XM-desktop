@@ -120,7 +120,7 @@ impl MusicInfo {
     }
 
     /// LX `toOldMusicInfo`: the flat shape custom-source scripts receive as `musicInfo`.
-    pub fn to_old(&self) -> Value {
+    pub fn to_old(&self, quality: Option<&str>) -> Value {
         let m = &self.meta;
         let mut o = Map::new();
         o.insert("name".into(), json!(self.name));
@@ -132,15 +132,53 @@ impl MusicInfo {
         o.insert("img".into(), json!(m.pic_url.clone().unwrap_or_default()));
         o.insert("typeUrl".into(), json!({}));
         o.insert("albumId".into(), json!(m.album_id));
-        o.insert("types".into(), serde_json::to_value(&m.qualitys).unwrap_or(Value::Null));
-        o.insert("_types".into(), serde_json::to_value(&m._qualitys).unwrap_or(Value::Null));
+        o.insert(
+            "types".into(),
+            Value::Array(
+                m.qualitys
+                    .iter()
+                    .map(|q| {
+                        let mut e = Map::new();
+                        e.insert("type".into(), json!(q.ty));
+                        e.insert("size".into(), json!(q.size));
+                        if let Some(h) = &q.hash {
+                            e.insert("hash".into(), json!(h));
+                            e.insert("mediaInfo".into(), json!(h));
+                        }
+                        Value::Object(e)
+                    })
+                    .collect(),
+            ),
+        );
+        o.insert(
+            "_types".into(),
+            Value::Object(
+                m._qualitys
+                    .iter()
+                    .map(|(k, d)| {
+                        let mut e = Map::new();
+                        e.insert("size".into(), json!(d.size));
+                        if let Some(h) = &d.hash {
+                            e.insert("hash".into(), json!(h));
+                            e.insert("mediaInfo".into(), json!(h));
+                        }
+                        (k.clone(), Value::Object(e))
+                    })
+                    .collect(),
+            ),
+        );
         match self.source.as_str() {
             "kg" => {
                 o.insert("hash".into(), json!(m.hash));
                 o.insert("albumAudioId".into(), json!(m.album_audio_id));
             }
             "tx" => {
-                o.insert("strMediaMid".into(), json!(m.str_media_mid));
+                let per_quality = quality
+                    .and_then(|q| m._qualitys.get(q))
+                    .and_then(|d| d.hash.as_deref())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty());
+                o.insert("strMediaMid".into(), json!(per_quality.or(m.str_media_mid.as_deref())));
                 o.insert("albumMid".into(), json!(m.album_mid));
                 o.insert("songId".into(), json!(m.tx_id));
             }
@@ -290,7 +328,7 @@ mod tests {
         let m: MusicInfo = serde_json::from_str(raw).unwrap();
         assert_eq!(m.meta.album_id.as_deref(), Some("12"));
         assert_eq!(m.meta.tx_id, Some(123));
-        let old = m.to_old();
+        let old = m.to_old(None);
         assert_eq!(old["songmid"], "001");
         assert_eq!(old["songId"], 123);
         assert_eq!(old["strMediaMid"], "abc");
