@@ -58,8 +58,8 @@ export function tierOf(q: string | null | undefined): Quality | null {
   for (const t of TIER_MEMBERS) {
     if ((t.members as string[]).includes(q)) return t.q
   }
-  if (q === '256k') return '320k'
-  if (q === '192k' || q === 'ogg' || q === '64k') return '128k'
+  // 320K 以下一律算「标准」（用户口径：之下的全部按 128 处理）
+  if (q === '256k' || q === '192k' || q === 'ogg' || q === '64k') return '128k'
   return '128k'
 }
 
