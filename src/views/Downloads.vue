@@ -70,8 +70,16 @@ async function drop(j: DownloadJob) {
 
 async function togglePause() {
   try {
+    // 暂停只挡还没开工的：正在传的那几首会照常下完，提示里说清楚，别让人以为没生效
+    const running = dl.jobs.filter(j => j.state === 'running').length
     await setPaused(!dl.paused)
-    toast(dl.paused ? '已暂停下载队列' : '已恢复下载队列')
+    toast(
+      dl.paused
+        ? running
+          ? `已暂停：正在下载的 ${running} 首会下完，其余排队等你恢复`
+          : '已暂停下载队列'
+        : '已恢复下载队列',
+    )
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e), 'error')
   }

@@ -25,6 +25,8 @@ export const player = reactive({
   /** 正在后台确认真实档位：胶囊上先显示跳动的点，探到了再换成真档位 */
   verifying: false,
   via: '' as string,
+  /** 实际在播的来源平台：本地文件放不了换到 QQ 副本时，queue 里仍是 'local'，徽标要认这个 */
+  src: '' as string,
   fallback: false,
   cover: '' as string, // raw (unproxied) large cover URL
   lyric: { lines: [] as LyricLine[], hasWords: false, credits: [] as string[], loading: false, error: '' },
@@ -269,6 +271,7 @@ async function load(index: number, autoplay = true) {
     // 本地文件不用问后端要链接，也不参与缓存 / 换源：直接给它一个 lxfile 地址
     if (pick.meta.localPath) {
       cacheKeyFor = ''
+      player.src = pick.source as string
       player.quality = settings.quality
       player.via = ''
       player.fallback = false
@@ -303,6 +306,7 @@ async function load(index: number, autoplay = true) {
     let src = hit ? await playSrc(hit) : null
     if (hit && src) {
       cacheKeyFor = hit.key
+      player.src = pick.source as string
       player.quality = hit.quality
       player.via = hit.via ?? ''
       player.fallback = false
@@ -315,6 +319,7 @@ async function load(index: number, autoplay = true) {
       })
       notePlayable(pick.source, true)
       if (seq !== loadSeq) return
+      player.src = pick.source as string
       player.quality = got.quality
       player.via = got.via ?? ''
       player.fallback = Boolean(got.fallback)

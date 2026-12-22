@@ -88,7 +88,8 @@ const qualityLabel = computed(() => {
   return actual ? name : `${name}*`
 })
 const platformName = computed(() => {
-  const src = current.value?.source as string | undefined
+  // 实际在播的来源优先：本地文件被删后自动换到别的平台副本时，queue 里的 source 还是 'local'
+  const src = (player.src || current.value?.source) as string | undefined
   if (!src) return ''
   if (src === 'local') return '本地'
   return (SOURCE_NAMES as Record<string, string>)[src] || src.toUpperCase()

@@ -527,21 +527,9 @@ impl Service {
                 let paused: bool = arg_or(&args, "paused", true);
                 let was_paused = self.downloads.is_paused();
                 self.downloads.set_paused(paused);
-                // 只在「暂停 → 恢复」这一下补拉起，重复调用 / 非暂停状态不会重复开任务
-                if was_paused && !paused {
-                    // 暂停时进行中的任务已经主动退出、退回排队（没有活着的 task），
-                    // 恢复必须自己把它们重新拉起来，否则列表上永远停在"等待中"。
-                    if let Some(me) = self.me_arc() {
-                        for job in self.downloads.list() {
-                            if !matches!(job.state, download::State::Pending) {
-                                continue;
-                            }
-                            if let Some(song) = job.song.clone() {
-                                Service::spawn_job(Arc::clone(&me), job.id.clone(), song, job.quality.clone());
-                            }
-                        }
-                    }
-                }
+                // 不用补拉起：排队中的任务一直活着，只是在 permit 里占着名额等标志解除，
+                // 这里一放开它们自己就接着开工（以前任务会主动退出，才需要在这里重新 spawn）
+                let _ = was_paused;
                 Ok(json!({ "paused": paused }))
             }
             "downloadRemove" => {
@@ -933,6 +921,17 @@ fn parse_size(s: &str) -> u64 {
 
 /// 定这一条链接到底是什么档位：体积能解释就信体积（只花一次 16 字节），
 /// 解释不了就把开头 256 KB 拉下来读文件头 —— 只认文件本身，不信脚本的声称。
+/// 把任意档位名吸附到界面上那 5 档：母带 / Hi-Res / 无损 / 高音质 / 标准
+pub fn tier_of(q: &str) -> u8 {
+    match q {
+        "master" => 0,
+        "atmos_plus" | "atmos" | "hires" | "flac24bit" => 1,
+        "wav" | "ape" | "flac" => 2,
+        "320k" => 3,
+        _ => 4,
+    }
+}
+
 pub async fn settle_quality(info: &MusicInfo, want: &str, url: &str, bytes: u64) -> String {
     let expected = info.meta._qualitys.get(want).and_then(|d| d.size.as_deref()).map(parse_size).unwrap_or(0);
     if expected > 0 && (bytes as f64) >= expected as f64 * 0.85 {
@@ -1252,11 +1251,9 @@ impl Service {
             let part = tmp_dir.join(format!("{id}.part"));
             let prog = Arc::clone(&dl);
             let flag = Arc::clone(&canceled);
-            let dl_pause = Arc::clone(&dl);
-            let pause_flag: download::CancelFlag = Arc::new(move || dl_pause.is_paused());
             let sid = id_owned.clone();
             let mime =
-                download::fetch_to_part(&url, &part, &flag, &pause_flag, pace.speed(), move |done, total| {
+                download::fetch_to_part(&url, &part, &flag, pace.speed(), move |done, total| {
                     prog.progress(&sid, done, total)
                 })
                 .await?;
@@ -1283,13 +1280,25 @@ impl Service {
             return Ok(());
         }
 
-        // 对齐官方「跳过已存在文件」：同名完整文件已在下载目录时不再重复下载。
-        // 尺寸合理性一并检查（0 字节残件不算已存在）。
+        // 「跳过已存在文件」只在「已在的那份和这次要的是同一档」时才跳过。
+        // 同名不同音质（先下了无损、这次要母带）必须当成新版本另存成 (1)(2)，
+        // 否则两个档位共用一个文件名，用户看到的就是「老版本被顶掉了、新档位没下到」。
         if dl.skip_existing() {
             let existing = dl.dir().join(format!("{stem}.{ext}"));
             if std::fs::metadata(&existing).map(|m| m.len() > 1024).unwrap_or(false) {
-                dl.succeed(id, &existing, &ext, real_quality.clone());
-                return Ok(());
+                let want = real_quality.as_deref().unwrap_or(quality);
+                let same = crate::tag::detect_quality(&existing)
+                    .map(|have| tier_of(&have) == tier_of(want))
+                    .unwrap_or(true);
+                if same {
+                    dl.succeed(id, &existing, &ext, real_quality.clone());
+                    return Ok(());
+                }
+                self.userapis.note(&format!(
+                    "[下载] 已有同名文件但音质不同（已有 {}，这次要 {}），另存为新文件",
+                    crate::tag::detect_quality(&existing).unwrap_or_else(|| "未知".into()),
+                    want
+                ));
             }
         }
 
@@ -1327,6 +1336,24 @@ impl Service {
 #[cfg(test)]
 mod quality_label_tests {
     use super::*;
+
+    #[test]
+    fn tiers_collapse_to_five() {
+        // 母带 / Hi-Res 族 / 无损族 / 320k / 其他（含 192k）各归各位
+        assert_eq!(tier_of("master"), 0);
+        assert_eq!(tier_of("atmos_plus"), 1);
+        assert_eq!(tier_of("atmos"), 1);
+        assert_eq!(tier_of("hires"), 1);
+        assert_eq!(tier_of("flac24bit"), 1);
+        assert_eq!(tier_of("wav"), 2);
+        assert_eq!(tier_of("flac"), 2);
+        assert_eq!(tier_of("320k"), 3);
+        assert_eq!(tier_of("192k"), 4);
+        assert_eq!(tier_of("128k"), 4);
+        // 同名判断用：母带 != 无损，无损 == Hi-Res 族下的 flac24bit 不算同档
+        assert_ne!(tier_of("master"), tier_of("flac"));
+        assert_eq!(tier_of("hires"), tier_of("flac24bit"));
+    }
 
     const SONG: &str = r#"{"id":"tx_x","name":"某歌","singer":"某人","source":"tx","interval":"04:00",
       "meta":{"qualitys":[

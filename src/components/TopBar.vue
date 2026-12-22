@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // QueMusic-style top bar: history arrows, a centred pill search, window controls.
 // Playback lives entirely in the bottom PlayerBar.
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { platform } from '../lib/api'
 import { tipSearchAll } from '../lib/aggregate'
@@ -20,6 +20,25 @@ const tips = ref<string[]>([])
 const focused = ref(false)
 const tipIdx = ref(-1)
 const input = ref<HTMLInputElement>()
+
+// ---- 顶栏按自身宽度分级收窄 ----
+// 窗口拉窄时原来只有中间的 grow 让位，平台条和搜索框都是 flex:none 不肯缩，
+// 结果总宽超出、右上角三颗窗口键被推到可视区外（看着像被盖掉）。
+// 这里量顶栏自己的宽度，分两级：tight 收掉平台中文名只留 logo，mini 把搜索框
+// 缩成一枚放大镜；左右两侧的导航键与窗口键始终 flex:none，永不被挤。
+const barEl = ref<HTMLElement>()
+const barW = ref(9999)
+const tight = computed(() => barW.value < 1040)
+const mini = computed(() => barW.value < 720)
+/** 窄到只剩放大镜时，点它临时展开搜索（此时平台条让位） */
+const compactOpen = ref(false)
+let ro: ResizeObserver | undefined
+
+function openCompact() {
+  if (!mini.value) return
+  compactOpen.value = true
+  void nextTick(() => input.value?.focus())
+}
 
 // ---- 平台 chips：长按 0.8s 浮起来就能拖动排序（顺序存 settings.platformOrder） ----
 // 交互参照设置页的自定义源排序，但那边是纵向列表、这边是横向 chips：
@@ -150,7 +169,11 @@ function onInput() {
   loadTips(q.value)
 }
 function onBlur() {
-  setTimeout(() => (focused.value = false), 120)
+  setTimeout(() => {
+    focused.value = false
+    // 窄态下失焦就收回放大镜，别占着平台条的位置
+    if (mini.value) compactOpen.value = false
+  }, 120)
 }
 function go(text = q.value) {
   text = text.trim()
@@ -200,6 +223,12 @@ watch(
 )
 
 onMounted(() => {
+  const el = barEl.value
+  if (el) {
+    barW.value = el.clientWidth
+    ro = new ResizeObserver(() => (barW.value = el.clientWidth))
+    ro.observe(el)
+  }
   // Keep whatever is in the URL as the visible query.
   if (route.path === '/search') q.value = String(route.query.q ?? '')
   window.addEventListener('keydown', e => {
@@ -210,10 +239,12 @@ onMounted(() => {
     }
   })
 })
+
+onBeforeUnmount(() => ro?.disconnect())
 </script>
 
 <template>
-  <header class="bar" data-tauri-drag-region>
+  <header ref="barEl" class="bar" :class="{ tight, mini, searching: compactOpen }" data-tauri-drag-region>
     <div class="nav-btns">
       <button class="nav" :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" @click="toggleSidebar">
         <Icon name="sidebar" :size="16" :stroke="1.7" />
@@ -260,7 +291,7 @@ onMounted(() => {
 
     <!-- 全站共用这一颗搜索框：搜索页也用它的，页面里不再放第二颗 -->
     <div class="search-wrap" data-tauri-drag-region>
-      <div class="search" :class="{ focused }">
+      <div class="search" :class="{ focused }" @click="openCompact">
         <Icon name="search" :size="14" :stroke="2" />
         <input
           ref="input"
@@ -309,7 +340,9 @@ onMounted(() => {
   /* 分隔线用内阴影画，不占 1px 盒高：否则内容区是 47px，34px 的框上下会 6.5/7.5 差半格 */
   box-shadow: inset 0 -1px 0 var(--sep);
   position: relative;
-  z-index: 5;
+  /* 顶栏浮在正文之上：搜索建议浮层不能被正文盖住 */
+  z-index: 30;
+  min-width: 0;
 }
 .nav-btns {
   display: flex;
@@ -341,7 +374,10 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: none;
+  /* 可以缩：窄窗下先丢中文名、再逐步让位，绝不把右上的窗口键挤出去 */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   padding: 3px;
   border-radius: 999px;
   /* 和侧栏同一档色（palette.ts 的 sidebar），让顶栏这两个控件从顶栏底色上浮出来 */
@@ -349,6 +385,7 @@ onMounted(() => {
   box-shadow: inset 0 0 0 1px var(--fill-strong), 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 .plat {
+  flex: none;
   height: 28px;
   display: flex;
   align-items: center;
@@ -428,8 +465,9 @@ onMounted(() => {
     0 2px 8px rgba(0, 0, 0, 0.28);
 }
 .search-wrap {
-  flex: none;
-  min-width: 0;
+  /* 搜索框缩得比平台条更快（300 → 34），最小只剩一个放大镜 */
+  flex: 0 3 300px;
+  min-width: 34px;
   display: flex;
   justify-content: flex-start;
 }
@@ -440,7 +478,7 @@ onMounted(() => {
 /* 搜索框跟平台条同一套语言：静置是一道淡框，hover 加深，聚焦才亮主题色双环 */
 .search {
   position: relative;
-  width: min(300px, 100%);
+  width: 100%;
   height: 34px;
   display: flex;
   align-items: center;
@@ -485,6 +523,8 @@ onMounted(() => {
   position: absolute;
   top: 40px;
   left: 0;
+  /* 搜索框被缩窄时浮层不能跟着缩成一条：给个下限，右侧不越出窗口 */
+  min-width: min(264px, calc(100vw - 40px));
   right: 0;
   z-index: 50;
   padding: 5px;
@@ -520,6 +560,44 @@ onMounted(() => {
 .tips button:hover :deep(.icon),
 .tips button.on :deep(.icon) {
   color: #fff;
+}
+/* 一级窄化：平台只留 logo */
+.bar.tight .plat .pname {
+  display: none;
+}
+.bar.tight .plat {
+  padding: 0 8px;
+}
+/* 二级窄化：搜索框缩成一枚放大镜 */
+.bar.mini .search-wrap {
+  flex: none;
+  width: 34px;
+}
+.bar.mini .search {
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  cursor: text;
+}
+.bar.mini .search input,
+.bar.mini .search .clear {
+  display: none;
+}
+/* 点开放大镜时临时展开搜索，平台条让位，输完失焦自动收回 */
+.bar.mini.searching .plats {
+  display: none;
+}
+.bar.mini.searching .search-wrap {
+  flex: 0 1 300px;
+  width: min(300px, 100%);
+}
+.bar.mini.searching .search {
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 14px;
+}
+.bar.mini.searching .search input {
+  display: block;
 }
 .wc {
   flex: none;
