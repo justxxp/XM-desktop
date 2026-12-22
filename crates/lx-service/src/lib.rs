@@ -847,7 +847,7 @@ fn parse_size(s: &str) -> u64 {
 
 /// 定这一条链接到底是什么档位：体积能解释就信体积（只花一次 16 字节），
 /// 解释不了就把开头 256 KB 拉下来读文件头 —— 只认文件本身，不信脚本的声称。
-async fn settle_quality(info: &MusicInfo, want: &str, url: &str, bytes: u64) -> String {
+pub async fn settle_quality(info: &MusicInfo, want: &str, url: &str, bytes: u64) -> String {
     let expected = info.meta._qualitys.get(want).and_then(|d| d.size.as_deref()).map(parse_size).unwrap_or(0);
     if expected > 0 && (bytes as f64) >= expected as f64 * 0.85 {
         return want.to_string();
@@ -863,7 +863,7 @@ async fn settle_quality(info: &MusicInfo, want: &str, url: &str, bytes: u64) -> 
 /// 有损一律按实测报（请求 320k、给 128k 就报 128k）。两边都无损时只能看位深和
 /// 采样率，母带和 Hi-Res 在文件头上是同一档（都是 24bit），这时候才回头信元数据
 /// 里的体积：体积对得上就保留脚本那一档，对不上就老实报 Hi-Res。
-fn reconcile(want: &str, detected: &str, info: &MusicInfo, bytes: u64) -> String {
+pub fn reconcile(want: &str, detected: &str, info: &MusicInfo, bytes: u64) -> String {
     if detected == want {
         return want.to_string();
     }
@@ -891,7 +891,7 @@ fn reconcile(want: &str, detected: &str, info: &MusicInfo, bytes: u64) -> String
 
 /// 这一档值不值得花一次探测去验：无损以上、而且元数据里连这一档的体积都没写。
 /// 体积写全了（QQ 详情接口会给 `size_new`）就直接信它，别为每首歌多跑一次请求。
-fn looks_downgradable(info: &MusicInfo, q: &str) -> bool {
+pub fn looks_downgradable(info: &MusicInfo, q: &str) -> bool {
     if !is_lossless(q) {
         return false;
     }
@@ -912,7 +912,7 @@ fn looks_downgradable(info: &MusicInfo, q: &str) -> bool {
 }
 
 /// `"04:29"` / `"4:29"` / `"269"` → 秒。认不出返回 0。
-fn interval_secs(v: &str) -> u64 {
+pub fn interval_secs(v: &str) -> u64 {
     let t = v.trim();
     if t.is_empty() {
         return 0;
