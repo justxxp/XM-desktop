@@ -970,9 +970,8 @@ onMounted(() => {
           <button class="pill-btn small ghost" @click="saveDownload">保存</button>
         </div>
         <div class="row">
-          <span class="label">默认下载音质</span>
+          <span class="label">默认下载音质<span class="muted"> · 取不到就自动往下试</span></span>
           <select v-model="settings.downloadQuality" class="select">
-            <option value="best">最高（自动降档）</option>
             <option v-for="t in TIER_OPTIONS" :key="t.q" :value="t.q">{{ t.label }}</option>
           </select>
         </div>

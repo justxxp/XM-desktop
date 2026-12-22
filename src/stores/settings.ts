@@ -14,7 +14,7 @@ import { setWindowBackdrop, toCssUrl } from '../lib/backdrop'
  *  只影响配色，绝不写进 settings —— 只有点了「确定」才真正加进主题色列表。 */
 export const colorPreview = ref<string | null>(null)
 
-export const SETTINGS_SCHEMA_VERSION = 5
+export const SETTINGS_SCHEMA_VERSION = 6
 
 /** CY 的 LiquidGlassMode：none（关闭）/ standard（标准）/ ultra（增强） */
 export type LiquidGlass = 'none' | 'standard' | 'ultra'
@@ -24,8 +24,8 @@ export interface Settings {
   /** 顶栏平台 chips 的显示顺序（长按 0.8s 拖动排序写的），只影响展示 */
   platformOrder: Source[]
   quality: Quality
-  /** 下载默认音质：'best' = 取该源能给出的最高，取不到逐档降 */
-  downloadQuality: Quality | 'best'
+  /** 下载默认音质：从这里开始往下逐档试，直到遇到名副其实的那一档 */
+  downloadQuality: Quality
   /** 全局主题：light / dark / auto（跟随系统）—— 对齐 QUE 的「全局主题」三项 */
   theme: 'auto' | 'light' | 'dark'
   /** 全局主题色板（hex 列表）与当前选中项 —— 对齐 QUE 的 colorList / color */
@@ -105,7 +105,7 @@ export const settings = reactive<Settings>({
   source: 'tx',
   platformOrder: [...SOURCES],
   quality: '320k',
-  downloadQuality: 'best',
+  downloadQuality: 'master',
   theme: 'auto',
   themeColors: [...DEFAULT_COLORS],
   themeColorIdx: 0,
@@ -190,6 +190,11 @@ const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {
   3: s => {
     if (s.pillLiquid === true && s.liquidGlass == null) s.liquidGlass = 'standard'
     delete s.pillLiquid
+  },
+  // v5 → v6：下载默认音质去掉「最高（自动降档）」那一项 —— 「取不到就往下试」
+  // 现在是你选任何一档都有的行为，不再单列一档。老存档里的 best 归到母带（最高）。
+  5: s => {
+    if (s.downloadQuality === 'best' || s.downloadQuality == null) s.downloadQuality = 'master'
   },
 }
 
@@ -314,14 +319,14 @@ watch(
 )
 
 
-/** 下载默认音质：'best' 交给后端按该源能力从高到低取 */
-export function downloadQualityValue(): Quality | 'best' {
-  return settings.downloadQuality || 'best'
+/** 下载默认音质：后端拿它当起点，逐档往下验，直到名副其实 */
+export function downloadQualityValue(): Quality {
+  return settings.downloadQuality || 'master'
 }
 
 /** 下载音质的中文标签（用在菜单/设置里） */
-export function downloadQualityLabel(q: Quality | 'best' = downloadQualityValue()): string {
-  return q === 'best' ? '最高（自动）' : tierLabel(q) || QUALITY_NAMES[q]
+export function downloadQualityLabel(q: Quality = downloadQualityValue()): string {
+  return tierLabel(q) || QUALITY_NAMES[q]
 }
 
 export function pushHistory(q: string) {

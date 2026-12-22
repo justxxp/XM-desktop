@@ -186,7 +186,7 @@ export const api = {
   localLyric: (path: string) => call<string | null>('localLyric', { path }),
   /** 本地文件的真实音质（读文件头，不是设置里那个预设值） */
   localQuality: (path: string) => call<string | null>('audioQuality', { path }),
-  downloadAdd: (songs: MusicInfo[], quality: Quality | 'best') =>
+  downloadAdd: (songs: MusicInfo[], quality: Quality) =>
     call<{ ids: string[]; queued: number }>('downloadAdd', { songs, quality }),
   downloadList: () => call<DownloadList>('downloadList'),
   downloadRetry: (id: string) => call<{ ok: boolean }>('downloadRetry', { id }),

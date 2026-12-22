@@ -19,7 +19,7 @@ export function songMenu(
   const one = songs.length === 1 ? songs[0] : null
   const liked = one ? isLiked(one) : false
   const items: MenuItem[] = []
-  const queue = async (q: Quality | 'best') => {
+  const queue = async (q: Quality) => {
     try {
       const n = await addDownloads(songs, q)
       toast(n > 1 ? `已加入下载队列 ${n} 首` : `已开始下载「${songs[0].name}」`)
@@ -62,7 +62,7 @@ export function songMenu(
   // 不是设置里的偏好。菜单对象不是当前播放曲时，回落到「默认下载音质」。
   const liveQ = one && current.value?.id === one.id ? player.quality : null
   const headLabel = liveQ ? `当前音质（${tierLabel(liveQ)}）` : `下载音质（${downloadQualityLabel()}）`
-  const headQ: Quality | 'best' = (liveQ ? tierOf(liveQ) : null) ?? downloadQualityValue()
+  const headQ: Quality = (liveQ ? tierOf(liveQ) : null) ?? downloadQualityValue()
   items.push({
     label: songs.length > 1 ? `下载 ${songs.length} 首` : '下载',
     children: [

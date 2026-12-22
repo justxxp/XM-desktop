@@ -171,7 +171,15 @@ pub(crate) fn qualities_for(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -
 pub(crate) fn qualities_down(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -> Vec<String> {
     let caps: &[String] = rt.init.sources.get(&info.source).map(|c| c.qualitys.as_slice()).unwrap_or(&[]);
     let supported = |q: &str| caps.iter().any(|c| c == q);
-    let start = QUALITY_ORDER.iter().position(|q| *q == want).unwrap_or(QUALITY_DEFAULT_RANK);
+    // "best" = 从该源能给的最高档开始往下试（设置里的「最高（自动降档）」就是它）。
+    // 以前这里只认具体档位，best 落进 unwrap_or(QUALITY_DEFAULT_RANK=wav)，
+    // 于是批量下载永远从「无损」起，母带 / Hi-Res 全被跳过 —— 手动选母带却没事，
+    // 因为那条路传的是具体的 "master"。
+    let start = if want == "best" {
+        0
+    } else {
+        QUALITY_ORDER.iter().position(|q| *q == want).unwrap_or(QUALITY_DEFAULT_RANK)
+    };
     let mut out: Vec<String> = QUALITY_ORDER[start..].iter().filter(|q| supported(q)).map(|q| q.to_string()).collect();
     if out.is_empty() && !caps.is_empty() {
         // 这一档及以下脚本都没声明：退回原来那条「要这一档 + 一个更低的备选」的路子
