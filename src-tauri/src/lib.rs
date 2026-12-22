@@ -7,6 +7,12 @@ use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
+/// 主窗口在 tauri.conf.json 里挂的 additionalBrowserArgs。
+/// WebView2 的 Environment 是「按 user data 目录单例」的，参数只在第一个窗口创建时生效，
+/// 之后再用不同的参数去建第二个 webview 会直接失败：HRESULT 0x8007139F（ERROR_INVALID_STATE）。
+/// 所以桌面歌词窗口必须传一模一样的字符串（顺序也不能变），否则歌词窗口建不出来。
+const BROWSER_ARGS: &str = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
+
 struct AppFlags {
     /// 有没有点过「退出 XM」：只有显式退出才真的结束进程，
     /// 平时点关闭按钮是收进任务栏。
