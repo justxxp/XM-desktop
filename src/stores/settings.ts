@@ -1,4 +1,4 @@
-import { reactive, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { isTauri } from '../lib/api'
 import { api } from '../lib/api'
 import { QUALITY_NAMES, SOURCES } from '../lib/types'
@@ -8,6 +8,10 @@ import { installLiquidGlassFilter } from '../lib/liquidGlass'
 import { BACK_MODES, buildPalette, COLOR_SCHEMES, DEFAULT_COLORS, hexToHsv, hsva, css } from '../lib/palette'
 import type { BackMode, ColorScheme } from '../lib/palette'
 import { setWindowBackdrop, toCssUrl } from '../lib/backdrop'
+
+/** 取色器里的临时预览色（null = 用列表里选中的那个）。
+ *  只影响配色，绝不写进 settings —— 只有点了「确定」才真正加进主题色列表。 */
+export const colorPreview = ref<string | null>(null)
 
 export const SETTINGS_SCHEMA_VERSION = 5
 
@@ -260,7 +264,7 @@ export function applyPalette() {
   const root = document.documentElement
   const dark = isDarkTheme()
   root.dataset.theme = dark ? 'dark' : 'light'
-  const seed = settings.themeColors[settings.themeColorIdx] || DEFAULT_COLORS[0]
+  const seed = colorPreview.value || settings.themeColors[settings.themeColorIdx] || DEFAULT_COLORS[0]
   const translucent = settings.background === 'mica' || settings.background === 'blur' || settings.background === 'image'
   const vars = buildPalette({ dark, seed, scheme: settings.colorScheme, translucent })
   for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
@@ -300,6 +304,7 @@ watch(
       settings.theme,
       settings.themeColorIdx,
       settings.themeColors.join(','),
+      colorPreview.value,
       settings.colorScheme,
       settings.background,
       settings.backgroundImage,

@@ -63,6 +63,19 @@ export function hsva(h: number, s: number, v: number, a = 1): RGBA {
   ]
 }
 
+/** #rgb / #rrggbb / #aarrggbb → [r,g,b,a]（0–255 / 0–1）。取色器给的颜色要原样用，不能再经 HSV 往返。 */
+export function hexToRgba(hex: string): RGBA {
+  let m = hex.trim().replace(/^#/, '')
+  let a = 1
+  if (m.length === 8) {
+    // Qt 的 HexArgb：#aarrggbb，前两位是 alpha
+    a = (parseInt(m.slice(0, 2), 16) || 0) / 255
+    m = m.slice(2)
+  }
+  if (m.length === 3) m = m.split('').map(c => c + c).join('')
+  return [parseInt(m.slice(0, 2), 16) || 0, parseInt(m.slice(2, 4), 16) || 0, parseInt(m.slice(4, 6), 16) || 0, clamp(a)]
+}
+
 /** #rgb / #rrggbb / #aarrggbb → HSV（与 Qt 的 hsvHue / hsvSaturation 对齐） */
 export function hexToHsv(hex: string): { h: number; s: number; v: number } {
   let m = hex.trim().replace(/^#/, '')
@@ -367,6 +380,12 @@ export interface PaletteOptions {
 export function buildPalette({ dark, seed, scheme, translucent }: PaletteOptions): Record<string, string> {
   const { h, s } = hexToHsv(seed)
   const q = queTheme(dark, h, s, scheme)
+  // 用户选了什么颜色，强调色就必须是什么颜色。
+  // 各方案原本会按自己的规则重算 themeColor：默认浅色把明度固定成 1（选深红显示成亮红）、
+  // 默认深色把饱和度压到 0.63 倍且明度拉到 0.96、Fluent 干脆丢掉饱和度只用色相
+  // —— 结果就是「色块是这个色，点上去整窗是另一个色」。这里把强调色钉回 seed 本身，
+  // 其余色阶（背景/面板/边框/悬停）仍按方案走，色相一致所以不会割裂。
+  q.themeColor = hexToRgba(seed)
   const shell = translucent ? q.secondaryBlurColor : q.secondaryColor
   const panel = translucent ? q.primaryBlurColor : q.primaryColor
   const opaquePanel = q.primaryColor
