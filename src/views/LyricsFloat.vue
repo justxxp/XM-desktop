@@ -175,11 +175,11 @@ async function reportGeom() {
 onMounted(async () => {
   document.documentElement.style.background = 'transparent'
   document.body.style.background = 'transparent'
-  // 兜底清一次窗口材质：旧版本会把「应用背景=模糊窗口」的 Acrylic 设到本窗口
-  // 自己身上（根因见 lib/backdrop.ts 里 win.label 那段注释），那层 DWM 材质铺满
-  // 整窗就是用户说的「桌面歌词后面一个大框」。光靠改 backdrop.ts 只防新增，
-  // 已经设上的得在这里主动撤掉。
-  void win.setEffects({ effects: [] }).catch(() => {})
+  // 注意：这里**不要**再调 win.setEffects(...)。Windows 上给 transparent + 无边框
+  // 窗口设置/清除 DWM 材质会把合成层整个撤掉，窗口变成「全透明但 is_visible() 仍为真」——
+  // 表现就是打开时闪一下然后就没了，且之后再也点不出来（句柄还在，show 也不会报错）。
+  // 「桌面歌词后面一个大框」的根因已经在 lib/backdrop.ts 修掉（只对 main 窗口生效），
+  // 旧窗口的材质本身不持久，重建即消失，不需要主动清。
   offs.push(
     await listen<DlSong>('dl-song', e => {
       const p = e.payload
@@ -224,12 +224,15 @@ onMounted(async () => {
       void reportGeom()
     }),
   )
-  // 恢复上次的锁定态
+  // 锁定态**不跨开窗恢复**。上次锁过的话，这次窗口一建出来就是整窗透明 + 鼠标穿透，
+  // 没在播放时整窗几乎空白 —— 用户看到的就是「打开时闪一下，然后什么都没有」，
+  // 而且窗口其实还在（is_visible 为真），再点打开直接 return，等于彻底打不开。
+  // 所以开窗一律从未锁定开始，顺手把 store 里残留的 locked 清掉。
   try {
     const saved = await api.storeGet<Remember>('lyricsWindow')
     if (saved) {
-      remembered = saved
-      if (saved.locked) await applyLock(true, false)
+      remembered = { ...saved, locked: false }
+      if (saved.locked) void api.lyricsRemember(remembered).catch(() => {})
     }
   } catch {
     /* 没有记忆就按默认 */
@@ -463,9 +466,12 @@ async function close() {
   flex: none;
   display: flex;
   align-items: center;
+  /* 绝不换行：窗口被拖到最窄时宁可让右侧 ✕ 贴边，也不能把工具组拆成一列一列 */
+  flex-wrap: nowrap;
   gap: 1px;
   padding-bottom: 6px;
   margin: 0 -2px;
+  overflow: hidden;
 }
 .sp {
   flex: 1;

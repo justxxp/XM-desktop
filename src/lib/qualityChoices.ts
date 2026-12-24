@@ -29,68 +29,50 @@ export function qualityChoices(info: MusicInfo | null | undefined): QualityChoic
   return QUALITY_RANK.filter(q => set.has(q)).map(q => ({ q, size: sizes.get(q) ?? null }))
 }
 
-/* ---------- 对外只显示五档：母带 / Hi-Res / 无损 / 高音质 / 标准 ----------
- * 内部认得的档位比这多（atmos、wav、ape、192k…），但徽标和菜单只给这五档，
- * 其余就近吸附。理由：真实档位太细，用户不需要在胶囊上分辨 hires 和 24bit。 */
+/* ---------- 不合并：界面按真实档位列 ----------
+ * 曾经把内部档位吸附成「母带 / Hi-Res / 无损 / 高音质 / 标准」五档，但合并之后
+ * 下载起点会被顶到族里最高那档（要 Hi-Res 实际先试全景声 Plus），最后落盘的不一定是
+ * 用户点的那一档。现在一律按真实档位：母带 / 全景声 Plus / 全景声 / Hi-Res / 24bit /
+ * WAV / APE / 无损 / 320K / 192K / 128K，徽标也只显示探测到的真实档位。 */
+
+/** 真实档位的短名（胶囊徽标、菜单、设置页共用一套，避免三处各写一份） */
+export const QUALITY_LABEL: Record<string, string> = {
+  master: '母带',
+  atmos_plus: '全景声+',
+  atmos: '全景声',
+  hires: 'Hi-Res',
+  flac24bit: '24bit',
+  wav: 'WAV',
+  ape: 'APE',
+  flac: '无损',
+  '320k': '320K',
+  '192k': '192K',
+  '128k': '128K',
+}
 
 export interface QualityTier {
-  /** 代表档：请求就发它，后端自己往下退（Hi-Res 会先试 hires 再试 flac24bit） */
+  /** 就是这一档本身：请求什么就发什么，不再上探到族内最高档 */
   q: Quality
   label: string
-  /** 这一档族里元数据给的真实大小（第一个有值的），没有就是 null */
+  /** 元数据/音源给的真实大小，没有就是 null */
   size: string | null
 }
 
-const TIER_MEMBERS: { q: Quality; label: string; members: Quality[] }[] = [
-  { q: 'master', label: '母带', members: ['master'] },
-  { q: 'hires', label: 'Hi-Res', members: ['hires', 'flac24bit', 'atmos_plus', 'atmos'] },
-  { q: 'flac', label: '无损', members: ['flac', 'wav', 'ape'] },
-  { q: '320k', label: '高音质', members: ['320k'] },
-  { q: '128k', label: '标准', members: ['128k'] },
-]
-
-/** 设置页/菜单能选的那五档（高到低） */
-export const TIER_OPTIONS = TIER_MEMBERS.map(t => ({ q: t.q, label: t.label }))
-
-/** 任意档位 → 它属于五档里的哪一档（192k/64k/ogg 这些都归「标准」）。 */
-export function tierOf(q: string | null | undefined): Quality | null {
-  if (!q) return null
-  for (const t of TIER_MEMBERS) {
-    if ((t.members as string[]).includes(q)) return t.q
-  }
-  // 320K 以下一律算「标准」（用户口径：之下的全部按 128 处理）
-  if (q === '256k' || q === '192k' || q === 'ogg' || q === '64k') return '128k'
-  return '128k'
-}
-
-/** 五档的显示名（母带 / Hi-Res / 无损 / 高音质 / 标准）。 */
+/** 任意档位 → 它自己的显示名（不再吸附到五档）。 */
 export function tierLabel(q: string | null | undefined): string {
-  const t = TIER_MEMBERS.find(x => x.q === tierOf(q))
-  return t?.label ?? ''
+  if (!q) return ''
+  return QUALITY_LABEL[q] ?? q.toUpperCase()
 }
 
-/**
- * 菜单要列的档位：这首歌（或这个音源）真的有的那几档，按高到低排。
- * 成员里只要有任意一个存在，这一档就出现；大小取第一个有值的成员。
- */
-export function qualityTiers(info: MusicInfo | null | undefined): QualityTier[] {
-  const track = trackQualities(info?.meta)
-  const caps = info?.source ? sourceQualityCaps(info.source) : []
-  const have = new Set<string>([...track.map(t => t.q as string), ...(caps as string[])])
-  const sizeOf = new Map(track.map(t => [t.q as string, t.size]))
-  const out: QualityTier[] = []
-  for (const t of TIER_MEMBERS) {
-    const present = t.members.filter(m => have.has(m as string))
-    if (!present.length) continue
-    let size: string | null = null
-    for (const m of present) {
-      const s = sizeOf.get(m as string)
-      if (s) {
-        size = s
-        break
-      }
-    }
-    out.push({ q: t.q, label: t.label, size })
-  }
-  return out
+/** 兼容旧调用点：现在就是「原样返回真实档位」，不再归到某一档族。 */
+export function tierOf(q: string | null | undefined): Quality | null {
+  return q ? (q as Quality) : null
 }
+
+/** 菜单要列的档位：这首歌（或这个音源）真有的那些，按高到低，每档带真实大小。 */
+export function qualityTiers(info: MusicInfo | null | undefined): QualityTier[] {
+  return qualityChoices(info).map(({ q, size }) => ({ q, label: tierLabel(q), size }))
+}
+
+/** 设置页「下载默认音质」能选的就是全部真实档位（高到低）。 */
+export const TIER_OPTIONS = QUALITY_RANK.map(q => ({ q, label: tierLabel(q) }))

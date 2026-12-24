@@ -1,7 +1,7 @@
 import type { Router } from 'vue-router'
 import { QUALITY_NAMES } from '../lib/types'
 import type { MusicInfo, Quality } from '../lib/types'
-import { qualityTiers, tierLabel, tierOf } from '../lib/qualityChoices'
+import { qualityTiers, tierLabel } from '../lib/qualityChoices'
 import { addToList, createPlaylist, isLiked, library, removeFromList, toggleLike } from './library'
 import { addToQueue, playNext, playSong } from './player'
 import { addDownloads } from './download'
@@ -62,7 +62,8 @@ export function songMenu(
   // 不是设置里的偏好。菜单对象不是当前播放曲时，回落到「默认下载音质」。
   const liveQ = one && current.value?.id === one.id ? player.quality : null
   const headLabel = liveQ ? `当前音质（${tierLabel(liveQ)}）` : `下载音质（${downloadQualityLabel()}）`
-  const headQ: Quality = (liveQ ? tierOf(liveQ) : null) ?? downloadQualityValue()
+  // 不合并：当前在放哪一档就下哪一档，没在放就用设置里的默认档位，一路上探都不做
+  const headQ: Quality = (liveQ as Quality | null) ?? downloadQualityValue()
   items.push({
     label: songs.length > 1 ? `下载 ${songs.length} 首` : '下载',
     children: [

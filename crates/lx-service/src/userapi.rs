@@ -166,15 +166,6 @@ pub(crate) fn qualities_for(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -
     pick_qualities(info, want, caps)
 }
 
-/// 合并档 → 族内最高档位（下载起点）
-pub const FAMILY_HEAD: [(&str, &str); 5] = [
-    ("master", "master"),
-    ("hires", "atmos_plus"),
-    ("flac", "wav"),
-    ("320k", "320k"),
-    ("128k", "192k"),
-];
-
 /// 从 want 这一档开始，把该源支持的所有更低档全列出来。
 /// 下载用：脚本常「说给了母带、其实给个 ogg」，得一档一档往下验，直到名副其实的那一档。
 pub fn qualities_down(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -> Vec<String> {
@@ -184,14 +175,13 @@ pub fn qualities_down(rt: &UserApiRuntime, info: &MusicInfo, want: &str) -> Vec<
     // 以前这里只认具体档位，best 落进 unwrap_or(QUALITY_DEFAULT_RANK=wav)，
     // 于是批量下载永远从「无损」起，母带 / Hi-Res 全被跳过 —— 手动选母带却没事，
     // 因为那条路传的是具体的 "master"。
-    // 「一档」不等于「一个档位」：UI 上 Hi-Res 这一档把全景声 / 全景声 Plus 一起合进来了，
-    // 无损这一档也含 wav / ape。所以要 Hi-Res 时得从族里最高那个（atmos_plus）开始试，
-    // 否则真放在 atmos_plus 上的那份 68 MB 链接永远拿不到，只能一路掉到 flac。
-    let head = FAMILY_HEAD.iter().find(|(f, _)| *f == want).map(|(_, h)| *h).unwrap_or(want);
+    // 不合并档位：要哪一档就从哪一档起，不再上探到「族内最高」。
+    // （合并成五档时选 Hi-Res 会先试 atmos_plus、选无损会先试 wav，用户点的那一档
+    //  往往拿不到，最后落盘的也不是他要的。现在 UI 与菜单都是真实档位，这里就一一对应。）
     let start = if want == "best" {
         0
     } else {
-        QUALITY_ORDER.iter().position(|q| *q == head).unwrap_or(QUALITY_DEFAULT_RANK)
+        QUALITY_ORDER.iter().position(|q| *q == want).unwrap_or(QUALITY_DEFAULT_RANK)
     };
     let mut out: Vec<String> = QUALITY_ORDER[start..].iter().filter(|q| supported(q)).map(|q| q.to_string()).collect();
     if out.is_empty() && !caps.is_empty() {

@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { fmtTime } from '../lib/format'
-import { qualityChoices, qualityTiers, tierLabel, tierOf } from '../lib/qualityChoices'
+import { qualityTiers, tierLabel } from '../lib/qualityChoices'
 import { QUALITY_NAMES, SOURCE_NAMES } from '../lib/types'
 import type { Quality } from '../lib/types'
 import { isLiked, toggleLike } from '../stores/library'
@@ -129,7 +129,8 @@ function pickQuality(e: MouseEvent) {
   if (!one) return
   // 元数据带的 ∪ 音源声明支持的：元数据缺档（QQ 常缺母带）时菜单里也要能选，size 留空。
   const list = qualityTiers(one)
-  const now = tierOf(player.quality)
+  // 不合并档位：菜单里高亮的就是这一档本身
+  const now = player.quality
   openMenu(
     e,
     list.map(({ q, label, size }) => ({

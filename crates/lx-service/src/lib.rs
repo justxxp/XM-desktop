@@ -1295,8 +1295,10 @@ impl Service {
             let existing = dl.dir().join(format!("{stem}.{ext}"));
             if std::fs::metadata(&existing).map(|m| m.len() > 1024).unwrap_or(false) {
                 let want = real_quality.as_deref().unwrap_or(quality);
+                // 不合并档位后，「同一档」就是档位名完全相同：
+                // hires 与 flac24bit、flac 与 wav 都算不同档，各自另存，不再互相顶掉。
                 let same = crate::tag::detect_quality(&existing)
-                    .map(|have| tier_of(&have) == tier_of(want))
+                    .map(|have| have == want)
                     .unwrap_or(true);
                 if same {
                     dl.succeed(id, &existing, &ext, real_quality.clone());

@@ -168,6 +168,83 @@
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
+/* 玻璃模式下胶囊里的弱色自找补：ultra 档底只有 10–13% 不透明度，压在封面/壁纸的花纹上，
+   音质徽标、平台徽标、音量图标、进度数字、专辑名几乎看不见。
+   只改胶囊作用域内的次级/三级文字色 + 徽标底，全局与设置页一律不动。 */
+:root[data-pill-liquid='standard'] .pill,
+:root[data-pill-liquid='ultra'] .pill {
+  --text-2: #3f454d;
+  --text-3: #5b626b;
+}
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill {
+  --text-2: #d7dbe2;
+  --text-3: #aab0ba;
+}
+/* 徽标：玻璃上 7% 前景色等于没有底，这里换成实一层淡底 + 一圈细亮边 */
+:root[data-pill-liquid='standard'] .pill .badge,
+:root[data-pill-liquid='ultra'] .pill .badge,
+:root[data-pill-liquid='standard'] .pill .via,
+:root[data-pill-liquid='ultra'] .pill .via {
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+  color: #2b3036;
+}
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .badge,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .badge,
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .via,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .via {
+  background: rgba(28, 30, 36, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color: #e7ebf1;
+}
+:root[data-pill-liquid='standard'] .pill .badge:hover,
+:root[data-pill-liquid='ultra'] .pill .badge:hover,
+:root[data-pill-liquid='standard'] .pill .via:hover,
+:root[data-pill-liquid='ultra'] .pill .via:hover {
+  background: rgba(255, 255, 255, 0.8);
+  color: #16191d;
+}
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .badge:hover,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .badge:hover,
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .via:hover,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .via:hover {
+  background: rgba(38, 41, 49, 0.72);
+  color: #ffffff;
+}
+/* 音质徽标（图标 + 短标签）：平时完全透明，玻璃上会跟背景糊在一起，给一层极淡底 */
+:root[data-pill-liquid='standard'] .pill .qbadge,
+:root[data-pill-liquid='ultra'] .pill .qbadge {
+  background: rgba(255, 255, 255, 0.34);
+  color: #2b3036;
+}
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .qbadge,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .qbadge {
+  background: rgba(28, 30, 36, 0.34);
+  color: #e7ebf1;
+}
+/* 图标 / 进度数字 / 专辑名：玻璃薄的时候统一压一层浅阴影，别让花纹穿字 */
+:root[data-pill-liquid='standard'] .pill .ic,
+:root[data-pill-liquid='ultra'] .pill .ic,
+:root[data-pill-liquid='standard'] .pill .ptime,
+:root[data-pill-liquid='ultra'] .pill .ptime,
+:root[data-pill-liquid='standard'] .pill .badge,
+:root[data-pill-liquid='ultra'] .pill .badge,
+:root[data-pill-liquid='standard'] .pill .qbadge,
+:root[data-pill-liquid='ultra'] .pill .qbadge {
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.55);
+}
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .ic,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .ic,
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .ptime,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .ptime,
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .badge,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .badge,
+:root[data-pill-liquid='standard'][data-theme='dark'] .pill .qbadge,
+:root[data-pill-liquid='ultra'][data-theme='dark'] .pill .qbadge {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
 * {
   box-sizing: border-box;
 }

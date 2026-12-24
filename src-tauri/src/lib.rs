@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::http::{header, Response, StatusCode};
-use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
@@ -31,11 +31,13 @@ struct TrayStore {
     lists: std::sync::Mutex<Vec<(String, String)>>,
     /// 桌面歌词是否已锁定（托盘菜单文字要在「锁定/解锁」之间切）
     dl_locked: std::sync::atomic::AtomicBool,
+    /// 桌面歌词窗口是否开着（托盘菜单文字要在「打开/关闭」之间切）
+    dl_open: std::sync::atomic::AtomicBool,
 }
 
 impl Default for TrayStore {
     fn default() -> Self {
-        Self { lists: Default::default(), dl_locked: Default::default() }
+        Self { lists: Default::default(), dl_locked: Default::default(), dl_open: Default::default() }
     }
 }
 
@@ -80,26 +82,24 @@ fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Resul
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
 
-    // 桌面歌词：单独一档，和「播放列表」用分割线隔开（上一轮遗留的诉求）
+    // 桌面歌词：单独一档，和「播放列表」用分割线隔开。
+    // 里面只要两项：第一项是勾选项（开着就打勾），第二项前面按锁定状态挂一把锁，
+    // 窗口关掉时那把锁就没有了（这一项同时变灰，点了也没意义）。
     {
         use tauri::Manager as _;
-        let locked = app.state::<TrayStore>().dl_locked.load(Ordering::Relaxed);
-        let dl_open = MenuItem::with_id(app, "dl:open", "打开桌面歌词", true, None::<&str>)?;
-        let dl_close = MenuItem::with_id(app, "dl:close", "关闭桌面歌词", true, None::<&str>)?;
-        let dl_lock = MenuItem::with_id(
-            app,
-            "dl:lock",
-            if locked { "解锁桌面歌词" } else { "锁定桌面歌词" },
-            true,
-            None::<&str>,
-        )?;
-        let dl_sep = PredefinedMenuItem::separator(app)?;
-        let dl_menu = Submenu::with_items(
-            app,
-            "桌面歌词",
-            true,
-            &[&dl_open, &dl_close, &dl_sep, &dl_lock],
-        )?;
+        let st = app.state::<TrayStore>();
+        let locked = st.dl_locked.load(Ordering::Relaxed);
+        let shown = st.dl_open.load(Ordering::Relaxed);
+        let dl_toggle = CheckMenuItem::with_id(app, "dl:toggle", "打开桌面歌词", true, shown, None::<&str>)?;
+        let lock_text = if !shown {
+            "锁定桌面歌词".to_string()
+        } else if locked {
+            format!("\u{1F512} 解锁桌面歌词")
+        } else {
+            format!("\u{1F513} 锁定桌面歌词")
+        };
+        let dl_lock = MenuItem::with_id(app, "dl:lock", lock_text, shown, None::<&str>)?;
+        let dl_menu = Submenu::with_items(app, "桌面歌词", true, &[&dl_toggle, &dl_lock])?;
         return Menu::with_items(
             app,
             &[&open_item, &sep, &play, &next, &prev, &sep3, &dl_menu, &playlists, &sep2, &quit],
@@ -447,8 +447,19 @@ async fn open_lyrics_window(
     geom: Option<serde_json::Value>,
 ) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("lyrics") {
-        let _ = w.show();
-        return Ok(());
+        // 已存在就直接亮出来。之前只 show()，窗口刚好在被销毁（用户点过 ✕）时
+        // show 会失败但错误被吞掉 —— 表现就是「点打开没反应、桌面歌词再也打不开」。
+        let _ = w.unminimize();
+        if w.show().is_ok() && w.is_visible().unwrap_or(false) {
+            mark_dl_open(&app, true);
+            return Ok(());
+        }
+        // 还在销毁流程里：等它彻底关掉再往下重建
+        let _ = w.close();
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        if app.get_webview_window("lyrics").is_some() {
+            return Err("桌面歌词窗口正在关闭，稍后再点一次".to_string());
+        }
     }
     // 位置/尺寸优先用主窗口传来的记忆值（前端 store 读写已验证可靠；
     // Rust 侧 store 写入会被静默丢弃，之前的位置记忆失效就是它）
@@ -491,7 +502,9 @@ async fn open_lyrics_window(
     .skip_taskbar(true)
     // 自由缩放：拖边缘调大小（与锁定穿透互斥；拖主体走 startDragging）
     .resizable(true)
-    .min_inner_size(400.0, 96.0)
+    // 最小宽度要放得下工具行那一整排（字号/字重/颜色/对齐/行距/透明度/译罗 + 锁 + ✕），
+    // 400 时会被挤成「一列一列」的换行布局
+    .min_inner_size(620.0, 96.0)
     // 高度上限放宽：多行显示随高度自适应（6 行大字号也放得下）
     .max_inner_size(1100.0, 520.0)
     .shadow(false)
@@ -507,6 +520,18 @@ async fn open_lyrics_window(
     // 显式亮出来：builder 默认可见，但窗口一建出来就被别的逻辑 hide 过的话，
     // 这里补一次，别让「建好了却看不见」再出现。
     let _ = win.show();
+    // 建完再补一次：WebView2 首帧慢的时候，前面那次 show 有可能落在窗口还没准备好之前，
+    // 用户看到的就是「闪一下就没了」。400ms 后再确认一遍可见。
+    {
+        let w = win.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            if !w.is_visible().unwrap_or(true) {
+                let _ = w.show();
+            }
+        });
+    }
+    mark_dl_open(&app, true);
     Ok(())
 }
 
@@ -546,7 +571,18 @@ fn lyrics_window_close(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("lyrics") {
         w.close().map_err(|e| e.to_string())?;
     }
+    mark_dl_open(&app, false);
     Ok(())
+}
+
+/// 记住桌面歌词的开/关状态，顺带把托盘菜单文字刷成对应的那一项。
+fn mark_dl_open(app: &tauri::AppHandle, open: bool) {
+    use tauri::Manager as _;
+    app.state::<TrayStore>().dl_open.store(open, Ordering::Relaxed);
+    // 锁定是临时态：每次开或关都回到未锁定，否则托盘那句「解锁桌面歌词」会一直挂着，
+    // 下次开窗也直接是穿透态（看到的就是「闪一下什么都没有」）
+    app.state::<TrayStore>().dl_locked.store(false, Ordering::Relaxed);
+    refresh_tray_menu(app);
 }
 
 /// 锁定/解锁点击穿透：锁定后鼠标事件直接穿到下层窗口，歌词不被误点。
@@ -868,21 +904,26 @@ pub fn run() {
                     "prev" => {
                         let _ = app.emit("tray", "prev");
                     }
-                    // 桌面歌词：开/关/锁定都直接落到窗口上，不绕前端，托盘能用就行
-                    "dl:open" => {
-                        let h = app.clone();
-                        let svc = app.state::<Arc<Service>>().inner().clone();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(e) = open_lyrics_window(h.clone(), svc, None).await {
-                                eprintln!("tray lyrics open: {e}");
-                            }
-                            refresh_tray_menu(&h);
-                        });
-                    }
-                    "dl:close" => {
-                        let _ = lyrics_window_close(app.clone());
-                        app.state::<TrayStore>().dl_locked.store(false, Ordering::Relaxed);
-                        refresh_tray_menu(app);
+                    // 桌面歌词：一个「打开/关闭」开关项 + 一个「锁定/解锁」开关项
+                    "dl:toggle" => {
+                        use tauri::Manager as _;
+                        let shown = app.state::<TrayStore>().dl_open.load(Ordering::Relaxed);
+                        if shown {
+                            let _ = lyrics_window_close(app.clone());
+                            let st = app.state::<TrayStore>();
+                            st.dl_open.store(false, Ordering::Relaxed);
+                            st.dl_locked.store(false, Ordering::Relaxed);
+                            refresh_tray_menu(app);
+                        } else {
+                            let h = app.clone();
+                            let svc = app.state::<Arc<Service>>().inner().clone();
+                            tauri::async_runtime::spawn(async move {
+                                if let Err(e) = open_lyrics_window(h.clone(), svc, None).await {
+                                    eprintln!("tray lyrics open: {e}");
+                                }
+                                refresh_tray_menu(&h);
+                            });
+                        }
                     }
                     "dl:lock" => {
                         let next = {
