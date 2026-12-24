@@ -29,12 +29,25 @@ struct TrayEntry {
 /// 托盘「播放列表」子菜单的数据源：前端把歌单清单推过来，菜单据此重建。
 struct TrayStore {
     lists: std::sync::Mutex<Vec<(String, String)>>,
+    /// 桌面歌词是否已锁定（托盘菜单文字要在「锁定/解锁」之间切）
+    dl_locked: std::sync::atomic::AtomicBool,
 }
 
 impl Default for TrayStore {
     fn default() -> Self {
-        Self { lists: Default::default() }
+        Self { lists: Default::default(), dl_locked: Default::default() }
     }
+}
+
+/// 桌面歌词锁定后的「局部穿透」状态。
+/// 系统只支持整窗穿透，所以自己轮询光标：落在可交互矩形里才恢复点击，其余保持穿透。
+#[derive(Default)]
+struct LyricsHit {
+    locked: std::sync::atomic::AtomicBool,
+    /// 可交互矩形（逻辑像素，相对窗口左上角，顺序 x/y/w/h），由前端上报
+    rects: std::sync::Mutex<Vec<[f64; 4]>>,
+    /// 窗口在屏幕上的物理位置与尺寸 + 缩放比，前端 onMoved/onResized 时上报
+    geom: std::sync::Mutex<Option<(i32, i32, i32, i32, f64)>>,
 }
 
 impl TrayStore {
@@ -66,7 +79,32 @@ fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Resul
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    Menu::with_items(app, &[&open_item, &sep, &play, &next, &prev, &sep3, &playlists, &sep2, &quit])
+
+    // 桌面歌词：单独一档，和「播放列表」用分割线隔开（上一轮遗留的诉求）
+    {
+        use tauri::Manager as _;
+        let locked = app.state::<TrayStore>().dl_locked.load(Ordering::Relaxed);
+        let dl_open = MenuItem::with_id(app, "dl:open", "打开桌面歌词", true, None::<&str>)?;
+        let dl_close = MenuItem::with_id(app, "dl:close", "关闭桌面歌词", true, None::<&str>)?;
+        let dl_lock = MenuItem::with_id(
+            app,
+            "dl:lock",
+            if locked { "解锁桌面歌词" } else { "锁定桌面歌词" },
+            true,
+            None::<&str>,
+        )?;
+        let dl_sep = PredefinedMenuItem::separator(app)?;
+        let dl_menu = Submenu::with_items(
+            app,
+            "桌面歌词",
+            true,
+            &[&dl_open, &dl_close, &dl_sep, &dl_lock],
+        )?;
+        return Menu::with_items(
+            app,
+            &[&open_item, &sep, &play, &next, &prev, &sep3, &dl_menu, &playlists, &sep2, &quit],
+        );
+    }
 }
 
 fn refresh_tray_menu(app: &tauri::AppHandle) {
@@ -453,7 +491,7 @@ async fn open_lyrics_window(
     .skip_taskbar(true)
     // 自由缩放：拖边缘调大小（与锁定穿透互斥；拖主体走 startDragging）
     .resizable(true)
-    .min_inner_size(400.0, 80.0)
+    .min_inner_size(400.0, 96.0)
     // 高度上限放宽：多行显示随高度自适应（6 行大字号也放得下）
     .max_inner_size(1100.0, 520.0)
     .shadow(false)
@@ -517,8 +555,86 @@ fn lyrics_window_lock(app: tauri::AppHandle, lock: bool) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("lyrics") {
         w.set_ignore_cursor_events(lock).map_err(|e| e.to_string())?;
     }
+    // 托盘那一项的文字要跟着在「锁定/解锁」之间切
+    {
+        use tauri::Manager as _;
+        app.state::<TrayStore>().dl_locked.store(lock, Ordering::Relaxed);
+        app.state::<LyricsHit>().locked.store(lock, Ordering::Relaxed);
+    }
+    refresh_tray_menu(&app);
     Ok(())
 }
+
+/// 前端上报「锁定态下还能点的区域」（逻辑像素，相对窗口左上角）。
+#[tauri::command]
+fn lyrics_hit_rects(app: tauri::AppHandle, rects: Vec<[f64; 4]>) {
+    use tauri::Manager as _;
+    if let Ok(mut r) = app.state::<LyricsHit>().rects.lock() {
+        *r = rects;
+    }
+}
+
+/// 前端上报窗口在屏幕上的物理位置/尺寸与缩放比（移动、缩放时推一次）。
+#[tauri::command]
+fn lyrics_window_geom(app: tauri::AppHandle, x: i32, y: i32, w: i32, h: i32, scale: f64) {
+    use tauri::Manager as _;
+    if let Ok(mut g) = app.state::<LyricsHit>().geom.lock() {
+        *g = Some((x, y, w, h, if scale > 0.1 { scale } else { 1.0 }));
+    }
+}
+
+/// 每 60ms 看一次光标：锁定状态下只有落在上报的矩形里才允许点击，别处全部穿透。
+#[cfg(target_os = "windows")]
+fn start_lyrics_hit_test(app: tauri::AppHandle) {
+    use tauri::Manager as _;
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    std::thread::spawn(move || {
+        let mut captured = false; // 当前是不是「允许点击」状态
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            if app.get_webview_window("lyrics").is_none() {
+                captured = false;
+                continue;
+            }
+            let hit = app.state::<LyricsHit>();
+            if !hit.locked.load(Ordering::Relaxed) {
+                if captured {
+                    if let Some(w) = app.get_webview_window("lyrics") {
+                        let _ = w.set_ignore_cursor_events(false);
+                    }
+                    captured = false;
+                }
+                continue;
+            }
+            let geom = *hit.geom.lock().unwrap();
+            let rects = hit.rects.lock().map(|r| r.clone()).unwrap_or_default();
+            let Some((wx, wy, ww, wh, scale)) = geom else { continue };
+            let mut pt = POINT { x: 0, y: 0 };
+            // SAFETY: GetCursorPos 只写我们给的结构体
+            if unsafe { GetCursorPos(&mut pt) } == 0 {
+                continue;
+            }
+            let (px, py) = (pt.x as f64, pt.y as f64);
+            let in_win =
+                px >= wx as f64 && px < (wx + ww) as f64 && py >= wy as f64 && py < (wy + wh) as f64;
+            let over = in_win && {
+                let rx = (px - wx as f64) / scale;
+                let ry = (py - wy as f64) / scale;
+                rects.iter().any(|r| rx >= r[0] && rx <= r[0] + r[2] && ry >= r[1] && ry <= r[1] + r[3])
+            };
+            if over != captured {
+                if let Some(w) = app.get_webview_window("lyrics") {
+                    let _ = w.set_ignore_cursor_events(!over);
+                }
+                captured = over;
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn start_lyrics_hit_test(_app: tauri::AppHandle) {}
 
 /// 拖动结束后的位置记忆（歌词窗口在 onMoved 里调用）。
 #[tauri::command]
@@ -534,13 +650,16 @@ fn lyrics_window_save_pos(app: tauri::AppHandle, svc: tauri::State<'_, Arc<Servi
     Ok(())
 }
 
-/// 样式变化时同步窗口宽度（高度留给用户自由拖拽，行数随高度自适应）。
+/// 样式变化时同步窗口尺寸。`height` 不传就保持当前高度（用户自己拖过的大小）。
+/// 行数/字号变了由前端算好高度传进来——胶囊 + 歌词区一共这么高，不多留空白。
 #[tauri::command]
-fn lyrics_window_resize(app: tauri::AppHandle, width: f64) -> Result<(), String> {
+fn lyrics_window_resize(app: tauri::AppHandle, width: f64, height: Option<f64>) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("lyrics") {
         let scale = w.scale_factor().unwrap_or(1.0);
-        let h = w.inner_size().map(|s| s.height as f64 / scale).unwrap_or(130.0);
-        let _ = w.set_size(tauri::LogicalSize::new(width.max(400.0).min(1100.0), h.max(80.0)));
+        let h = height
+            .unwrap_or_else(|| w.inner_size().map(|s| s.height as f64 / scale).unwrap_or(130.0))
+            .clamp(80.0, 520.0);
+        let _ = w.set_size(tauri::LogicalSize::new(width.max(400.0).min(1100.0), h));
     }
     Ok(())
 }
@@ -689,6 +808,9 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { svc.restore().await });
 
             app.manage(TrayStore::default());
+            app.manage(LyricsHit::default());
+            // 桌面歌词锁定后要「只有那一小块能点、其余穿透」，系统做不到局部，这里自己轮询
+            start_lyrics_hit_test(app.handle().clone());
             // 冷启动兜底：主窗口是 visible:false，正常由前端等首帧配色落定再 show
             // （避免「白一下 → 变深色」连闪）。但那个 show 挂在 loadSettings/loadLibrary
             // 之后，一旦后端初始化慢或者某个 promise 不落地，窗口就永远隐身 —— 表现就是
@@ -746,6 +868,34 @@ pub fn run() {
                     "prev" => {
                         let _ = app.emit("tray", "prev");
                     }
+                    // 桌面歌词：开/关/锁定都直接落到窗口上，不绕前端，托盘能用就行
+                    "dl:open" => {
+                        let h = app.clone();
+                        let svc = app.state::<Arc<Service>>().inner().clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = open_lyrics_window(h.clone(), svc, None).await {
+                                eprintln!("tray lyrics open: {e}");
+                            }
+                            refresh_tray_menu(&h);
+                        });
+                    }
+                    "dl:close" => {
+                        let _ = lyrics_window_close(app.clone());
+                        app.state::<TrayStore>().dl_locked.store(false, Ordering::Relaxed);
+                        refresh_tray_menu(app);
+                    }
+                    "dl:lock" => {
+                        let next = {
+                            let st = app.state::<TrayStore>();
+                            let n = !st.dl_locked.load(Ordering::Relaxed);
+                            st.dl_locked.store(n, Ordering::Relaxed);
+                            n
+                        };
+                        let _ = lyrics_window_lock(app.clone(), next);
+                        // 窗口里的胶囊按钮状态跟着变（锁定后整条胶囊本来就不显示）
+                        let _ = app.emit("dl-lock", next);
+                        refresh_tray_menu(app);
+                    }
                     "quit" => {
                         app.state::<AppFlags>().quitting.store(true, Ordering::Relaxed);
                         app.exit(0);
@@ -801,6 +951,8 @@ pub fn run() {
             pick_folder,
             pick_image,
             lyrics_window_open,
+            lyrics_hit_rects,
+            lyrics_window_geom,
             lyrics_window_close,
             lyrics_window_lock,
             lyrics_window_save_pos,

@@ -220,11 +220,16 @@ export const api = {
   lyricsClose: () => uiCall<boolean>('lyrics_window_close'),
   lyricsLock: (lock: boolean) => uiCall<boolean>('lyrics_window_lock', { lock }),
   lyricsSavePos: () => uiCall<boolean>('lyrics_window_save_pos'),
-  lyricsResize: (width: number) => uiCall<boolean>('lyrics_window_resize', { width }),
+  lyricsResize: (width: number, height?: number) => uiCall<boolean>('lyrics_window_resize', { width, height }),
   /** 悬浮窗自己记住几何与锁定态（前端 store 读写已验证可靠） */
   lyricsRemember: (v: { x?: number; y?: number; width?: number; height?: number; locked?: boolean }) =>
     call<boolean>('storeSet', { key: 'lyricsWindow', value: v }),
   lyricsShow: (visible: boolean) => uiCall<boolean>('lyrics_window_show', { visible }),
+  /** 锁定态下还允许点击的矩形（逻辑像素，相对窗口左上角）；传空 = 整窗可点 */
+  lyricsHitRects: (rects: number[][]) => uiCall<boolean>('lyrics_hit_rects', { rects }),
+  /** 窗口在屏幕上的物理位置/尺寸 + 缩放比，供命中判定换算 */
+  lyricsGeom: (x: number, y: number, w: number, h: number, scale: number) =>
+    uiCall<boolean>('lyrics_window_geom', { x, y, w, h, scale }),
   /** Windows 任务栏缩略图按钮（上一首/播放暂停/下一首）的状态同步 */
   taskbarSync: (playing: boolean, hasTrack: boolean) =>
     uiCall<boolean>('taskbar_sync', { playing, hasTrack }),

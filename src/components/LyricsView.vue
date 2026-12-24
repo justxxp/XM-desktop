@@ -62,7 +62,12 @@ watch(
   { immediate: true },
 )
 
-const anchor = computed(() => height.value * (props.compact ? 0.28 : 0.34))
+const anchor = computed(() => {
+  // 桌面歌词不锁行数：当前行永远在可视区正中，窗口拉大上下自然多显示，
+  // 拉到最小就只剩这一行，超出部分靠容器裁掉。
+  if (props.compact) return height.value * 0.5
+  return height.value * 0.34
+})
 const baseY = computed(() => {
   const top = idx.value >= 0 ? tops.value[idx.value] ?? 0 : dotsTop.value
   return anchor.value - top

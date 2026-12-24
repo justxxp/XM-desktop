@@ -633,6 +633,9 @@ function pushDesktopSong() {
     error: song ? player.lyric.error : '',
     title: song?.name ?? '',
     singer: song?.singer ?? '',
+    // 胶囊左侧那张封面：主窗口已经把 cover 解析好了（含本地内嵌图），直接复用
+    cover: player.cover || song?.meta.picUrl || '',
+    playing: player.playing,
   }).catch(() => {})
 }
 
@@ -650,6 +653,18 @@ if (!isFloatWin) {
   void listen('dl-request', () => {
     pushDesktopSong()
     pushDesktopTime()
+  }).catch(() => {})
+  // 桌面歌词胶囊上的控件：悬浮窗没有 audio 实例，只能把动作转给主窗口执行
+  void listen<{ action: string }>('dl-ctl', e => {
+    switch (e.payload?.action) {
+      case 'prev': prev(); break
+      case 'next': next(); break
+      case 'toggle': toggle(); break
+      case 'fontUp': settings.dlFontSize = Math.min(48, settings.dlFontSize + 2); break
+      case 'fontDown': settings.dlFontSize = Math.max(14, settings.dlFontSize - 2); break
+      default: break
+    }
+    pushDesktopSong()
   }).catch(() => {})
 }
 

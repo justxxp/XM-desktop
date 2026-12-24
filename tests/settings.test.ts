@@ -16,7 +16,7 @@ describe('migrateSettings', () => {
     const out = migrateSettings({ fontSize: 30, dlDesktopLayer: true, dlMaxLines: 6, volume: 0.5 })
     expect(out.dlFontSize).toBe(30) // 旧别名 → 新键
     expect(out.dlDesktopLayer).toBeUndefined() // 下线字段被清
-    expect(out.dlMaxLines).toBeUndefined()
+    expect(out.dlMaxLines).toBeUndefined() // 行数改为跟窗口自适应，字段下线
     expect(out.volume).toBe(0.5) // 正常字段保留
     expect(out.schemaVersion).toBe(SETTINGS_SCHEMA_VERSION)
   })

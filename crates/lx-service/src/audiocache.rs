@@ -101,7 +101,9 @@ pub async fn sniff_url(url: &str) -> Option<String> {
         let resp = lx_core::http::client()
             .get(url)
             .header("Accept", "*/*")
-            .header("Range", "bytes=0-262143")
+            // 只要文件头：STREAMINFO / 首帧头都在前几 KB。以前取 256 KB 且整块读完，
+            // 大文件首包慢时会顶到 10 s 超时，播放侧就等不到真档位、只能显示声明档。
+            .header("Range", "bytes=0-16383")
             .send()
             .await
             .ok()?;

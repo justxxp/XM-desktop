@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { emit } from '@tauri-apps/api/event'
+import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { api, isWebUrl, openExternal, pickFolder } from '../lib/api'
-import { DL_COLORS } from '../lib/lyricColors'
 import type { Quality, Source } from '../lib/types'
 import { SOURCES, SOURCE_NAMES } from '../lib/types'
 import { colorPreview, downloadQualityLabel, downloadQualityValue, settings } from '../stores/settings'
@@ -44,10 +43,11 @@ import { invoke } from '@tauri-apps/api/core'
 // 分节页签：只渲染当前分节（左侧导航，参照 QueMusic 设置页）
 // ?tab=look 之类的查询参数可以直接定位到某一节（方便分享/回看）
 // 播放器歌词 / 桌面歌词各一节；播放页左侧浮窗只是同一组设置的另一个入口
-const TABS = ['source', 'play', 'lyric', 'download', 'dlyric', 'data', 'look'] as const
+const TABS = ['source', 'play', 'lyric', 'download', 'data', 'look'] as const
 type Tab = (typeof TABS)[number]
 const qTab = String(useRoute().query.tab ?? '')
-const tab = ref<Tab>((TABS as readonly string[]).includes(qTab) ? (qTab as Tab) : 'source')
+// 老链接带 ?tab=dlyric 的，并进「歌词」页
+const tab = ref<Tab>(qTab === 'dlyric' ? 'lyric' : (TABS as readonly string[]).includes(qTab) ? (qTab as Tab) : 'source')
 // 切 tab 也收掉取色预览：预览色只属于「外观」这一屏的操作过程
 watch(tab, () => (colorPreview.value = null))
 const schemeLabel = computed(() => COLOR_SCHEMES.find(x => x.value === settings.colorScheme)?.label ?? '默认')
@@ -175,12 +175,6 @@ const FNAME_SEL: Opt<'title-artist' | 'artist-title' | 'title'>[] = [
   { value: 'artist-title', label: '歌手 - 歌名' },
   { value: 'title', label: '歌名' },
 ]
-const ALIGN_SEL: Opt<'left' | 'center' | 'right'>[] = [
-  { value: 'left', label: '靠左' },
-  { value: 'center', label: '居中' },
-  { value: 'right', label: '靠右' },
-]
-const DLCOLOR_SEL = computed<Opt<string>[]>(() => DL_COLORS.map(c => ({ value: c.key, label: c.name })))
 
 function pickMenu<T extends string | number>(e: MouseEvent, cur: T, opts: Opt<T>[], set: (v: T) => void) {
   openMenu(
@@ -190,8 +184,6 @@ function pickMenu<T extends string | number>(e: MouseEvent, cur: T, opts: Opt<T>
 }
 const tierName = (q: Quality) => TIER_OPTIONS.find(t => t.q === q)?.label ?? ''
 const fnameName = computed(() => FNAME_SEL.find(o => o.value === dlFileName.value)?.label ?? '')
-const alignName = computed(() => ALIGN_SEL.find(o => o.value === settings.dlAlign)?.label ?? '居中')
-const dlColorName = computed(() => DL_COLORS.find(c => c.key === settings.dlColor)?.name ?? '')
 const dlSkipExisting = ref(true)
 
 async function loadDownload() {
@@ -259,25 +251,29 @@ async function toggleDesktopLyrics() {
   }
 }
 
-// 锁定穿透后悬浮窗收不到鼠标，解锁只能从主窗口来
-async function unlockLyrics() {
+/** 悬浮窗是否被锁（锁定 = 鼠标穿透，只剩歌名行和锁按钮能点） */
+const dlLocked = ref(false)
+
+/** 「锁定悬浮窗」开关：开=锁定穿透，关=可拖动可点 */
+function onLockToggle(e: Event) {
+  void setLyricsLock((e.target as HTMLInputElement).checked)
+}
+
+async function setLyricsLock(lock: boolean) {
+  busyLyrics.value = true
   try {
-    await api.lyricsLock(false)
-    await emit('dl-lock', false)
-    toast('已解锁，可以拖动了')
+    await api.lyricsLock(lock)
+    dlLocked.value = lock
+    await emit('dl-lock', lock)
+    toast(lock ? '已锁定：鼠标穿透，点悬浮窗右上的锁可解锁' : '已解锁，可以拖动了')
   } catch (e) {
     toast(e instanceof Error ? e.message : String(e), 'error', 4000)
+  } finally {
+    busyLyrics.value = false
   }
 }
 
 // 字号/宽度变化同步窗口宽度（高度由用户拖拽决定，行数随高度自适应）
-async function applyLyricsSize() {
-  try {
-    await api.lyricsResize(settings.dlWidth)
-  } catch {
-    /* 窗口未开时静默 */
-  }
-}
 
 
 /** 导出/导入的可勾选分项（用户定稿只有三项：设置 / 歌单 / 自定义音源） */
@@ -692,12 +688,26 @@ onDeactivated(() => {
 onUnmounted(stopBeat)
 watch(tab, startBeat)
 
+// 悬浮窗里的锁按钮也能改锁定态，这边开关跟着同步
+let offLock: UnlistenFn | undefined
 onMounted(() => {
   void refreshUserApi()
   void refreshCache()
   void loadPrimary()
   void loadDownload()
+  void api
+    .storeGet<{ locked?: boolean }>('lyricsWindow')
+    .then(g => {
+      dlLocked.value = !!g?.locked
+    })
+    .catch(() => {})
+  void listen<boolean>('dl-lock', e => {
+    dlLocked.value = e.payload
+  }).then(off => {
+    offLock = off
+  })
 })
+onUnmounted(() => offLock?.())
 </script>
 
 <template>
@@ -713,10 +723,7 @@ onMounted(() => {
           <Icon name="play" :size="16" /><span class="t">播放</span>
         </button>
         <button class="set-tab" :class="{ on: tab === 'lyric' }" @click="tab = 'lyric'">
-          <Icon name="lyrics" :size="16" /><span class="t">播放器歌词</span>
-        </button>
-        <button class="set-tab" :class="{ on: tab === 'dlyric' }" @click="tab = 'dlyric'">
-          <Icon name="display" :size="16" /><span class="t">桌面歌词</span>
+          <Icon name="lyrics" :size="16" /><span class="t">歌词</span>
         </button>
         <button class="set-tab" :class="{ on: tab === 'download' }" @click="tab = 'download'">
           <Icon name="download" :size="16" /><span class="t">下载</span>
@@ -1063,9 +1070,6 @@ onMounted(() => {
       <div class="card">
         <LyricSettings />
       </div>
-        </section>
-
-                <section v-show="tab === 'dlyric'" class="pane">
       <h2 class="group-title">桌面歌词</h2>
       <div class="card">
         <div class="row">
@@ -1078,90 +1082,13 @@ onMounted(() => {
             @change="toggleDesktopLyrics"
           />
         </div>
-        <template v-if="settings.desktopLyrics">
-          <div class="row">
-            <span class="label">解锁悬浮窗</span>
-            <button class="pill-btn small ghost" @click="unlockLyrics">解锁</button>
-          </div>
-          <div class="row">
-            <span class="label">行距</span>
-            <input v-model.number="settings.dlLineGap" type="range" min="0" max="30" step="2" class="slider" />
-            <span class="val">{{ settings.dlLineGap }}px</span>
-          </div>
-          <div class="row">
-            <span class="label">字号</span>
-            <input
-              v-model.number="settings.dlFontSize"
-              type="range"
-              min="16"
-              max="48"
-              step="2"
-              class="slider"
-              @change="applyLyricsSize"
-            />
-            <span class="val">{{ settings.dlFontSize }}px</span>
-          </div>
-          <div class="row">
-            <span class="label">字重</span>
-            <input v-model.number="settings.dlWeight" type="range" min="300" max="900" step="100" class="slider" />
-            <span class="val">{{ settings.dlWeight }}</span>
-          </div>
-          <div class="row">
-            <span class="label">显示翻译</span>
-            <input v-model="settings.dlShowTranslation" type="checkbox" class="switch" />
-          </div>
-          <div class="row">
-            <span class="label">显示罗马音</span>
-            <input v-model="settings.dlShowRoma" type="checkbox" class="switch" />
-          </div>
-          <div class="row">
-            <span class="label">宽度</span>
-            <input
-              v-model.number="settings.dlWidth"
-              type="range"
-              min="400"
-              max="1100"
-              step="20"
-              class="slider"
-              @change="applyLyricsSize"
-            />
-            <span class="val">{{ settings.dlWidth }}px</span>
-          </div>
-          <div class="row">
-            <span class="label">颜色</span>
-            <button class="select" @click="pickMenu($event, settings.dlColor, DLCOLOR_SEL, v => (settings.dlColor = v))">
-              <span class="cur">{{ dlColorName }}</span>
-            </button>
-          </div>
-          <div class="row">
-            <span class="label">透明度</span>
-            <input
-              v-model.number="settings.dlOpacity"
-              type="range"
-              min="0.3"
-              max="1"
-              step="0.05"
-              class="slider"
-            />
-            <span class="val">{{ Math.round(settings.dlOpacity * 100) }}%</span>
-          </div>
-          <div class="row">
-            <span class="label">暂停时隐藏</span>
-            <input v-model="settings.dlPauseHide" type="checkbox" class="switch" />
-          </div>
-          <div class="row">
-            <span class="label">对齐</span>
-            <button
-              class="select"
-              @click="pickMenu($event, settings.dlAlign, ALIGN_SEL, v => (settings.dlAlign = v))"
-            >
-              <span class="cur">{{ alignName }}</span>
-            </button>
-          </div>
-        </template>
+        <div v-if="settings.desktopLyrics" class="row">
+          <span class="label">锁定悬浮窗</span>
+          <input v-model="dlLocked" type="checkbox" class="switch" :disabled="busyLyrics" @change="onLockToggle" />
+        </div>
       </div>
-
         </section>
+
         <section v-show="tab === 'data'" class="pane">
       <h2 class="group-title">数据</h2>
       <div class="card">

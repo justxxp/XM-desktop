@@ -4,6 +4,8 @@ name: Android APK (arm64)
 on:
   workflow_dispatch:
   push:
+    # 只认分支推送：tag（正式版）不提 Android，否则推一个 v* tag 会顺带跑一遍 APK
+    branches: ['**']
     paths:
       - 'android/**'
       - '.github/workflows/android-apk.yml'

@@ -31,4 +31,7 @@ tauri-plugin-single-instance = "2"
 # 任务栏缩略图上的上一首 / 播放暂停 / 下一首（仅 Windows）
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-thumbar = "0.3"
+# 锁定桌面歌词后要「局部穿透」：只有歌名/播放/解锁那一小块能点，其余透到下层。
+# 系统只能整窗开穿透，所以自己轮询光标 + 判定命中区（见 lib.rs 的 start_lyrics_hit_test）。
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 

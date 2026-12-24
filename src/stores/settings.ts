@@ -71,8 +71,6 @@ export interface Settings {
   dlOpacity: number
   /** 暂停时自动隐藏歌词窗（官方 pauseHide） */
   dlPauseHide: boolean
-  /** 最多显示行数（1–6），实际行数随窗口高度自适应 */
-  dlMaxLines: number
   /** 当前行放大（官方 isZoomActiveLrc） */
   dlZoomActive: boolean
   /** 双色：当前行用主题色，未播放行用暗色（官方 lyricPlayed/UnplayColor 的行级版） */
@@ -137,7 +135,6 @@ export const settings = reactive<Settings>({
   dlWidth: 720,
   dlOpacity: 1,
   dlPauseHide: false,
-  dlMaxLines: 2,
   dlZoomActive: true,
   dlDualColor: true,
   dlDesktopLayer: false,
@@ -173,7 +170,7 @@ const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {
   1: s => {
     if (s.fontSize != null && s.dlFontSize == null) s.dlFontSize = s.fontSize
     // AMLL 接管后下线的字段
-    for (const k of ['dlDesktopLayer', 'dlMaxLines', 'dlDualColor', 'dlBold', 'dlTransPos', 'dlAlign']) {
+    for (const k of ['dlDesktopLayer', 'dlDualColor', 'dlBold', 'dlTransPos']) {
       delete s[k]
     }
   },

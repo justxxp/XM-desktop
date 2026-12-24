@@ -51,6 +51,15 @@ watch(
   { deep: true },
 )
 
+// 桌面歌词窗里的字号/颜色/对齐面板改动会回推一份全量快照，这里并回主窗口的 store
+// （设置页开着的时候数字也跟着动；不并回的话要重启才看得到）。
+void import('@tauri-apps/api/event').then(({ listen }) =>
+  listen<Record<string, unknown>>('dl-tune', e => {
+    const p = e.payload
+    if (p && typeof p === 'object') Object.assign(settings, p)
+  }),
+)
+
 function typing(e: KeyboardEvent) {
   const t = e.target as HTMLElement
   return t.closest('input, textarea, select, [contenteditable]')

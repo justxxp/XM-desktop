@@ -980,7 +980,15 @@ pub fn reconcile(want: &str, detected: &str, info: &MusicInfo, bytes: u64) -> St
     }
     if detected == "flac24bit" {
         let exp = info.meta._qualitys.get(want).and_then(|d| d.size.as_deref()).map(parse_size).unwrap_or(0);
-        if exp > 0 && (bytes as f64) >= exp as f64 * 0.85 {
+        if exp > 0 {
+            if (bytes as f64) >= exp as f64 * 0.85 {
+                return want.to_string();
+            }
+        } else if is_lossless(want) {
+            // 元数据里这一档的体积是空的（QQ 常见：母带 / Hi-Res 两行都没大小），
+            // 没有参照物就没法把「母带」和「Hi-Res」分开——平台母带本身就是 24bit flac，
+            // 文件头上两者完全同形。这时候以脚本声明的档位为准，别把 178 MB 的真母带
+            // 判成 Hi-Res，否则下载会一路降档，最后只落个 16bit 无损。
             return want.to_string();
         }
     }
