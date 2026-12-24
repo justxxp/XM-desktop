@@ -89,8 +89,14 @@ function ctl(action: string) {
   void import('@tauri-apps/api/event').then(({ emit }) => emit('dl-ctl', { action })).catch(() => {})
 }
 
+/** 点歌词某一行跳进度：本窗没有 audio，时间点同样转给主窗口去 seek */
+function onSeek(t: number) {
+  if (!Number.isFinite(t)) return
+  void import('@tauri-apps/api/event').then(({ emit }) => emit('dl-seek', { t })).catch(() => {})
+}
+
 // 工具行是常驻的：A− / A+ / 色点 / 左中右 / 锁定 / ✕，点一下就能看到效果，
-// 不用先展开（锁定时整行收走，只留歌名行里的解锁按钮）。
+// 不用先展开（锁定时这一行只留下锁按钮，位置不动）。
 /** 面板里的改动写回本窗 settings（自动落盘），并同步给主窗口的 store */
 function setTune(patch: Record<string, unknown>) {
   Object.assign(settings, patch)
@@ -105,9 +111,9 @@ function stepWeight(step: number) {
   if (v !== settings.dlWeight) setTune({ dlWeight: v })
 }
 
-/** 行距：点一下 +2，右键 −2（0–30） */
+/** 行距：点一下 +2，右键 −2（−8–30；下限给到负数才够紧） */
 function stepGap(step: number) {
-  const v = Math.min(30, Math.max(0, settings.dlLineGap + step))
+  const v = Math.min(30, Math.max(-8, settings.dlLineGap + step))
   if (v !== settings.dlLineGap) setTune({ dlLineGap: v })
 }
 
@@ -128,18 +134,24 @@ function cycColor() {
   setTune({ dlColor: DL_COLORS[(i + 1) % DL_COLORS.length].key })
 }
 
-/** 对齐：三个按钮常驻，点哪个就是哪个（图标位置跟着变） */
-const ALIGNS = [
-  { key: 'left' as const, label: '居左' },
-  { key: 'center' as const, label: '居中' },
-  { key: 'right' as const, label: '居右' },
-]
+/** 对齐：工具行只留一个按钮，点一下 居左→居中→居右 循环，图标跟着变 */
+const ALIGNS = ['left', 'center', 'right'] as const
+const ALIGN_LABEL: Record<(typeof ALIGNS)[number], string> = {
+  left: '居左',
+  center: '居中',
+  right: '居右',
+}
 function setAlign(key: 'left' | 'center' | 'right') {
   setTune({ dlAlign: key })
+}
+function cycAlign() {
+  const i = ALIGNS.indexOf(settings.dlAlign)
+  setAlign(ALIGNS[(i + 1) % ALIGNS.length])
 }
 
 // ---- 锁定后的「局部穿透」：系统只能整窗穿透，所以把还能点的矩形报给 Rust ----
 const songEl = ref<HTMLElement>()
+const ctlEl = ref<HTMLElement>()
 const lockEl = ref<HTMLElement>()
 /** 歌名/歌手跟正要唱的那一行同色 */
 const lyricColor = computed(() => dlColorOf(settings.dlColor).main)
@@ -150,9 +162,10 @@ function reportHit() {
     void api.lyricsHitRects([]).catch(() => {})
     return
   }
-  // 锁定后还能点的只有两块：歌名行（播放控件）和原地留下的锁按钮
+  // 锁定后还能点的只有两块：播放控件行（独立一行）和原地留下的锁按钮。
+  // 封面/歌名那一行只做展示，跟歌词一样交给穿透 —— 鼠标过去不会变成禁止符号。
   const rects: number[][] = []
-  for (const el of [songEl.value, lockEl.value]) {
+  for (const el of [ctlEl.value, lockEl.value]) {
     if (!el) continue
     const r = el.getBoundingClientRect()
     rects.push([r.left, r.top, r.width, r.height])
@@ -222,6 +235,8 @@ onMounted(async () => {
       const dpr = window.devicePixelRatio || 1
       remember({ width: payload.width / dpr, height: payload.height / dpr })
       void reportGeom()
+      // 宽度/高度变了，居中后的播放控件行位置也跟着变，命中矩形要重报
+      reportHit()
     }),
   )
   // 锁定态**不跨开窗恢复**。上次锁过的话，这次窗口一建出来就是整窗透明 + 鼠标穿透，
@@ -244,7 +259,11 @@ onMounted(async () => {
   offs.push(
     await listen<Record<string, unknown>>('dl-settings', e => {
       const p = e.payload
-      if (p && typeof p === 'object') Object.assign(settings, p)
+      if (p && typeof p === 'object') {
+        Object.assign(settings, p)
+        // 对齐/字号变了，播放控件行会挪位置，锁定态下命中矩形要跟着重报
+        void nextTick().then(() => reportHit())
+      }
     }),
   )
   const poll = setInterval(() => {
@@ -308,21 +327,18 @@ async function close() {
           <i class="swatch" :style="{ background: lyricColor }" />
         </button>
         <span class="div" />
-        <!-- 对齐 -->
+        <!-- 对齐：三个按钮合成一个，点一下循环 居左→居中→居右；图标跟着变 -->
         <button
-          v-for="a in ALIGNS"
-          :key="a.key"
           class="cbtn"
-          :class="{ on: settings.dlAlign === a.key }"
-          :title="a.label"
+          :title="`对齐：${ALIGN_LABEL[settings.dlAlign]}（点击切换）`"
           @mousedown.stop
-          @click="setAlign(a.key)"
+          @click="cycAlign"
         >
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
             <g fill="currentColor">
               <rect x="2" y="3.5" width="12" height="1.6" rx="0.8" />
-              <rect :x="a.key === 'left' ? 2 : a.key === 'right' ? 6 : 4" y="7.2" width="8" height="1.6" rx="0.8" />
-              <rect :x="a.key === 'left' ? 2 : a.key === 'right' ? 4 : 3" y="10.9" width="10" height="1.6" rx="0.8" />
+              <rect :x="settings.dlAlign === 'left' ? 2 : settings.dlAlign === 'right' ? 6 : 4" y="7.2" width="8" height="1.6" rx="0.8" />
+              <rect :x="settings.dlAlign === 'left' ? 2 : settings.dlAlign === 'right' ? 4 : 3" y="10.9" width="10" height="1.6" rx="0.8" />
             </g>
           </svg>
         </button>
@@ -404,17 +420,9 @@ async function close() {
       </button>
     </div>
 
-    <!-- 歌名 + 播放控件；锁定后这里是唯一还能点的区域 -->
-    <div ref="songEl" class="song" :class="settings.dlAlign">
-      <div class="who">
-        <div class="cover">
-          <img v-if="cover" :src="cover" alt="" draggable="false" />
-        </div>
-        <div class="meta">
-          <div class="t" :style="{ color: lyricColor }">{{ title || '未在播放' }}</div>
-          <div class="s" :style="{ color: lyricColor }">{{ singer }}</div>
-        </div>
-      </div>
+    <!-- 播放控件单独一行，放在封面上面；跟随 居左/居中/居右。
+         锁定后这一行跟锁按钮同一逻辑：原地保留、照样能点 -->
+    <div ref="ctlEl" class="ctl" :class="settings.dlAlign">
       <button class="cbtn" title="上一首" @mousedown.stop @click="ctl('prev')">
         <Icon name="prev" :size="15" />
       </button>
@@ -426,8 +434,21 @@ async function close() {
       </button>
     </div>
 
+    <!-- 封面 + 歌名 + 歌手（只展示，锁定后跟歌词一样穿透） -->
+    <div ref="songEl" class="song" :class="settings.dlAlign">
+      <div class="who">
+        <div class="cover">
+          <img v-if="cover" :src="cover" alt="" draggable="false" />
+        </div>
+        <div class="meta">
+          <div class="t">{{ title || '未在播放' }}</div>
+          <div class="s">{{ singer }}</div>
+        </div>
+      </div>
+    </div>
+
     <div class="lyrics-wrap">
-      <LyricsView compact no-seek scope="desktop" :clock="clockNow" />
+      <LyricsView compact scope="desktop" :clock="clockNow" :seek-fn="onSeek" />
     </div>
   </div>
 </template>
@@ -451,7 +472,7 @@ async function close() {
   overflow: hidden;
 }
 .float.locked {
-  cursor: not-allowed;
+  cursor: default;
   /* 锁定后整块底色撤掉，只剩歌名那行和歌词浮在桌面上 */
   background: transparent;
   box-shadow: none;
@@ -460,6 +481,10 @@ async function close() {
 .float.locked .tools-l,
 .float.locked .cbtn.x {
   visibility: hidden;
+}
+/* 锁定后连封面/歌名那一行也收走：只留锁、播放控件三键和歌词 */
+.float.locked .song {
+  display: none;
 }
 /* 工具行：A− / A+ / 色点 / 左中右 / 锁定 / ✕ */
 /* 工具组容器：必须是 flex。漏了这条的话里面的按钮是块级，会一个个竖着排成
@@ -485,7 +510,22 @@ async function close() {
 .sp {
   flex: 1;
 }
-/* 歌名 + 播放控件 */
+/* 播放控件单独一行：跟封面行共用一套对齐（居左/居中/居右） */
+.ctl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  margin: 0 -2px 2px;
+}
+.ctl.center {
+  justify-content: center;
+}
+.ctl.right {
+  justify-content: flex-end;
+}
+/* 封面 + 歌名 + 歌手 */
 .song {
   flex: none;
   display: flex;

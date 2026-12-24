@@ -15,6 +15,8 @@ const props = withDefaults(
     scope?: 'main' | 'desktop'
     /** 外部时钟：桌面歌词窗没有音频实例，用插值出来的 60fps 时间喂进来 */
     clock?: () => number
+    /** 外部跳转：桌面歌词窗没有 audio，点击行交给主窗口 seek */
+    seekFn?: (t: number) => void
   }>(),
   { light: false, compact: false, noSeek: false, scope: 'main' },
 )
@@ -70,7 +72,9 @@ const anchor = computed(() => {
 })
 const baseY = computed(() => {
   const top = idx.value >= 0 ? tops.value[idx.value] ?? 0 : dotsTop.value
-  return anchor.value - top
+  // 桌面歌词按「行的中心」压在中线上，而不是行顶边——差这半行，看着就是整体偏下
+  const half = props.compact && idx.value >= 0 ? (lineEls.value[idx.value]?.offsetHeight ?? 0) / 2 : 0
+  return anchor.value - top - half
 })
 
 /**
@@ -103,7 +107,12 @@ function click(i: number) {
   if (!l) return
   manual.value = false
   manualOffset.value = 0
-  if (props.noSeek) return // 桌面歌词窗没有音频实例，点击不跳转
+  // 桌面歌词窗没有 audio：时间点转给主窗口去 seek（滚轮翻过之后点哪行就从哪行唱）
+  if (props.seekFn) {
+    props.seekFn(l.time)
+    return
+  }
+  if (props.noSeek) return // 只展示不跳转的场合
   seek(l.time)
 }
 
@@ -117,7 +126,8 @@ function click(i: number) {
 // front 由当前正在唱的那个字在像素上的推进位置给出，所以波与音频严格同步。
 let spanRow = -1
 let spans: HTMLElement[] = []
-let wordBoxes: { el: HTMLElement; left: number; right: number; cx: number }[] = []
+/** row：这个字所属的「视觉行」——一句歌词被窗口宽度折成两行时，两行的字要分开算前沿 */
+let wordBoxes: { el: HTMLElement; left: number; right: number; cx: number; row: number }[] = []
 let lastPhase: number[] = []
 let fontSize = 22
 
@@ -132,7 +142,14 @@ function measureWords() {
   fontSize = parseFloat(getComputedStyle(line).fontSize) || 22
   wordBoxes = spans.map(el => {
     const r = el.getBoundingClientRect()
-    return { el, left: r.left - lr.left, right: r.right - lr.left, cx: (r.left + r.right) / 2 - lr.left }
+    return {
+      el,
+      left: r.left - lr.left,
+      right: r.right - lr.left,
+      cx: (r.left + r.right) / 2 - lr.left,
+      // 6px 一格：同一视觉行的字 top 相同，折行后 top 会跳到下一行
+      row: Math.round((r.top - lr.top) / 6),
+    }
   })
   lastPhase = wordBoxes.map(() => -1)
 }
@@ -146,28 +163,54 @@ function wordProgress(w: { start: number; end: number }, t: number) {
 function paintWave(words: { start: number; end: number }[], t: number) {
   if (!wordBoxes.length) return
   const ps = words.map(w => wordProgress(w, t))
-  // 前沿：已唱完的字取最右边界，正在唱的字按进度落在它自己的宽度上
-  let front = -1e9
-  let allDone = true
-  for (let k = 0; k < ps.length; k++) {
-    const box = wordBoxes[k]
-    const p = ps[k]
-    if (p >= 1) {
-      if (box && box.right > front) front = box.right
-    } else {
-      allDone = false
-      if (p > 0 && box) front = Math.max(front, box.left + p * (box.right - box.left))
-    }
-  }
-  if (allDone && wordBoxes.length) front = wordBoxes[wordBoxes.length - 1].right
   const half = fontSize * 1.5
   const range = fontSize * 3
-  for (let k = 0; k < wordBoxes.length; k++) {
-    const box = wordBoxes[k]
-    const phase = Math.min(1, Math.max(0, (box.cx - front + half) / range))
+  const paint = (k: number, phase: number) => {
     if (Math.abs(phase - lastPhase[k]) > 0.008) {
       lastPhase[k] = phase
-      box.el.style.setProperty('--ph', phase.toFixed(3))
+      wordBoxes[k].el.style.setProperty('--ph', phase.toFixed(3))
+    }
+  }
+  // 一句话被窗口折成两行时，第二行的字 x 坐标又回到左边：如果还按「一维前沿」
+  // 跨视觉行算，第一行唱到末尾时第二行整段都会被判成已唱、提前亮起来。
+  // 所以按视觉行分组，每组各算各的前沿；行外的组直接按唱没唱过给全亮/全暗。
+  const rows = new Map<number, number[]>()
+  for (let k = 0; k < wordBoxes.length; k++) {
+    const key = wordBoxes[k].row
+    const arr = rows.get(key)
+    if (arr) arr.push(k)
+    else rows.set(key, [k])
+  }
+  for (const idxs of rows.values()) {
+    let allDone = true
+    let anyActive = false
+    for (const k of idxs) {
+      const p = ps[k] ?? 0
+      if (p >= 1) continue
+      allDone = false
+      if (p > 0) anyActive = true
+    }
+    if (allDone) {
+      for (const k of idxs) paint(k, 0)
+      continue
+    }
+    if (!anyActive) {
+      // 还没唱到这行：整行暗着等
+      for (const k of idxs) paint(k, 1)
+      continue
+    }
+    // 本视觉行内：前沿取已唱完字的最右边界，正在唱的字按进度落位
+    let front = -1e9
+    for (const k of idxs) {
+      const p = ps[k] ?? 0
+      const box = wordBoxes[k]
+      if (p >= 1) front = Math.max(front, box.right)
+      else if (p > 0) front = Math.max(front, box.left + p * (box.right - box.left))
+    }
+    for (const k of idxs) {
+      const box = wordBoxes[k]
+      const phase = Math.min(1, Math.max(0, (box.cx - front + half) / range))
+      paint(k, phase)
     }
   }
 }

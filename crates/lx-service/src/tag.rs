@@ -207,6 +207,32 @@ mod tests {
     }
 
     #[test]
+    fn extras_land_beside_each_line() {
+        let primary = "[ti:七里香]\n[00:01.000]第一句\n[00:05.250]第二句";
+        // 翻译带逐字标签也要剥掉（翻译只要行级）；时间只到厘秒，靠容差对上
+        let t = "[00:01.00]<0,200>第一<200,300>句译文\n[00:05.25]第二句译文";
+        // 罗马音是逐字的就原样保留
+        let r = "[00:01.000]<0,200>di<200,300>yi\n[00:05.25]di er";
+        let got = merge_extras(primary, Some(t), Some(r));
+        let lines: Vec<&str> = got.lines().collect();
+        assert_eq!(lines[0], "[ti:七里香]", "标签行不挂翻译");
+        assert_eq!(lines[1], "[00:01.000]第一句");
+        assert_eq!(lines[2], "[00:01.000]第一句译文");
+        assert_eq!(lines[3], "[00:01.000]<0,200>di<200,300>yi");
+        assert_eq!(lines[4], "[00:05.250]第二句");
+        assert_eq!(lines[5], "[00:05.250]第二句译文");
+        assert_eq!(lines[6], "[00:05.250]di er");
+    }
+
+    #[test]
+    fn extras_absent_leaves_lyric_untouched() {
+        let primary = "[00:01.000]只有原文";
+        assert_eq!(merge_extras(primary, None, None), primary);
+        // 翻译里没有对应时间戳：不插空行
+        assert_eq!(merge_extras(primary, Some("[00:09.000]别处"), None), primary);
+    }
+
+    #[test]
     fn mostly_fake_song_falls_back_to_plain_lrc() {
         // 假逐字过半：整首返回 None，调用方改写普通 LRC
         let real = "[00:01.000]<0,200>真<200,900>逐<1100,300>字";
@@ -407,6 +433,96 @@ pub fn to_enhanced_lrc(lx: &str) -> Option<String> {
         out.push('\n');
     }
     (converted > 0).then(|| out.trim_end().to_string())
+}
+
+/// 把官方给的翻译 / 罗马音挂回歌词。
+///
+/// LRC 家族（普通 LRC、增强 LRC A2、SPL…）没有原生的翻译字段，通行做法是
+/// 「在主行后面补一条同时间戳的附加行」——AMLL 文档把这条写成了 LRC 系格式导出时的
+/// 翻译/音译降级规则（`translation / transliteration → inserted as additional lyric
+/// lines with the main line's timestamp`）。所以这里：
+/// * 翻译按**行**补，行内 `<...>` 逐字标签一律剥掉（用户要的就是行级）；
+/// * 罗马音原样搬，平台若给的是逐字数据，`<...>` 一并保留，播放器认就逐字、不认就降级行级。
+/// * 时间戳按 ±120ms 容差匹配：主歌词（尤其 lxlyric 转出来的 A2）是毫秒精度，
+///   平台翻译常常只到厘秒，精确相等会全部落空。
+pub fn merge_extras(primary: &str, tlyric: Option<&str>, rlyric: Option<&str>) -> String {
+    let trans = stamp_map(tlyric, true);
+    let roma = stamp_map(rlyric, false);
+    if trans.is_empty() && roma.is_empty() {
+        return primary.to_string();
+    }
+    let mut out = String::with_capacity(primary.len() + (trans.len() + roma.len()) * 32);
+    for raw in primary.lines() {
+        let line = raw.trim_end();
+        out.push_str(line);
+        out.push('\n');
+        let Some((stamp, body)) = line.strip_prefix('[').and_then(|s| s.split_once(']')) else {
+            continue;
+        };
+        let Some(ms) = parse_stamp(stamp) else { continue };
+        // 纯标签行（[ti:]、[ar:]）和空行不挂
+        if strip_word_tags(body).trim().is_empty() {
+            continue;
+        }
+        let tag = format!("[{stamp}]");
+        if let Some(t) = nearest(&trans, ms) {
+            out.push_str(&tag);
+            out.push_str(t);
+            out.push('\n');
+        }
+        if let Some(r) = nearest(&roma, ms) {
+            out.push_str(&tag);
+            out.push_str(r);
+            out.push('\n');
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// `[mm:ss.xx]文本` 行 → 毫秒 → 文本；同一时间戳出现多次时保留第一条非空的。
+fn stamp_map(text: Option<&str>, strip_words: bool) -> std::collections::HashMap<u64, String> {
+    let mut map = std::collections::HashMap::new();
+    let Some(text) = text else { return map };
+    for raw in text.lines() {
+        let line = raw.trim();
+        let Some((stamp, body)) = line.strip_prefix('[').and_then(|s| s.split_once(']')) else {
+            continue;
+        };
+        let Some(ms) = parse_stamp(stamp) else { continue };
+        let body = if strip_words { strip_word_tags(body) } else { body.to_string() };
+        let body = body.trim();
+        if body.is_empty() {
+            continue;
+        }
+        map.entry(ms).or_insert_with(|| body.to_string());
+    }
+    map
+}
+
+/// 同时间戳优先，否则取 120ms 以内最近的一条。
+fn nearest<'a>(map: &'a std::collections::HashMap<u64, String>, ms: u64) -> Option<&'a String> {
+    if let Some(v) = map.get(&ms) {
+        return Some(v);
+    }
+    map.iter()
+        .filter(|(k, _)| k.abs_diff(ms) <= 120)
+        .min_by_key(|(k, _)| k.abs_diff(ms))
+        .map(|(_, v)| v)
+}
+
+/// 去掉 `<offset,dur>` 这类行内逐字标签，只留正文。
+fn strip_word_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// 取出一行里所有字级标签的 `(offset, dur)`（毫秒），按出现顺序。

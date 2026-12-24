@@ -640,12 +640,17 @@ function pushDesktopSong() {
 }
 
 let lastDlTime = -1
+let lastDlPlaying = false
 function pushDesktopTime() {
   if (isFloatWin || !settings.desktopLyrics) return
   const t = Math.round(player.time * 1000)
-  if (t === lastDlTime) return
+  const playing = player.playing
+  // 播放态也算一次变化：暂停时 time 不动，只按时间去重会把 playing=false 一起挡住，
+  // 悬浮窗的插值时钟就永远停在「在播」，歌词会继续往下滚两三行。
+  if (t === lastDlTime && playing === lastDlPlaying) return
   lastDlTime = t
-  void emit('dl-time', { time: t, playing: player.playing }).catch(() => {})
+  lastDlPlaying = playing
+  void emit('dl-time', { time: t, playing }).catch(() => {})
 }
 
 // 悬浮窗挂载完成会发 dl-request 拉一次当前状态（修：开歌词窗错过 dl-song 导致整窗空白）
@@ -665,6 +670,11 @@ if (!isFloatWin) {
       default: break
     }
     pushDesktopSong()
+  }).catch(() => {})
+  // 桌面歌词点某一行跳进度：浮窗没有 audio，时间点转回来由主窗口 seek
+  void listen<{ t: number }>('dl-seek', e => {
+    const t = e.payload?.t
+    if (typeof t === 'number' && Number.isFinite(t)) seek(t)
   }).catch(() => {})
 }
 
@@ -690,6 +700,7 @@ watch(
 watch(() => player.lyric, pushDesktopSong)
 watch(current, () => {
   lastDlTime = -1
+  lastDlPlaying = false
   pushDesktopSong()
   pushDesktopTime()
 })

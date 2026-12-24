@@ -77,6 +77,15 @@ describe('buildLyric', () => {
     expect(r.lines.map(l => l.text)).toEqual(['正文'])
     expect(r.credits).toContain('作词：某人')
   })
+
+  it('内嵌的同时间戳附加行折回翻译/罗马音，不各占一行', () => {
+    const r = buildLyric({
+      lyric: '[00:01.00]夢ならば\n[00:01.00]如果这一切都是梦境\n[00:01.00]yu me na ra ba\n[00:05.00]第二句',
+    } as never)
+    expect(r.lines.map(l => l.text)).toEqual(['夢ならば', '第二句'])
+    expect(r.lines[0].trans).toBe('如果这一切都是梦境')
+    expect(r.lines[0].roma).toBe('yu me na ra ba')
+  })
 })
 
 describe('activeIndex', () => {

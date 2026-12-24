@@ -1351,10 +1351,18 @@ impl Service {
             }
             // 优先把逐字版（洛雪 lxlyric → 增强 LRC）写进去，没有就退回普通 LRC
             let (lyric, alrc) = match linfo.as_ref() {
-                Some(l) => (
-                    Some(l.lyric.clone()).filter(|s| !s.trim().is_empty()),
-                    l.lxlyric.as_deref().and_then(crate::tag::to_enhanced_lrc),
-                ),
+                Some(l) => {
+                    let trans = l.tlyric.as_deref();
+                    let roma = l.rlyric.as_deref();
+                    (
+                        Some(crate::tag::merge_extras(&l.lyric, trans, roma))
+                            .filter(|s| !s.trim().is_empty()),
+                        l.lxlyric
+                            .as_deref()
+                            .and_then(crate::tag::to_enhanced_lrc)
+                            .map(|a| crate::tag::merge_extras(&a, trans, roma)),
+                    )
+                }
                 None => (None, None),
             };
             if let Err(e) = crate::tag::write_tags(&tmp, &tagged, lyric, alrc).await {

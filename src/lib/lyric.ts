@@ -187,6 +187,24 @@ export function parseLxLyric(text?: string | null): LyricLine[] {
   return out
 }
 
+/** 同一时间戳的多行（下载时内嵌进文件的翻译/罗马音）收成主行的 trans/roma。
+    LRC 家族就是靠「同时间戳的附加行」携带翻译，直接当歌词行显示会一句变三行。 */
+function foldExtras(lines: LyricLine[]): LyricLine[] {
+  const out: LyricLine[] = []
+  for (const l of lines) {
+    const prev = out[out.length - 1]
+    const same =
+      prev && Math.abs(prev.time - l.time) <= 0.02 && !!l.text && !!prev.text && l.text !== prev.text
+    if (same) {
+      if (!prev.trans) prev.trans = l.text
+      else if (!prev.roma) prev.roma = l.text
+      continue
+    }
+    out.push(l)
+  }
+  return out
+}
+
 /** Builds display lines: per-word when available, with translation/romaji attached by time. */
 export function buildLyric(info: LyricInfo | null | undefined): { lines: LyricLine[]; hasWords: boolean; credits: string[] } {
   if (!info) return { lines: [], hasWords: false, credits: [] }
@@ -196,6 +214,8 @@ export function buildLyric(info: LyricInfo | null | undefined): { lines: LyricLi
   const fromLyric = countWords(fromLx) >= 2 ? fromLx : parseLxLyric(info.lyric)
   const useWords = countWords(fromLx) >= 2 || countWords(fromLyric) >= 2
   let lines = useWords ? (countWords(fromLx) >= 2 ? fromLx : fromLyric) : parseLrc(info.lyric)
+  // 本地文件：翻译/罗马音是嵌在歌词正文里的同时间戳附加行，先折回主行再往下载特效走
+  if (!info.tlyric && !info.rlyric) lines = foldExtras(lines)
   const hasWords = useWords
   const attach = (extra: LyricLine[], key: 'trans' | 'roma') => {
     if (!extra.length) return

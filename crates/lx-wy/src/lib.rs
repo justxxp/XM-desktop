@@ -20,6 +20,12 @@ const UA_LINUX: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36";
 const EAPI_BATCH: &str = "https://interface.music.163.com/eapi/batch";
 const EAPI_LYRIC: &str = "https://interface3.music.163.com/eapi/song/lyric/v1";
+/// 网易云「音乐百科」——App 里那张「曲风 / 语种 / BPM / 乐谱」表就是这条接口。
+/// 明文的 `/api/song/detail` 里没有这几个字段，只有这条有。eapi 加密，匿名可用。
+const EAPI_WIKI: &str = "https://interface3.music.163.com/eapi/music/wiki/home/song/get";
+const EAPI_WIKI_PATH: &str = "/api/song/play/about/block/page";
+/// 百科接口要 App 版 cookie，否则回 404。
+const EAPI_WIKI_COOKIE: &str = "appver=9.1.65";
 /// The search API returns at most 20 songs per page whatever `limit` asks for.
 const SEARCH_PAGE_MAX: u32 = 20;
 const SONGLIST_LIMIT: u32 = 30;
@@ -536,19 +542,69 @@ fn date_ymd_ms(ms: u64) -> Option<String> {
     FixedOffset::east_opt(8 * 3600)?.timestamp_millis_opt(ms as i64).single().map(|d| d.format("%Y-%m-%d").to_string())
 }
 
-/// 下载封标签前补一次歌曲详情：曲目号 / 碟号 / 发行日期 / 唱片公司 / 流派 / 专辑艺人。
+/// 「音乐百科」里拿得到、别的接口没有的三样东西。
+#[derive(Debug, Default, PartialEq)]
+struct WikiFacts {
+    /// 官方曲风标签，可能多条（`["原声带-电视剧原声", "流行-日本流行"]`）。
+    genre: Vec<String>,
+    language: Option<String>,
+    bpm: Option<u32>,
+}
+
+/// 从百科响应里挑出 `SONG_PLAY_ABOUT_TAB_SONG_BASIC` 那一块，按 `creativeType` 取值。
+///
+/// 曲风在 `resources[].uiElement.mainTitle.title`；语种和 BPM 在 `uiElement.textLinks[0].text`。
+/// 别的 creative（推荐标签 / 获奖 / 影视 / 乐谱）不取。
+fn parse_wiki(body: &Value) -> WikiFacts {
+    let mut out = WikiFacts::default();
+    let Some(blocks) = body["data"]["blocks"].as_array() else { return out };
+    let Some(basic) = blocks.iter().find(|b| b.s("showType") == "SONG_PLAY_ABOUT_TAB_SONG_BASIC") else {
+        return out;
+    };
+    for c in basic["creatives"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        let ui = &c["uiElement"];
+        let link = || ui["textLinks"].as_array().and_then(|a| a.first()).map(|t| t.s("text")).filter(|s| !s.is_empty());
+        match c.s("creativeType").as_str() {
+            "songTag" if ui["mainTitle"].s("title") == "曲风" => {
+                for r in c["resources"].as_array().map(Vec::as_slice).unwrap_or_default() {
+                    let t = r["uiElement"]["mainTitle"].s("title");
+                    if !t.is_empty() {
+                        out.genre.push(t);
+                    }
+                }
+            }
+            "language" => out.language = link(),
+            "bpm" => out.bpm = link().and_then(|t| t.trim().parse::<u32>().ok()).filter(|v| *v > 0),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 拉一次百科。失败只当没有——它是补料，不能拖累下载。
+async fn song_wiki(id: &str) -> Result<WikiFacts> {
+    let body = eapi_post(EAPI_WIKI, EAPI_WIKI_PATH, &json!({ "songId": id }), Some(EAPI_WIKI_COOKIE)).await?;
+    Ok(parse_wiki(&ok_body(body, "wiki")?))
+}
+
+/// 下载封标签前补一次歌曲详情：曲目号 / 碟号 / 发行日期 / 唱片公司 / 曲风 / 语种 / BPM / 专辑艺人。
 ///
 /// 走**明文** `/api/song/detail`（不需要 weapi 加密）：它的 `album` 里带
-/// `publishTime` / `company` / `size`，歌曲对象带 `no` / `disc` / `alias`，
-/// 顶层还有 `equalizers: {id: "pop"}` —— weapi v3 那版不保证带这些。
-/// 失败只当没有，不影响下载。
+/// `publishTime` / `company` / `size`，歌曲对象带 `no` / `disc` / `alias`。
+/// 曲风 / 语种 / BPM 另走 eapi 的「音乐百科」，明文的详情接口里没有这三样。
+/// 任何一项失败只当没有，不影响下载。
 pub async fn meta(info: &MusicInfo) -> Result<Option<MusicMeta>> {
     let id = info.meta.song_id.clone();
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
         return Ok(None);
     }
     let url = format!("https://music.163.com/api/song/detail?ids=%5B{id}%5D");
-    let body = get_json(&url, &[("Referer", "https://music.163.com/"), ("Cookie", "appver=2.0.2")]).await?;
+    // 详情（曲目号/碟号/发行日期/公司/专辑艺人）和百科（曲风/语种/BPM）是两个接口，并发拉。
+    let (body, wiki) = futures::join!(
+        get_json(&url, &[("Referer", "https://music.163.com/"), ("Cookie", "appver=2.0.2")]),
+        song_wiki(&id),
+    );
+    let body = body?;
     if let Some(code) = body.get("code").and_then(Value::as_i64) {
         if code != 200 {
             bail!("wy meta: code {code}");
@@ -573,7 +629,15 @@ pub async fn meta(info: &MusicInfo) -> Result<Option<MusicMeta>> {
         .iter()
         .find_map(|k| song[*k].as_array().and_then(|a| a.first()).map(|v| v.as_str().unwrap_or_default().to_string()))
         .filter(|s| !s.is_empty());
-    m.genre = body["equalizers"].get(&id).map(|v| v.as_str().unwrap_or_default().to_string()).filter(|s| !s.is_empty());
+    // 曲风 / 语种 / BPM 只有百科接口有。原来 `genre` 取自 `equalizers`，那是等化器
+    // 推荐标签，不是曲风，写进 TCON 就是错数据，所以不再兜底。
+    if let Ok(w) = wiki {
+        if !w.genre.is_empty() {
+            m.genre = Some(w.genre.join(" / "));
+        }
+        m.language = w.language;
+        m.bpm = w.bpm;
+    }
     Ok(Some(m))
 }
 
@@ -778,5 +842,56 @@ mod tests {
         assert_eq!(id_from_link("https://music.163.com/#/playlist?id=3778678").as_deref(), Some("3778678"));
         assert_eq!(id_from_link("https://music.163.com/playlist?id=123&userid=9").as_deref(), Some("123"));
         assert_eq!(id_from_link("https://y.music.163.com/m/playlist/123/456/x").as_deref(), Some("123"));
+    }
+
+    /// 「音乐百科」的真实形状（《恋人》李荣浩 2600493765，2026-12-24 实测，删掉无关块）。
+    fn wiki_sample() -> Value {
+        json!({
+            "code": 200,
+            "data": { "blocks": [
+                { "showType": "MUSIC_MEMORY_MULTI_TWO_GRID", "creatives": [] },
+                { "showType": "SONG_PLAY_ABOUT_TAB_SONG_BASIC", "creatives": [
+                    { "creativeType": "songTag", "uiElement": { "mainTitle": { "title": "曲风" } },
+                      "resources": [
+                        { "resourceType": "melody_style", "uiElement": { "mainTitle": { "title": "流行-华语流行" } } }
+                      ] },
+                    { "creativeType": "songBizTag", "uiElement": { "mainTitle": { "title": "推荐标签" } },
+                      "resources": [ { "uiElement": { "mainTitle": { "title": "思念" } } } ] },
+                    { "creativeType": "language", "uiElement": {
+                        "mainTitle": { "title": "语种" }, "textLinks": [ { "text": "国语" } ] }, "resources": [] },
+                    { "creativeType": "bpm", "uiElement": {
+                        "mainTitle": { "title": "BPM" }, "textLinks": [ { "text": "69" } ] }, "resources": [] }
+                ] }
+            ] }
+        })
+    }
+
+    #[test]
+    fn wiki_gives_genre_language_bpm() {
+        let w = parse_wiki(&wiki_sample());
+        assert_eq!(w.genre, vec!["流行-华语流行".to_string()]);
+        assert_eq!(w.language.as_deref(), Some("国语"));
+        assert_eq!(w.bpm, Some(69));
+    }
+
+    #[test]
+    fn wiki_multi_genre_and_missing_parts() {
+        let mut body = wiki_sample();
+        // 两条曲风（《Lemon》就是「原声带-电视剧原声 / 流行-日本流行」）；BPM 被摘掉后不该瞎补。
+        let creatives = body["data"]["blocks"][1]["creatives"].as_array_mut().unwrap();
+        creatives[0]["resources"] = json!([
+            { "uiElement": { "mainTitle": { "title": "原声带-电视剧原声" } } },
+            { "uiElement": { "mainTitle": { "title": "流行-日本流行" } } }
+        ]);
+        creatives[3]["uiElement"]["textLinks"] = json!([ { "text": "" } ]);
+        let w = parse_wiki(&body);
+        assert_eq!(w.genre.join(" / "), "原声带-电视剧原声 / 流行-日本流行");
+        assert_eq!(w.bpm, None);
+    }
+
+    #[test]
+    fn wiki_unexpected_shape_is_empty() {
+        let w = parse_wiki(&json!({ "code": 200, "data": { "blocks": [] } }));
+        assert_eq!(w, WikiFacts::default());
     }
 }
