@@ -310,6 +310,12 @@ async fn fetch_text(url: &str) -> Result<String> {
     Err(last.context("mg lyric fetch failed"))
 }
 
+/// 咪咕搜索/详情接口只给歌名、歌手、专辑、封面、copyrightId 与歌词地址，
+/// 没有曲目号、发行日期、流派、公司、BPM 这些字段，无可补的元数据。
+pub async fn meta(_info: &MusicInfo) -> Result<Option<MusicMeta>> {
+    Ok(None)
+}
+
 /// Lyrics for a song from this platform.
 pub async fn lyric(info: &MusicInfo) -> Result<LyricInfo> {
     let own = || (info.meta.lrc_url.clone(), info.meta.mrc_url.clone(), info.meta.trc_url.clone());

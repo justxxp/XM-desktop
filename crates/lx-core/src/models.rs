@@ -85,6 +85,88 @@ pub struct MusicMeta {
     pub mrc_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trc_url: Option<String>,
+
+    // ---- 官方接口还能给的扩展元数据 ----
+    // 只在「下载落盘封标签」时用：缺就 None，写标签时跳过，不影响播放与搜索。
+    // 来源：wy `al.publishTime/company/size` + `no/disc`；tx `get_song_detail_yqq`；
+    // kg `play/getdata` 的 `authors/album_name`。kw / mg 的网页接口没有这些字段。
+    /// 曲目号（专辑内第几首）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<u32>,
+    /// 专辑总曲目数。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_total: Option<u32>,
+    /// 碟号（多碟专辑）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disc: Option<u32>,
+    /// 发行日期，`YYYY-MM-DD`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// 流派。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre: Option<String>,
+    /// 唱片公司。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// 语种（"国语" 这类平台原文）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// 每分钟节拍数。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bpm: Option<u32>,
+    /// 专辑艺人（专辑级艺人，和歌曲艺人可能不同）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_artist: Option<String>,
+    /// 作曲。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composer: Option<String>,
+    /// 作词。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lyricist: Option<String>,
+    /// 歌曲简介 / 备注。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    /// 副标题 / 译名。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// ReplayGain 增益（dB），tx 的 `volume.gain`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_db: Option<f64>,
+    /// ReplayGain 峰值，tx 的 `volume.peak`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak: Option<f64>,
+}
+
+impl MusicMeta {
+    /// 合并一份「详情接口」拿到的元数据：只填自己还空着的字段，不覆盖已有值。
+    pub fn fill_from(&mut self, o: &MusicMeta) {
+        fn pick<T: Clone>(dst: &mut Option<T>, src: &Option<T>) {
+            if dst.is_none() {
+                *dst = src.clone();
+            }
+        }
+        pick(&mut self.track, &o.track);
+        pick(&mut self.track_total, &o.track_total);
+        pick(&mut self.disc, &o.disc);
+        pick(&mut self.date, &o.date);
+        pick(&mut self.genre, &o.genre);
+        pick(&mut self.label, &o.label);
+        pick(&mut self.language, &o.language);
+        pick(&mut self.bpm, &o.bpm);
+        pick(&mut self.album_artist, &o.album_artist);
+        pick(&mut self.composer, &o.composer);
+        pick(&mut self.lyricist, &o.lyricist);
+        pick(&mut self.comment, &o.comment);
+        pick(&mut self.subtitle, &o.subtitle);
+        pick(&mut self.gain_db, &o.gain_db);
+        pick(&mut self.peak, &o.peak);
+        if self.album_name.is_empty() {
+            self.album_name = o.album_name.clone();
+        }
+        if self.pic_url.as_deref().unwrap_or("").is_empty() {
+            self.pic_url = o.pic_url.clone();
+        }
+    }
 }
 
 /// LX v2 `MusicInfoOnline`.

@@ -295,6 +295,12 @@ pub async fn hot_search() -> Result<Vec<String>> {
 
 // ---------- lyric / pic ----------
 
+/// 酷我网页接口只给歌手 / 专辑 / 时长，没有曲目号、发行日期、流派、公司这些字段，
+/// 所以这里没有可补的元数据（加密的 mobi 接口不在本项目的调用范围内）。
+pub async fn meta(_info: &MusicInfo) -> Result<Option<MusicMeta>> {
+    Ok(None)
+}
+
 /// Lyrics for a song from this platform. `lxlyric` is per-word when kuwo has it.
 pub async fn lyric(info: &MusicInfo) -> Result<LyricInfo> {
     let url = format!(

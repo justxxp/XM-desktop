@@ -5,9 +5,10 @@
 //! (m3u8/mpd), never tags. Lyrics go into ID3v2 USLT / Vorbis LYRICS / MP4 ©lyr
 //! depending on the container; the cover replaces any existing front cover.
 
-use lofty::config::WriteOptions;
+use lofty::config::{ParsingMode, WriteOptions};
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::picture::{Picture, PictureType};
+use lofty::tag::items::Timestamp;
 use lofty::tag::{Accessor, ItemKey, Tag, TagType};
 use lx_core::{anyhow, MusicInfo, Result};
 use std::io::Cursor;
@@ -44,6 +45,58 @@ fn tag_type_for(ft: FileType) -> TagType {
     }
 }
 
+/// 平台详情接口能给的扩展元数据：曲目号 / 碟号 / 发行日期 / 流派 / 唱片公司 / 语种 /
+/// BPM / 专辑艺人 / 作词作曲 / 副标题 / 简介 / ReplayGain。
+///
+/// 有就写、没有就跳过；容器不支持某个键时 `insert_text` 会静默返回 false
+/// （比如 MP4 没有 TPUB、RIFF INFO 没有 TLAN），无害。
+fn apply_meta_tags(tag: &mut Tag, song: &MusicInfo) {
+    let txt = |s: &Option<String>| s.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let meta = &song.meta;
+    if let Some(t) = meta.track {
+        tag.set_track(t);
+    }
+    if let Some(t) = meta.track_total {
+        tag.set_track_total(t);
+    }
+    if let Some(d) = meta.disc {
+        tag.set_disk(d);
+    }
+    if let Some(date) = txt(&meta.date) {
+        // `YYYY-MM-DD` / `YYYY` 都能被 Relaxed 模式吃下；解析失败就当没日期
+        if let Ok(Some(ts)) = Timestamp::parse(&mut date.as_bytes(), ParsingMode::Relaxed) {
+            tag.set_date(ts);
+        }
+    }
+    if let Some(genre) = txt(&meta.genre) {
+        tag.set_genre(genre);
+    }
+    if let Some(comment) = txt(&meta.comment) {
+        tag.set_comment(comment);
+    }
+    for (key, value) in [
+        (ItemKey::Label, txt(&meta.label)),
+        (ItemKey::Language, txt(&meta.language)),
+        (ItemKey::AlbumArtist, txt(&meta.album_artist)),
+        (ItemKey::Composer, txt(&meta.composer)),
+        (ItemKey::Lyricist, txt(&meta.lyricist)),
+        (ItemKey::TrackSubtitle, txt(&meta.subtitle)),
+    ] {
+        if let Some(v) = value {
+            tag.insert_text(key, v);
+        }
+    }
+    if let Some(bpm) = meta.bpm {
+        tag.insert_text(ItemKey::IntegerBpm, bpm.to_string());
+    }
+    if let Some(gain) = meta.gain_db {
+        tag.insert_text(ItemKey::ReplayGainTrackGain, format!("{gain:.2} dB"));
+    }
+    if let Some(peak) = meta.peak {
+        tag.insert_text(ItemKey::ReplayGainTrackPeak, format!("{peak:.6}"));
+    }
+}
+
 /// Rewrites `path` in place with song tags. Best-effort by contract: the caller
 /// treats failure as non-fatal, and inside this function a cover failure only
 /// costs the cover — text tags and lyrics still commit.
@@ -76,6 +129,9 @@ pub async fn write_tags(
     if !album.is_empty() {
         tag.set_album(album.to_string());
     }
+
+    apply_meta_tags(tag, song);
+
     // 有逐字版（增强 LRC）就写它：行时间戳照旧，多出来的是每个字的 <mm:ss.mmm>，
     // 不认 A2 的播放器会忽略行内标签，退化回行级，不会乱码。
     if let Some(lrc) = alrc
@@ -143,10 +199,81 @@ mod tests {
     }
 
     #[test]
+    fn stray_fake_lines_do_not_demote_the_song() {
+        // 一行真、一行均分假：整首仍按逐字写，个别假行不管
+        let got = to_enhanced_lrc("[00:01.000]<0,200>故<200,900>事<1100,300>的\n[00:02.000]<0,400>如<400,400>果<800,400>呢").unwrap();
+        assert!(got.contains("<00:01.000>故<00:01.200>事"), "{got}");
+        assert!(got.contains("[00:02.000]<00:02.000>如"), "{got}");
+    }
+
+    #[test]
+    fn mostly_fake_song_falls_back_to_plain_lrc() {
+        // 假逐字过半：整首返回 None，调用方改写普通 LRC
+        let real = "[00:01.000]<0,200>真<200,900>逐<1100,300>字";
+        let fake = "[00:02.000]<0,400>均<400,400>分<800,400>假";
+        let half = format!("{real}\n{fake}\n{fake}");
+        assert!(to_enhanced_lrc(&half).is_none(), "3 行里 2 行假 → 整首逐行");
+        // 正好一半（2 行 1 假）不降级：严格超过 50% 才算
+        assert!(to_enhanced_lrc(&format!("{real}\n{fake}")).is_some());
+        // 全假更不用说
+        assert!(to_enhanced_lrc("[00:02.880]<0,0>如<0,0>果").is_none());
+    }
+
+    #[test]
     fn tag_type_mapping() {
         assert!(matches!(tag_type_for(FileType::Flac), TagType::VorbisComments));
         assert!(matches!(tag_type_for(FileType::Mpeg), TagType::Id3v2));
         assert!(matches!(tag_type_for(FileType::Mp4), TagType::Mp4Ilst));
+    }
+
+    #[test]
+    fn extra_meta_lands_in_id3() {
+        let mut song = MusicInfo::online("tx", "1", "七里香", "周杰伦");
+        song.meta.album_name = "七里香".into();
+        song.meta.track = Some(2);
+        song.meta.track_total = Some(11);
+        song.meta.disc = Some(1);
+        song.meta.date = Some("2004-08-03".into());
+        song.meta.genre = Some("Pop".into());
+        song.meta.label = Some("杰威尔音乐有限公司".into());
+        song.meta.language = Some("国语".into());
+        song.meta.bpm = Some(71);
+        song.meta.album_artist = Some("周杰伦".into());
+        song.meta.lyricist = Some("方文山".into());
+        song.meta.composer = Some("周杰伦".into());
+        song.meta.comment = Some("简介".into());
+        song.meta.subtitle = Some("Orange Jasmine".into());
+        song.meta.gain_db = Some(-9.277);
+        song.meta.peak = Some(1.0);
+
+        let mut tag = Tag::new(TagType::Id3v2);
+        apply_meta_tags(&mut tag, &song);
+
+        assert_eq!(tag.track(), Some(2));
+        assert_eq!(tag.track_total(), Some(11));
+        assert_eq!(tag.disk(), Some(1));
+        assert_eq!(tag.genre().as_deref(), Some("Pop"));
+        assert_eq!(tag.comment().as_deref(), Some("简介"));
+        assert!(tag.date().is_some());
+        let get = |k: ItemKey| tag.get_string(k).map(str::to_string);
+        assert_eq!(get(ItemKey::Label).as_deref(), Some("杰威尔音乐有限公司"));
+        assert_eq!(get(ItemKey::Language).as_deref(), Some("国语"));
+        assert_eq!(get(ItemKey::AlbumArtist).as_deref(), Some("周杰伦"));
+        assert_eq!(get(ItemKey::Lyricist).as_deref(), Some("方文山"));
+        assert_eq!(get(ItemKey::Composer).as_deref(), Some("周杰伦"));
+        assert_eq!(get(ItemKey::TrackSubtitle).as_deref(), Some("Orange Jasmine"));
+        assert_eq!(get(ItemKey::IntegerBpm).as_deref(), Some("71"));
+        assert_eq!(get(ItemKey::ReplayGainTrackGain).as_deref(), Some("-9.28 dB"));
+    }
+
+    #[test]
+    fn missing_meta_writes_nothing() {
+        let song = MusicInfo::online("kw", "1", "歌", "人");
+        let mut tag = Tag::new(TagType::Id3v2);
+        apply_meta_tags(&mut tag, &song);
+        assert_eq!(tag.track(), None);
+        assert_eq!(tag.genre(), None);
+        assert!(tag.items().next().is_none());
     }
 }
 
@@ -195,8 +322,32 @@ pub fn detect_quality(path: &Path) -> Option<String> {
 /// 椒盐（Salt Player）的 SPL 解析器就是 LRC/A2 的超集，所以按这个格式写完，
 /// 椒盐和 XM 自己的本地歌词都能逐字；不认 A2 的播放器会把 `<…>` 当文本忽略，
 /// 退化成行级滚动，不会乱码。
+///
+/// 真假逐字按**整首**判：带逐字的行里假逐字超过一半，整首退回普通 LRC（返回 `None`，
+/// 调用方改用平台给的行级歌词）；个别行是假的不影响整首，照常转成 A2 —— 只丢那几行
+/// 的准确度，比整首退成滚动的体验损失小。
 pub fn to_enhanced_lrc(lx: &str) -> Option<String> {
     if !lx.contains('<') {
+        return None;
+    }
+    // 先统计带字级标签的行里，假逐字占多少
+    let (mut worded, mut fake) = (0usize, 0usize);
+    for raw in lx.lines() {
+        let line = raw.trim();
+        let Some((stamp, body)) = line.strip_prefix('[').and_then(|s| s.split_once(']')) else { continue };
+        if parse_stamp(stamp).is_none() || !body.contains('<') {
+            continue;
+        }
+        worded += 1;
+        if word_timing_is_fake(body) {
+            fake += 1;
+        }
+    }
+    if worded == 0 {
+        return None;
+    }
+    // 过半（严格超过 50%）是假逐字：整首当逐行歌词处理
+    if fake * 2 > worded {
         return None;
     }
     let mut out = String::with_capacity(lx.len() * 2);
@@ -256,6 +407,45 @@ pub fn to_enhanced_lrc(lx: &str) -> Option<String> {
         out.push('\n');
     }
     (converted > 0).then(|| out.trim_end().to_string())
+}
+
+/// 取出一行里所有字级标签的 `(offset, dur)`（毫秒），按出现顺序。
+fn word_timings(body: &str) -> Vec<(i64, i64)> {
+    let mut out = Vec::new();
+    let mut rest = body;
+    while let Some(lt) = rest.find('<') {
+        let Some(gt) = rest[lt..].find('>').map(|i| i + lt) else { break };
+        let head = &rest[lt + 1..gt];
+        let (off, dur) = head.split_once(',').unwrap_or((head, ""));
+        out.push((off.trim().parse().unwrap_or(0), dur.trim().parse().unwrap_or(0)));
+        rest = &rest[gt + 1..];
+    }
+    out
+}
+
+/// 判断一行里的逐字时间是不是「假」的。三种典型假数据：
+///
+/// 1. **时长全 0**：酷我给 `<0,0>如<0,0>果`，等于没有发声长度；
+/// 2. **时长大量为 0**：一半以上的字没有时长（间隔语义被当成时长用）；
+/// 3. **等距均分**：所有字时长完全相同、起始严格等距 —— 平台按「行时长 ÷ 字数」
+///    切出来的，真人声不可能每个字一样长（2 个字的行太容易巧合，不判）。
+///
+/// 判为假的行走普通 LRC，播放器整行滚动。
+fn word_timing_is_fake(body: &str) -> bool {
+    let t = word_timings(body);
+    if t.len() < 2 {
+        return false;
+    }
+    let zero = t.iter().filter(|(_, d)| *d <= 0).count();
+    // 全零，或超过一半的字没有时长（间隔语义被当成时长用）
+    if zero == t.len() || zero * 2 > t.len() {
+        return true;
+    }
+    let d0 = t[0].1;
+    d0 > 0
+        && t.len() >= 3
+        && t.iter().all(|(_, d)| *d == d0)
+        && t.windows(2).all(|w| w[1].0 - w[0].0 == d0)
 }
 
 /// `[mm:ss.xxx]` / `[mm:ss]` / `[mm:ss:x]` → 毫秒

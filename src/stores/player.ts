@@ -694,14 +694,3 @@ watch(current, () => {
   pushDesktopTime()
 })
 
-// 暂停隐藏（官方 pauseHide）：暂停→隐藏歌词窗，恢复播放→显示
-watch(
-  () => [player.playing, settings.dlPauseHide, settings.desktopLyrics] as const,
-  ([playing, hide, on], prev) => {
-    if (!on || !hide) return
-    // 刚把桌面歌词打开的这一下不要立刻 hide：当前若是暂停状态，
-    // 会把刚建出来的窗口马上藏掉，用户看到的就是「闪一下就没了」。
-    if (prev && !prev[2]) return
-    void api.lyricsShow(playing).catch(() => {})
-  },
-)

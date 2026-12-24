@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::http::{header, Response, StatusCode};
-use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
@@ -90,7 +90,10 @@ fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Resul
         let st = app.state::<TrayStore>();
         let locked = st.dl_locked.load(Ordering::Relaxed);
         let shown = st.dl_open.load(Ordering::Relaxed);
-        let dl_toggle = CheckMenuItem::with_id(app, "dl:toggle", "打开桌面歌词", true, shown, None::<&str>)?;
+        // 两项都靠「文字行首的符号」表示状态，不用系统勾选槽：
+        // 勾画在图标槽里、锁画在文字里，两者起始位置天然差一格，看着就是「锁被往后挤了」。
+        let toggle_text = if shown { "\u{2713} 打开桌面歌词" } else { "\u{3000} 打开桌面歌词" };
+        let dl_toggle = MenuItem::with_id(app, "dl:toggle", toggle_text, true, None::<&str>)?;
         let lock_text = if !shown {
             "锁定桌面歌词".to_string()
         } else if locked {

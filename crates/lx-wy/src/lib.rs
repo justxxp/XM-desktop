@@ -106,6 +106,22 @@ fn to_music_info(item: &Value, privilege: Option<&Value>) -> Option<MusicInfo> {
     m.meta.album_id = Some(al.s("id")).filter(|s| !s.is_empty() && s != "0");
     m.meta.pic_url = Some(https(&al.s("picUrl"))).filter(|s| !s.is_empty());
 
+    // 详情接口（/v3/song/detail）额外带的元数据；搜索接口缺的就留空，下载前用 `meta()` 补。
+    m.meta.track = Some(item.u("no")).filter(|v| *v > 0).map(|v| v as u32);
+    m.meta.disc = item.s("disc").parse::<u32>().ok().filter(|v| *v > 0);
+    m.meta.track_total = Some(al.u("size")).filter(|v| *v > 0).map(|v| v as u32);
+    m.meta.date = Some(al.u("publishTime")).filter(|v| *v > 0).and_then(date_ymd_ms);
+    m.meta.label = Some(al.s("company")).filter(|s| !s.is_empty());
+    m.meta.album_artist = al["artists"]
+        .get(0)
+        .map(|a| a.s("name"))
+        .filter(|s| !s.is_empty())
+        .or_else(|| Some(al["artist"].s("name")).filter(|s| !s.is_empty()));
+    m.meta.subtitle = ["tns", "alia", "alias"]
+        .iter()
+        .find_map(|k| item[*k].as_array().and_then(|a| a.first()).map(|v| v.as_str().unwrap_or_default().to_string()))
+        .filter(|s| !s.is_empty());
+
     if let Some(p) = privilege {
         let size = |k: &str| item.get(k).filter(|v| v.is_object()).map(|v| size_format(v.u("size")));
         let maxbr = p.u("maxbr");
@@ -128,14 +144,19 @@ fn to_music_info(item: &Value, privilege: Option<&Value>) -> Option<MusicInfo> {
 /// Pairs `songs` with `privileges` by index, falling back to id lookup (LX `filterList`).
 /// Songs without a privilege entry are dropped, as in LX.
 /// `offset` is the index of `songs[0]` in the full list `privileges` belongs to.
-fn songs_with_privileges(songs: &[Value], privileges: &[Value], offset: usize) -> Vec<MusicInfo> {
+fn songs_with_privileges(songs: &[Value], privileges: &[Value], equalizers: Option<&Value>, offset: usize) -> Vec<MusicInfo> {
     songs
         .iter()
         .enumerate()
         .filter_map(|(i, song)| {
             let id = song.s("id");
             let p = privileges.get(offset + i).filter(|p| p.s("id") == id).or_else(|| privileges.iter().find(|p| p.s("id") == id))?;
-            to_music_info(song, Some(p))
+            let mut m = to_music_info(song, Some(p))?;
+            // 流派来自响应顶层的 `equalizers: { "<songId>": "pop" }`（`/api/song/detail` 才有）
+            if m.meta.genre.is_none() {
+                m.meta.genre = equalizers.and_then(|e| e.get(&id)).map(|v| v.as_str().unwrap_or_default().to_string()).filter(|s| !s.is_empty());
+            }
+            Some(m)
         })
         .collect()
 }
@@ -152,7 +173,7 @@ async fn song_details(ids: &[String]) -> Result<Vec<MusicInfo>> {
         let empty = vec![];
         let songs = body["songs"].as_array().unwrap_or(&empty);
         let privileges = body["privileges"].as_array().unwrap_or(&empty);
-        Ok::<_, Error>(songs_with_privileges(songs, privileges, 0))
+        Ok::<_, Error>(songs_with_privileges(songs, privileges, body.get("equalizers"), 0))
     });
     Ok(try_join_all(chunks).await?.into_iter().flatten().collect())
 }
@@ -455,7 +476,7 @@ async fn playlist_songs(body: &Value, start: usize, end: usize) -> Result<Vec<Mu
     let privileges = body["privileges"].as_array().unwrap_or(&empty);
     let (start, end) = (start.min(track_ids.len()), end.min(track_ids.len()));
     if tracks.len() == track_ids.len() && privileges.len() == track_ids.len() {
-        return Ok(songs_with_privileges(&tracks[start..end], privileges, start));
+        return Ok(songs_with_privileges(&tracks[start..end], privileges, body.get("equalizers"), start));
     }
     let ids: Vec<String> = track_ids[start..end].iter().map(|t| t.s("id")).collect();
     song_details(&ids).await
@@ -506,6 +527,54 @@ pub async fn songlist_tags() -> Result<TagsResult> {
 fn date_ymd(ms: u64) -> Option<String> {
     use chrono::TimeZone;
     chrono::Local.timestamp_millis_opt(ms as i64).single().map(|d| d.format("%Y-%m-%d").to_string())
+}
+
+/// 专辑 `publishTime` 是「北京时间当日 0 点」的毫秒时间戳，按 UTC+8 固定换算，
+/// 不受运行机器时区影响（否则在西半球会落到前一天）。
+fn date_ymd_ms(ms: u64) -> Option<String> {
+    use chrono::{FixedOffset, TimeZone};
+    FixedOffset::east_opt(8 * 3600)?.timestamp_millis_opt(ms as i64).single().map(|d| d.format("%Y-%m-%d").to_string())
+}
+
+/// 下载封标签前补一次歌曲详情：曲目号 / 碟号 / 发行日期 / 唱片公司 / 流派 / 专辑艺人。
+///
+/// 走**明文** `/api/song/detail`（不需要 weapi 加密）：它的 `album` 里带
+/// `publishTime` / `company` / `size`，歌曲对象带 `no` / `disc` / `alias`，
+/// 顶层还有 `equalizers: {id: "pop"}` —— weapi v3 那版不保证带这些。
+/// 失败只当没有，不影响下载。
+pub async fn meta(info: &MusicInfo) -> Result<Option<MusicMeta>> {
+    let id = info.meta.song_id.clone();
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Ok(None);
+    }
+    let url = format!("https://music.163.com/api/song/detail?ids=%5B{id}%5D");
+    let body = get_json(&url, &[("Referer", "https://music.163.com/"), ("Cookie", "appver=2.0.2")]).await?;
+    if let Some(code) = body.get("code").and_then(Value::as_i64) {
+        if code != 200 {
+            bail!("wy meta: code {code}");
+        }
+    }
+    let Some(song) = body["songs"].as_array().and_then(|a| a.first()) else { return Ok(None) };
+    let al = &song["album"];
+    let mut m = MusicMeta::default();
+    m.album_name = al.s("name");
+    m.pic_url = Some(https(&al.s("picUrl"))).filter(|s| !s.is_empty());
+    m.track = Some(song.u("no")).filter(|v| *v > 0).map(|v| v as u32);
+    m.disc = song.s("disc").parse::<u32>().ok().filter(|v| *v > 0);
+    m.track_total = Some(al.u("size")).filter(|v| *v > 0).map(|v| v as u32);
+    m.date = Some(al.u("publishTime")).filter(|v| *v > 0).and_then(date_ymd_ms);
+    m.label = Some(al.s("company")).filter(|s| !s.is_empty());
+    m.album_artist = al["artists"]
+        .get(0)
+        .map(|a| a.s("name"))
+        .filter(|s| !s.is_empty())
+        .or_else(|| Some(al["artist"].s("name")).filter(|s| !s.is_empty()));
+    m.subtitle = ["tns", "alia", "alias"]
+        .iter()
+        .find_map(|k| song[*k].as_array().and_then(|a| a.first()).map(|v| v.as_str().unwrap_or_default().to_string()))
+        .filter(|s| !s.is_empty());
+    m.genre = body["equalizers"].get(&id).map(|v| v.as_str().unwrap_or_default().to_string()).filter(|s| !s.is_empty());
+    Ok(Some(m))
 }
 
 /// Playlist cards. Empty `tag_id` means all. `page` starts at 1. 30 per page.

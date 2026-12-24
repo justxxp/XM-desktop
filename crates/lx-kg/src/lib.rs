@@ -412,6 +412,53 @@ pub async fn lyric(info: &MusicInfo) -> Result<LyricInfo> {
     lyric::get_lyric(info).await
 }
 
+/// 下载封标签前补一次详情（`play/getdata`）：`authors` 里是「词：xx 曲：xx」，
+/// 另外还有专辑名与时长。接口要 `kg_mid` cookie，值用 hash 的 md5 凑一个合法 mid。
+pub async fn meta(info: &MusicInfo) -> Result<Option<MusicMeta>> {
+    let m = &info.meta;
+    let hash = m
+        .hash
+        .clone()
+        .or_else(|| Some(m.song_id.clone()).filter(|s| s.len() == 32))
+        .filter(|s| !s.is_empty());
+    let Some(hash) = hash else { return Ok(None) };
+    let mid = md5_hex(hash.as_bytes());
+    let url = format!(
+        "https://wwwapi.kugou.com/yy/index.php?r=play/getdata&hash={hash}&album_id={}&dfid=-&mid={mid}&platid=4",
+        m.album_id.clone().unwrap_or_default()
+    );
+    let cookie = format!("kg_mid={mid}");
+    let body = get_json(&url, &[("Cookie", cookie.as_str()), ("Referer", "https://www.kugou.com/")]).await.context("kg meta")?;
+    if body.get("err_code").and_then(Value::as_i64).unwrap_or(0) != 0 {
+        bail!("kg meta: err_code {}", body.s("err_code"));
+    }
+    let data = &body["data"];
+    if data.is_null() {
+        return Ok(None);
+    }
+    let mut out = MusicMeta::default();
+    out.album_name = decode_name(&data.s("album_name"));
+    // `authors` 形如「词：方文山 曲：周杰伦 编：钟兴民」，按标签拆成作词/作曲
+    let authors = decode_name(&data.s("authors"));
+    for part in authors.split(['；', ';']).map(str::trim).filter(|s| !s.is_empty()) {
+        let Some((tag, name)) = part.split_once(['：', ':']) else { continue };
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let tag = tag.trim();
+        if tag.contains('词') && out.lyricist.is_none() {
+            out.lyricist = Some(name);
+        } else if tag.contains('曲') && out.composer.is_none() {
+            out.composer = Some(name);
+        }
+    }
+    if out.album_name.is_empty() && out.lyricist.is_none() && out.composer.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(out))
+}
+
 /// Cover URL when `info.meta.pic_url` is empty (LX `pic.js`).
 pub async fn pic(info: &MusicInfo) -> Result<Option<String>> {
     if let Some(url) = info.meta.pic_url.as_ref().filter(|u| !u.is_empty()) {

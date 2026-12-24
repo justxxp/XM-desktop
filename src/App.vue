@@ -113,10 +113,8 @@ onMounted(() => {
   installTips()
   if (isTauri) {
     setupTaskbar()
-    // 桌面歌词窗按开关重建。但「暂停隐藏」开着且当前没在播时先不建——歌词窗是
-    // 第二个 webview，冷启动要再执行一遍整份 bundle，白白和主窗口抢首帧，
-    // 建完还得立刻 hide。等真正开始播放再建。
-    if (settings.desktopLyrics && !settings.dlPauseHide) void openLyricsWin()
+    // 桌面歌词窗按开关重建（没有「暂停隐藏」了，开着就直接建）
+    if (settings.desktopLyrics) void openLyricsWin()
     watch(
       () => player.playing,
       playing => {

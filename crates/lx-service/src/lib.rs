@@ -3,7 +3,7 @@
 pub mod audiocache;
 pub mod download;
 pub mod local;
-mod tag;
+pub mod tag;
 mod store;
 pub mod userapi;
 
@@ -49,6 +49,8 @@ pub struct Service {
     me: std::sync::OnceLock<std::sync::Weak<Service>>,
     /// 后台验出来的真实档位（song id → quality）。播放不等它，前端随后自己来问。
     probed: Mutex<HashMap<String, String>>,
+    /// 详情接口补到的元数据（song id → meta）：同一首歌下多档只请求一次。
+    meta_cache: Mutex<HashMap<String, lx_core::MusicMeta>>,
     /// 同时最多 4 个验真任务：快速连续切歌时别把带宽全占了。
     probes: Arc<tokio::sync::Semaphore>,
 }
@@ -118,6 +120,7 @@ impl Service {
             audio_port: Mutex::new(None),
             data_dir,
             lyric_cache: Mutex::new(HashMap::new()),
+            meta_cache: Mutex::new(HashMap::new()),
         })
     }
 
@@ -1173,6 +1176,29 @@ impl Service {
         on_source!(song.source.as_str(), lyric(song))
     }
 
+    /// 下载封标签前把平台详情补进来：曲目号 / 碟号 / 发行日期 / 流派 / 唱片公司 /
+    /// 语种 / BPM / 简介 / 作词作曲 / ReplayGain。
+    ///
+    /// 只走详情接口（wy `song/detail`、tx `get_song_detail_yqq`、kg `play/getdata`），
+    /// 结果按 song id 缓存 —— 同一首歌下多档只多一次请求。失败就当没有，不影响下载。
+    async fn meta_info(&self, song: &MusicInfo) -> Option<lx_core::MusicMeta> {
+        if let Some(m) = self.meta_cache.lock().unwrap().get(&song.id).cloned() {
+            return Some(m);
+        }
+        let got: Option<lx_core::MusicMeta> = match song.source.as_str() {
+            "wy" => lx_wy::meta(song).await.ok().flatten(),
+            "tx" => lx_tx::meta(song).await.ok().flatten(),
+            // kg：`play/getdata` 现在带 SSA 风控（err_code 30020），匿名拿不到 authors，
+            //     实现留在 `lx_kg::meta`，等接口放开再接回来。
+            // kw / mg：网页接口本身没有这些字段。
+            _ => None,
+        };
+        if let Some(m) = &got {
+            self.meta_cache.lock().unwrap().insert(song.id.clone(), m.clone());
+        }
+        got
+    }
+
     fn spawn_job(me: Arc<Service>, id: String, song: MusicInfo, quality: String) {
         tokio::spawn(async move {
             let _ = me.run_job(&id, &song, &quality).await;
@@ -1317,6 +1343,12 @@ impl Service {
         // file only — no sidecar .lrc/.alrc beside the track.
         let linfo = self.lyric_info(song).await;
         {
+            // 写标签前补一次详情元数据（曲目号/碟号/日期/流派/公司/BPM/语种/ReplayGain…），
+            // 补不到的部分按原样留空；克隆一份再合并，不动下载任务里共享的 song。
+            let mut tagged = song.clone();
+            if let Some(extra) = self.meta_info(song).await {
+                tagged.meta.fill_from(&extra);
+            }
             // 优先把逐字版（洛雪 lxlyric → 增强 LRC）写进去，没有就退回普通 LRC
             let (lyric, alrc) = match linfo.as_ref() {
                 Some(l) => (
@@ -1325,7 +1357,7 @@ impl Service {
                 ),
                 None => (None, None),
             };
-            if let Err(e) = crate::tag::write_tags(&tmp, song, lyric, alrc).await {
+            if let Err(e) = crate::tag::write_tags(&tmp, &tagged, lyric, alrc).await {
                 eprintln!("tag: {e:#}");
             }
         }

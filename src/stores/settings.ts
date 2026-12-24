@@ -14,7 +14,7 @@ import { setWindowBackdrop, toCssUrl } from '../lib/backdrop'
  *  只影响配色，绝不写进 settings —— 只有点了「确定」才真正加进主题色列表。 */
 export const colorPreview = ref<string | null>(null)
 
-export const SETTINGS_SCHEMA_VERSION = 7
+export const SETTINGS_SCHEMA_VERSION = 8
 
 /** CY 的 LiquidGlassMode：none（关闭）/ standard（标准）/ ultra（增强） */
 export type LiquidGlass = 'none' | 'standard' | 'ultra'
@@ -70,7 +70,6 @@ export interface Settings {
   dlWidth: number
   dlOpacity: number
   /** 暂停时自动隐藏歌词窗（官方 pauseHide） */
-  dlPauseHide: boolean
   /** 当前行放大（官方 isZoomActiveLrc） */
   dlZoomActive: boolean
   /** 双色：当前行用主题色，未播放行用暗色（官方 lyricPlayed/UnplayColor 的行级版） */
@@ -134,7 +133,6 @@ export const settings = reactive<Settings>({
   dlColor: 'gold',
   dlWidth: 720,
   dlOpacity: 1,
-  dlPauseHide: false,
   dlZoomActive: true,
   dlDualColor: true,
   dlDesktopLayer: false,
@@ -203,6 +201,11 @@ const MIGRATIONS: Record<number, (s: Record<string, unknown>) => void> = {
   // 现在是你选任何一档都有的行为，不再单列一档。老存档里的 best 归到母带（最高）。
   5: s => {
     if (s.downloadQuality === 'best' || s.downloadQuality == null) s.downloadQuality = 'master'
+  },
+  // v7 → v8：桌面歌词的「暂停时隐藏」下线 —— 暂停还要看不见歌词太反直觉，
+  // 而且它和「刚打开就被藏掉」的老问题缠在一起。老存档里的值直接丢掉。
+  7: s => {
+    delete s.dlPauseHide
   },
 }
 

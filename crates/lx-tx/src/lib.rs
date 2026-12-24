@@ -174,6 +174,12 @@ fn singer_pic(singer_mid: &str) -> String {
 
 /// `music.pf_song_detail_svr` track info for a songmid (LX `tx/musicInfo.js`).
 async fn song_detail(songmid: &str) -> Result<Value> {
+    Ok(song_detail_data(songmid).await?["track_info"].clone())
+}
+
+/// Full `data` of the detail call: `track_info` plus the `info` block that carries
+/// company / genre / language / intro / pub_time — the desktop tray only uses track_info.
+async fn song_detail_data(songmid: &str) -> Result<Value> {
     let body = json!({
         "comm": { "ct": "19", "cv": "1859", "uin": "0" },
         "req": {
@@ -186,7 +192,49 @@ async fn song_detail(songmid: &str) -> Result<Value> {
     if !code_ok(&resp) || !code_ok(&resp["req"]) {
         bail!("tx song detail failed for {songmid}");
     }
-    Ok(resp["req"]["data"]["track_info"].clone())
+    Ok(resp["req"]["data"].clone())
+}
+
+/// First `content[0].value` of an `info` block entry (`company` / `genre` / `lan` / `intro` / `pub_time`).
+fn info_value(data: &Value, key: &str) -> Option<String> {
+    data["info"][key]["content"]
+        .as_array()?
+        .first()
+        .map(|c| c.s("value"))
+        .filter(|v| !v.is_empty())
+}
+
+/// 下载封标签前补一次详情：BPM / 曲目号 / 碟号 / 发行日期 / 流派 / 语种 / 唱片公司 / 简介 / ReplayGain。
+pub async fn meta(info: &MusicInfo) -> Result<Option<MusicMeta>> {
+    let mid = info.meta.song_id.clone();
+    if mid.is_empty() {
+        return Ok(None);
+    }
+    let data = song_detail_data(&mid).await?;
+    let ti = &data["track_info"];
+    let mut m = MusicMeta::default();
+    m.track = Some(ti.u("index_album")).filter(|v| *v > 0).map(|v| v as u32);
+    // index_cd 是 0 基（单碟专辑为 0），写标签用 1 基
+    m.disc = ti["index_cd"].as_u64().map(|v| (v + 1) as u32);
+    m.bpm = Some(ti.u("bpm")).filter(|v| *v > 0).map(|v| v as u32);
+    m.date = Some(ti.s("time_public")).filter(|s| !s.is_empty()).or_else(|| info_value(&data, "pub_time"));
+    m.genre = info_value(&data, "genre");
+    m.language = info_value(&data, "lan");
+    m.label = info_value(&data, "company");
+    m.comment = info_value(&data, "intro");
+    m.subtitle = Some(ti.s("subtitle"))
+        .filter(|s| !s.is_empty())
+        .or_else(|| Some(data["extras"].s("transname")).filter(|s| !s.is_empty()));
+    // `volume` 就是 ReplayGain：gain 单位 dB，peak 是 0~1 的采样峰值
+    let gain = ti["volume"]["gain"].as_f64().filter(|v| v.is_finite() && *v != 0.0);
+    let peak = ti["volume"]["peak"].as_f64().filter(|v| v.is_finite() && *v > 0.0);
+    if gain.is_some() || peak.is_some() {
+        let album = ti["album"].s("name");
+        m.album_name = if m.album_name.is_empty() { album } else { m.album_name.clone() };
+        m.gain_db = gain;
+        m.peak = peak;
+    }
+    Ok(Some(m))
 }
 
 // ---------------------------------------------------------------- search

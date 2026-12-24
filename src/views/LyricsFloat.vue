@@ -462,6 +462,15 @@ async function close() {
   visibility: hidden;
 }
 /* 工具行：A− / A+ / 色点 / 左中右 / 锁定 / ✕ */
+/* 工具组容器：必须是 flex。漏了这条的话里面的按钮是块级，会一个个竖着排成
+   「一列一列」——之前看到的竖排工具列就是这个原因，跟窗口宽度无关 */
+.tools-l {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 1px;
+  min-width: 0;
+}
 .tools {
   flex: none;
   display: flex;
