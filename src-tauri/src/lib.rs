@@ -82,25 +82,18 @@ fn tray_menu(app: &tauri::AppHandle, lists: &[(String, String)]) -> tauri::Resul
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
 
-    // 桌面歌词：单独一档，和「播放列表」用分割线隔开。
-    // 里面只要两项：第一项是勾选项（开着就打勾），第二项前面按锁定状态挂一把锁，
-    // 窗口关掉时那把锁就没有了（这一项同时变灰，点了也没意义）。
+    // 桌面歌词：单独一档，和「播放列表」用分割线隔开。里面两项都不挂勾、不挂 emoji，
+    // 文字随状态切换：点「打开桌面歌词」就变成「关闭桌面歌词」，点「锁定」变「解锁」。
+    // 这样两项文字都从菜单最左边同一列起，不会出现「勾/锁起点错一格」的对齐问题。
     {
         use tauri::Manager as _;
         let st = app.state::<TrayStore>();
         let locked = st.dl_locked.load(Ordering::Relaxed);
         let shown = st.dl_open.load(Ordering::Relaxed);
-        // 两项都靠「文字行首的符号」表示状态，不用系统勾选槽：
-        // 勾画在图标槽里、锁画在文字里，两者起始位置天然差一格，看着就是「锁被往后挤了」。
-        let toggle_text = if shown { "\u{2713} 打开桌面歌词" } else { "\u{3000} 打开桌面歌词" };
+        let toggle_text = if shown { "关闭桌面歌词" } else { "打开桌面歌词" };
+        let lock_text = if locked { "解锁桌面歌词" } else { "锁定桌面歌词" };
         let dl_toggle = MenuItem::with_id(app, "dl:toggle", toggle_text, true, None::<&str>)?;
-        let lock_text = if !shown {
-            "锁定桌面歌词".to_string()
-        } else if locked {
-            format!("\u{1F512} 解锁桌面歌词")
-        } else {
-            format!("\u{1F513} 锁定桌面歌词")
-        };
+        // 桌面歌词没开时这一项没意义，置灰
         let dl_lock = MenuItem::with_id(app, "dl:lock", lock_text, shown, None::<&str>)?;
         let dl_menu = Submenu::with_items(app, "桌面歌词", true, &[&dl_toggle, &dl_lock])?;
         return Menu::with_items(
@@ -282,6 +275,30 @@ fn taskbar_sync(app: tauri::AppHandle, playing: bool, has_track: bool) {
 #[cfg(not(target_os = "windows"))]
 #[tauri::command]
 fn taskbar_sync(_playing: bool, _has_track: bool) {}
+
+/// 主窗口标题跟随当前歌曲：「歌名 - 歌手」，没歌时回到应用名。
+/// 影响的是任务栏悬停提示、Alt+Tab，以及那些读窗口标题的第三方工具
+/// （灵动岛、直播挂件之类）。Windows 的系统媒体面板不吃这一套，它只认 SMTC 会话。
+#[tauri::command]
+fn set_now_playing_title(app: tauri::AppHandle, title: Option<String>) {
+    /// tauri.conf.json 里 main 窗口的初始标题
+    const APP_TITLE: &str = "XM";
+    /// 太长会在任务栏提示里被系统截断，自己先收一下
+    const MAX_CHARS: usize = 60;
+    let text = match title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+        Some(t) => {
+            let mut s: String = t.chars().take(MAX_CHARS).collect();
+            if t.chars().count() > MAX_CHARS {
+                s.push('…');
+            }
+            s
+        }
+        None => APP_TITLE.to_string(),
+    };
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_title(&text);
+    }
+}
 
 /// Single entry point for the UI; see `lx_service::Service::call` for commands.
 #[tauri::command]
@@ -505,9 +522,9 @@ async fn open_lyrics_window(
     .skip_taskbar(true)
     // 自由缩放：拖边缘调大小（与锁定穿透互斥；拖主体走 startDragging）
     .resizable(true)
-    // 最小宽度只要放得下工具行那一整排（字号/字重/颜色/对齐/行距/透明度/译罗 + 锁 + ✕）。
-    // 对齐三个按钮合并成一个循环按钮后，这一排宽度降到 ~440，留一点余量给窗口边框。
-    .min_inner_size(460.0, 96.0)
+    // 最小宽度只要放得下右侧的锁 + ✕ 和至少一列控件。左边那排（字号/字重/颜色/对齐/
+    // 行距/透明度/译罗）窄了会自己换行，所以宽度可以压到 380 还不重叠。
+    .min_inner_size(380.0, 96.0)
     // 高度上限放宽：多行显示随高度自适应（6 行大字号也放得下）
     .max_inner_size(1100.0, 520.0)
     .shadow(false)
@@ -1003,6 +1020,7 @@ pub fn run() {
             lyrics_window_resize,
             lyrics_window_show,
             taskbar_sync,
+            set_now_playing_title,
             tray_playlists
         ])
         .build(tauri::generate_context!())

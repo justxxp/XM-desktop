@@ -481,7 +481,10 @@ const rootStyle = computed(() => {
   will-change: transform;
 }
 .compact .inner {
-  padding: 0 18px;
+  /* 跟封面/歌名行同一个左右边界（.float 内边距 10 − .song 的 -2 = 8）：
+     左对齐时歌词第一个字和封面左缘齐，右对齐时末字和封面右缘齐。
+     行内还有 .line 的 12px margin/padding 互相抵消，所以这里写 8 而不是 20。 */
+  padding: 0 8px;
 }
 .state {
   height: 100%;

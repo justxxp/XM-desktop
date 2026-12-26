@@ -1,6 +1,6 @@
 import { computed, reactive, watch } from 'vue'
 import { emit, listen } from '@tauri-apps/api/event'
-import { api, img, isTauri, localFileUrl, playSrc } from '../lib/api'
+import { api, img, isTauri, localFileUrl, playSrc, setNowPlayingTitle } from '../lib/api'
 import { byPlayable, notePlayable, pickAlts, searchAll } from '../lib/aggregate'
 import { buildLyric, type LyricLine } from '../lib/lyric'
 import { debounce, parseInterval } from '../lib/format'
@@ -558,6 +558,8 @@ export function cycleRepeat() {
 }
 
 function updateMediaSession(song: MusicInfo) {
+  // 窗口标题顺带跟上：任务栏悬停/Alt+Tab/读标题的第三方工具都靠它认当前这首。
+  setNowPlayingTitle(song.singer ? `${song.name} - ${song.singer}` : song.name)
   if (!('mediaSession' in navigator)) return
   try {
     navigator.mediaSession.metadata = new MediaMetadata({

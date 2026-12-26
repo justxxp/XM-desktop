@@ -46,6 +46,15 @@ async function uiCall<T>(cmd: string, args: Record<string, unknown> = {}): Promi
   return invoke<T>(cmd, args)
 }
 
+/**
+ * 把当前歌曲写进主窗口标题：任务栏悬停提示、Alt+Tab、以及读窗口标题的第三方工具都看这个。
+ * 传空/未传 = 恢复应用名。浏览器模式下没有窗口系统，直接跳过。
+ */
+export function setNowPlayingTitle(title?: string | null) {
+  if (!isTauri) return
+  void invoke('set_now_playing_title', { title: title || null }).catch(() => {})
+}
+
 /** True for http(s) links; custom source `homepage` fields are often free text. */
 export function isWebUrl(s?: string | null): s is string {
   return !!s && /^https?:\/\/\S+$/i.test(s.trim())

@@ -404,24 +404,17 @@ async function close() {
           罗
         </button>
       </div>
-      <span class="sp" />
-      <!-- 锁按钮原地不动：锁定后其余控件隐身，它留在这儿负责解锁 -->
-      <button
-        ref="lockEl"
-        class="cbtn"
-        :title="locked ? '解锁（恢复鼠标操作）' : '锁定：鼠标穿透，只留歌名/播放/歌词'"
-        @mousedown.stop
-        @click="toggleLock"
-      >
-        <Icon :name="locked ? 'lock' : 'unlock'" :size="15" />
-      </button>
-      <button class="cbtn x" title="关闭桌面歌词" @mousedown.stop @click="close">
-        <Icon name="x" :size="14" />
-      </button>
+      <!-- 右侧固定：关闭。窗口拖到最窄时只有左边那排控件换行，它永远贴着右边缘 -->
+      <div class="tools-r">
+        <button class="cbtn x" title="关闭桌面歌词" @mousedown.stop @click="close">
+          <Icon name="x" :size="14" />
+        </button>
+      </div>
     </div>
 
     <!-- 播放控件单独一行，放在封面上面；跟随 居左/居中/居右。
-         锁定后这一行跟锁按钮同一逻辑：原地保留、照样能点 -->
+         锁定后这一行原地保留、照样能点。锁按钮也放在这一行尾部：
+         跟上一首/播放/下一首同一个基线、同一套对齐，不用再靠两行硬凑。 -->
     <div ref="ctlEl" class="ctl" :class="settings.dlAlign">
       <button class="cbtn" title="上一首" @mousedown.stop @click="ctl('prev')">
         <Icon name="prev" :size="15" />
@@ -431,6 +424,16 @@ async function close() {
       </button>
       <button class="cbtn" title="下一首" @mousedown.stop @click="ctl('next')">
         <Icon name="next" :size="15" />
+      </button>
+      <button
+        ref="lockEl"
+        class="cbtn lock"
+        :class="{ on: locked }"
+        :title="locked ? '解锁（恢复鼠标操作）' : '锁定：鼠标穿透，只留播放控件和歌词'"
+        @mousedown.stop
+        @click="toggleLock"
+      >
+        <Icon :name="locked ? 'lock' : 'unlock'" :size="15" />
       </button>
     </div>
 
@@ -447,7 +450,10 @@ async function close() {
       </div>
     </div>
 
-    <div class="lyrics-wrap">
+    <!-- 歌词区不吃窗口拖动：整窗 mousedown 会走 startDragging()，系统一接管鼠标，
+         按下的这一下就变成「拖窗」，DOM 的 click 根本不会派发 —— 之前点歌词行没反应就是这个。
+         想拖窗从左上的工具行或歌名行按。 -->
+    <div class="lyrics-wrap" @mousedown.stop>
       <LyricsView compact scope="desktop" :clock="clockNow" :seek-fn="onSeek" />
     </div>
   </div>
@@ -492,20 +498,29 @@ async function close() {
 .tools-l {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
-  gap: 1px;
+  /* 窄到放不下就换行：宁可多占一行，也不能把按钮压到互相重叠 */
+  flex-wrap: wrap;
+  column-gap: 1px;
+  row-gap: 1px;
+  flex: 1 1 auto;
   min-width: 0;
+}
+.tools-r {
+  /* 锁 + ✕ 永远在右上角，不参与换行 */
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  align-self: flex-start;
 }
 .tools {
   flex: none;
   display: flex;
-  align-items: center;
-  /* 绝不换行：窗口被拖到最窄时宁可让右侧 ✕ 贴边，也不能把工具组拆成一列一列 */
+  align-items: flex-start;
+  gap: 4px;
   flex-wrap: nowrap;
-  gap: 1px;
   padding-bottom: 6px;
   margin: 0 -2px;
-  overflow: hidden;
 }
 .sp {
   flex: 1;
@@ -518,6 +533,13 @@ async function close() {
   justify-content: flex-start;
   gap: 2px;
   margin: 0 -2px 2px;
+}
+/* 锁跟三键同一行：用同宽的 .cbtn，只加一点间距，基线自然齐 */
+.ctl .lock {
+  margin-left: 6px;
+}
+.ctl .lock.on {
+  color: #fff;
 }
 .ctl.center {
   justify-content: center;

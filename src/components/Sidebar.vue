@@ -115,11 +115,13 @@ const COLLAPSE_AT = 104
 const SNAP_OPEN_AT = 132
 const width = ref(settings.sidebarWidth || 236)
 const dragging = ref(false)
-const lastExpanded = ref(width.value >= COLLAPSE_AT ? width.value : EXPANDED_W)
+const lastExpanded = ref(width.value >= SNAP_OPEN_AT ? width.value : EXPANDED_W)
 const collapsed = computed(() => width.value < COLLAPSE_AT)
 
 watch(width, w => {
-  if (w >= COLLAPSE_AT) lastExpanded.value = w
+  // 只有到了「能正常显示文字」的宽度才记成待展开宽度：
+  // 104 那种刚好四字的极限宽度记下来，双击展开会窄得不像话。
+  if (w >= SNAP_OPEN_AT) lastExpanded.value = w
   settings.sidebarWidth = w
 })
 // 外部（比如设置里恢复默认）改了宽度也要跟上
@@ -144,9 +146,10 @@ function startDrag(e: PointerEvent) {
   const move = (ev: PointerEvent) => setWidth(startW + ev.clientX - startX)
   const up = () => {
     dragging.value = false
-    // 松手吸附：比收起阈值还窄才真的收；卡在中间这段（放不下完整文字）弹回展开宽度
+    // 松手吸附只剩一条：比「最近播放」四字还窄就真的收成图标态。
+    // 其余一律保持你拖到的宽度——以前 104~132 这一段会被弹回 208，
+    // 就是「拖到最小又弹回去」的来源，现在不再回弹。
     if (width.value < COLLAPSE_AT) setWidth(MIN_W)
-    else if (width.value < SNAP_OPEN_AT) setWidth(EXPANDED_W)
     el.removeEventListener('pointermove', move)
     el.removeEventListener('pointerup', up)
     el.removeEventListener('pointercancel', up)
