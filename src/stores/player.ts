@@ -657,7 +657,18 @@ function pushDesktopTime() {
 
 // 悬浮窗挂载完成会发 dl-request 拉一次当前状态（修：开歌词窗错过 dl-song 导致整窗空白）
 if (!isFloatWin) {
+  // Rust 侧开/关桌面歌词时广播（托盘那条路也走它），把本地这道开关对齐：
+  // 开关为 false 时 pushDesktopSong/pushDesktopTime 一律不推，浮窗就成了空壳。
+  void listen<boolean>('dl-open', v => {
+    settings.desktopLyrics = !!v
+    if (v) {
+      pushDesktopSong()
+      pushDesktopTime()
+    }
+  }).catch(() => {})
   void listen('dl-request', () => {
+    // 有人来要状态就说明浮窗确实开着：顺手把开关置上，免得后面 dl-time 还被挡
+    settings.desktopLyrics = true
     pushDesktopSong()
     pushDesktopTime()
   }).catch(() => {})
@@ -676,7 +687,13 @@ if (!isFloatWin) {
   // 桌面歌词点某一行跳进度：浮窗没有 audio，时间点转回来由主窗口 seek
   void listen<{ t: number }>('dl-seek', e => {
     const t = e.payload?.t
-    if (typeof t === 'number' && Number.isFinite(t)) seek(t)
+    if (typeof t === 'number' && Number.isFinite(t)) {
+      seek(t)
+      // 立刻回推一次时间：暂停状态下 seek 不一定会触发 timeupdate，
+      // 浮窗的插值时钟就停在老位置——看起来就是「进度变了、歌词不动」。
+      lastDlTime = -1
+      pushDesktopTime()
+    }
   }).catch(() => {})
 }
 

@@ -602,6 +602,11 @@ fn mark_dl_open(app: &tauri::AppHandle, open: bool) {
     // 锁定是临时态：每次开或关都回到未锁定，否则托盘那句「解锁桌面歌词」会一直挂着，
     // 下次开窗也直接是穿透态（看到的就是「闪一下什么都没有」）
     app.state::<TrayStore>().dl_locked.store(false, Ordering::Relaxed);
+    // 主窗口那边的 `settings.desktopLyrics` 是「要不要往浮窗推状态」的开关，
+    // 它只在设置页被改过。从托盘开窗没人动它，dl-song / dl-time 就全被挡掉——
+    // 表现就是浮窗里「没有正在播放的歌曲」、点歌词行主界面进度跳了但浮窗高亮不动。
+    // 所以开/关都广播一次，让前端跟着同步。
+    let _ = app.emit("dl-open", open);
     refresh_tray_menu(app);
 }
 
